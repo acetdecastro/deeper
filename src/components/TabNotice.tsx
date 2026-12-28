@@ -1,12 +1,45 @@
 import { useLayoutEffect, useRef } from 'react';
+import type { TabStatus } from '../services/ownership';
+
+const notices = {
+  unreadable: ['Save unavailable', 'Play is paused to protect your previous save.', 'Retry'],
+  secondary: [
+    'Active in another tab',
+    'Simulation and saving are paused here. If the other tab closed unexpectedly, only saved progress can be recovered.',
+    'Take Over Here',
+  ],
+  waiting: [
+    'Waiting for the other tab',
+    'Return to the other tab to resume it or retry saving. Closing it may lose unsaved progress.',
+    null,
+  ],
+  saving: [
+    'Finishing transfer',
+    'Waiting for synchronization and saving progress. Keep this tab open.',
+    null,
+  ],
+  failed: [
+    'Transfer paused',
+    'Keep this tab open or unsaved progress will be lost. Free storage or enable local saves, then retry.',
+    'Retry save',
+  ],
+  unavailable: [
+    'Cannot secure this tab',
+    'Open the game in a secure browser with Web Locks enabled to protect your save.',
+    'Retry',
+  ],
+};
 
 export function TabNotice({
+  status,
   saveError,
   onTakeOver,
 }: {
+  status: TabStatus;
   saveError: string | null;
   onTakeOver: () => void;
 }) {
+  const [title, description, action] = notices[status];
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const node = dialog.current!;
@@ -30,19 +63,21 @@ export function TabNotice({
       onCancel={(event) => event.preventDefault()}
     >
       <h2 id="tab-title" tabIndex={-1}>
-        Active in another tab
+        {title}
       </h2>
       <p role="alert" id="tab-description">
-        Simulation and saving are paused in this tab to prevent duplicate earnings or contributions.
+        {description}
       </p>
       {saveError && (
         <p role="alert" className="save-error">
           {saveError}
         </p>
       )}
-      <button type="button" onClick={onTakeOver} className="gold">
-        Take Over Here
-      </button>
+      {action && (
+        <button type="button" onClick={onTakeOver} className="gold">
+          {action}
+        </button>
+      )}
     </dialog>
   );
 }

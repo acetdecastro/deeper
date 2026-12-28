@@ -125,7 +125,7 @@ export interface GameStoreState extends PlayerProgressState {
   communityError: string | null;
 
   // Actions
-  hydrateGame: (nowMs?: number, storage?: Storage | null) => void;
+  hydrateGame: (nowMs?: number, storage?: Storage | null) => boolean;
   dig: () => number;
   purchaseUpgrade: (upgradeId: UpgradeId, storage?: Storage | null) => boolean;
   tick: (elapsedSeconds: number, nowMs?: number) => void;
@@ -274,8 +274,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       corruptedSaveDetected = true;
       saveError = `Saved data could not be loaded (${loaded.reason}). A backup was preserved and a fresh session started in memory.`;
     } else {
-      baseState = createInitialPlayerState(nowMs);
-      saveError = `Local save unavailable (${loaded.reason}). Progress will stay in memory until storage is available.`;
+      // Never replace an unreadable save with a new balance on a later write.
+      set({ saveError: `Cannot read local save (${loaded.reason}). Enable storage and retry.` });
+      return false;
     }
 
     const { nextState, summary } = reconcileOfflineState(
@@ -317,6 +318,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
       }
     }
+    return true;
   },
 
   dig: () => {

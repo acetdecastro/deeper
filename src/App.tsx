@@ -19,7 +19,11 @@ import { getDerivedStats } from './game/economy/upgrades';
 import { calculateSyncBatchRawPower } from './game/engine/simulation';
 import { formatOre } from './game/format';
 import { getLayerForDepth } from './game/progression/layers';
-import { createActiveTabController, type ActiveTabController } from './services/persistence';
+import {
+  createActiveTabController,
+  type ActiveTabController,
+  type TabStatus,
+} from './services/ownership';
 import { fetchWorldFromServer } from './services/sync';
 import { useGameStore, type AuthContext, type SyncTrigger } from './stores/gameStore';
 
@@ -75,6 +79,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('dig');
   const [uiNowMs, setUiNowMs] = useState<number>(() => Date.now());
   const signingInRef = useRef(false);
+  const [tabStatus, setTabStatus] = useState<TabStatus | null>(null);
   const tabControllerRef = useRef<ActiveTabController | null>(null);
   const firstEligibleAtRef = useRef<number | null>(null);
   const offlineReturnSyncPendingRef = useRef(false);
@@ -94,7 +99,7 @@ export default function App() {
   const saveError = useGameStore((s) => s.saveError);
   const offlineSummary = useGameStore((s) => s.offlineSummary);
   const isSyncing = useGameStore((s) => s.isSyncing);
-  const isSecondaryTab = useGameStore((s) => s.isSecondaryTab);
+  const isSecondaryTab = useGameStore((s) => !s.hydrated || s.isSecondaryTab);
   const hydrated = useGameStore((s) => s.hydrated);
   const firstSessionSyncDone = useGameStore((s) => s.firstSessionSyncDone);
   const nextAutoSyncAt = useGameStore((s) => s.nextAutoSyncAt);
@@ -142,37 +147,31 @@ export default function App() {
     [getAuthContext, syncContributions],
   );
 
-  // 1. Hydrate local save + claim single-active-tab lock (independent of activeTab)
+  // Initial acquisition and explicit takeover share the same commit barrier.
   useEffect(() => {
-    const store = useGameStore.getState();
-    if (!store.hydrated) {
-      store.hydrateGame(Date.now());
-      const afterHydrate = useGameStore.getState();
+    let firstLoad = true;
+    const controller = createActiveTabController(useGameStore, setTabStatus, () => {
+      if (auth.currentUser) useGameStore.getState().setPlayerUid(auth.currentUser.uid);
+      if (!firstLoad) return;
+      firstLoad = false;
+      const loaded = useGameStore.getState();
       if (
-        afterHydrate.offlineSummary ||
-        afterHydrate.unresolvedSubmission ||
-        calculateSyncBatchRawPower(
-          afterHydrate.pendingRawPower,
-          afterHydrate.confirmedGlobalDepthMeters,
-        ) >= 1
+        loaded.offlineSummary ||
+        loaded.unresolvedSubmission ||
+        calculateSyncBatchRawPower(loaded.pendingRawPower, loaded.confirmedGlobalDepthMeters) >= 1
       ) {
-        offlineReturnSyncPendingRef.current = true;
+        if (auth.currentUser && !document.hidden) triggerSync('offline_return');
+        else offlineReturnSyncPendingRef.current = true;
       }
-    }
-
-    const controller = createActiveTabController(() => {
-      const current = useGameStore.getState();
-      current.saveGame();
-      current.setSecondaryTab(true);
     });
     tabControllerRef.current = controller;
-    controller.claimLeadership();
+    queueMicrotask(controller.claimLeadership);
 
     return () => {
       controller.cleanup();
       tabControllerRef.current = null;
     };
-  }, []);
+  }, [triggerSync]);
 
   // 2. Automatic Firebase Anonymous Auth + per-UID profile fetch
   useEffect(() => {
@@ -461,9 +460,6 @@ export default function App() {
 
   const handleTakeOverTab = useCallback(() => {
     tabControllerRef.current?.claimLeadership();
-    const store = useGameStore.getState();
-    store.setSecondaryTab(false);
-    store.hydrateGame(Date.now());
   }, []);
 
   const levels = { drillLevel, droneLevel, capacitorLevel };
@@ -521,17 +517,17 @@ export default function App() {
         )}
       </header>
 
-      {isSecondaryTab ? (
-        <TabNotice saveError={saveError} onTakeOver={handleTakeOverTab} />
-      ) : (
-        showDig && (
-          <WelcomeBackBanner
-            summary={offlineSummary}
-            onDismiss={dismissOfflineSummary}
-            saveError={saveError}
-          />
-        )
-      )}
+      {isSecondaryTab
+        ? tabStatus && (
+            <TabNotice status={tabStatus} saveError={saveError} onTakeOver={handleTakeOverTab} />
+          )
+        : showDig && (
+            <WelcomeBackBanner
+              summary={offlineSummary}
+              onDismiss={dismissOfflineSummary}
+              saveError={saveError}
+            />
+          )}
 
       <div className={showDig ? 'layout' : 'layout browsing'}>
         <DigTab
