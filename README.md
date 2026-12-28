@@ -1,6 +1,6 @@
 # DEEPER local development
 
-Use Linux with Bash 4.4+ (tested on 5.2), `flock` from util-linux, Node 24,
+Use Linux with Bash 4.4+ (tested on 5.2), `flock` from util-linux, Node 24.21+ (24.x),
 npm, OpenSSL and curl 7.71+. Stock macOS Bash 3.2 is unsupported.
 Docker must be running with access to `/var/run/docker.sock` and the
 Compose v2 plugin with `up --wait` (tested on 2.40.3). Browser tests need
@@ -58,6 +58,58 @@ New migrations use UTC YYYYMMDDHHMMSS_description.sql in sql/migrations/
 after 20261228123500. Never edit applied files. Local roles and grants
 belong in scripts/local-db/. Antigravity handles production migrations
 and deployment.
+
+## Ownership validation and rollout for Antigravity
+
+Use Node **24.21.0 or newer in the 24.x line** for development and release
+validation. The ownership suite needs native `navigator.locks.request` and
+`navigator.locks.query` in the Node test process. Run the four checks above
+on that toolchain, including isolated Chromium over loopback. Node 22.18.0
+lacks those test APIs. Cloud Run stays on Node 22. The shipped ownership
+code runs in the user's secure browser, never in the Hono server.
+
+1. Before cutover, ask players to finish sync, resolve any save warning and
+   close older game tabs. Keep a tab with a failed save open. Verify the
+   mixed-version and stalled-request cases locally before releasing.
+2. Validate the bridge on a limited release first. Keep each browser on
+   one build where possible. Avoid alternating old and new HTML on reload.
+   Check old-tab suspension, close and confirmation, a clean reopen, and
+   same-ID retry. Stop expansion on conflicting writes or duplicate credit.
+   If reverting, drain open sessions first. A rollback cannot stop loaded JS.
+3. Expand with the bridge enabled. A `deeper:active_tab` entry survives
+   closure. The new owner asks old tabs to save and pause over both legacy
+   transports. It waits for the user to check and close them before loading.
+   If no old tab exists, choose **Load saved progress**. A changed save is
+   evidence of a write, never proof that every old tab is done.
+4. If an old client reclaims play, close it without digging or taking over
+   there. **Keep this progress** explicitly keeps the updated tab's balance
+   and can replace conflicting older changes. Never add two saves together.
+   Baseline `595601c` ignores Web Locks, can write before claiming, and can
+   complete a sync after suspension. An unresponsive, disconnected or
+   already-writing old client cannot be fenced or reconciled losslessly.
+
+Retire the bridge only after old bundles are no longer served or cached,
+the rollback window has closed and old sessions have been retired. There
+is no reliable expiry for an open tab. Keep the bridge if this cannot be
+established. In a separate reviewed change remove `legacyOwnership.ts`,
+the foreign-write check, legacy prompts and associated wiring and fixtures.
+Ignore leftover legacy keys. Keep Web Locks, save visibility checks and
+same-ID recovery. Re-run the updated-client suite before removal ships.
+
+### Updated-client recovery
+
+Only the `deeper:game` Web Lock holder plays. On transfer it pauses input
+and allows five seconds for the current sync. It cancels outstanding waits,
+waits for the operation to exit and saves the balance, timestamp and any
+unresolved submission ID before releasing. Aborting a request cannot undo
+a server commit. The next sync retries the same ID. Failed saving keeps
+the lock for **Retry save**. Browser suspension can delay timers.
+
+A temporary numbered lock advertises the required `deeper:commit` storage
+marker written after the save. The incoming renderer must observe that
+marker before reading progress. A visibility timeout blocks loading and
+offers retry. A frozen owner must resume or close. A killed tab can lose
+any progress that never reached storage.
 
 ## Phase 2C fair play
 

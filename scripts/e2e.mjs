@@ -1,3 +1,4 @@
+import { verifyRollout } from './rollout-e2e.mjs';
 import { verifyNotices, verifyUnsavedTransfer } from './notices-e2e.mjs';
 import { verifyGrounding, verifyRigRecovery } from './grounding-e2e.mjs';
 import { verifyHud, verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
@@ -27,13 +28,18 @@ const synced = page => page.waitForResponse(origin + '/api/dig').then(async resp
   return response.json();
 });
 
-async function miner(mockClock = true) {
+async function isolatedContext() {
   const context = await browser.newContext({ hasTouch: true, viewport: { width: 430, height: 900 } });
   await context.route('**/*', route => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
     errors.push(new URL(route.request().url()).hostname);
     return route.abort();
   });
+  return context;
+}
+
+async function miner(mockClock = true) {
+  const context = await isolatedContext();
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
   if (mockClock) await page.clock.install();
@@ -214,6 +220,10 @@ try {
   const hud = await miner(false);
   await verifyHud(hud.page);
   await hud.page.context().close();
+  const isolated = await isolatedContext();
+  isolated.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+  await verifyRollout(isolated, origin);
+  await isolated.close();
   const transfer = await miner(false);
   await verifyUnsavedTransfer(transfer.page);
   await transfer.page.context().close();

@@ -394,6 +394,13 @@ export function loadGameSave(storage?: Storage | null): LoadSaveResult {
   }
 }
 
+// Temporary legacy bridge. Storage events from a prior Web Lock holder
+// can arrive after hydration. Compare the actual committed bytes.
+let lastWrite: string | undefined;
+export function isForeignSave(raw: string) {
+  return raw !== lastWrite;
+}
+
 export function writeGameSave(
   state: PlayerProgressState,
   storage?: Storage | null,
@@ -404,8 +411,9 @@ export function writeGameSave(
   }
 
   try {
-    const payload = serializeSave(state);
-    target.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+    const payload = JSON.stringify(serializeSave(state));
+    target.setItem(SAVE_STORAGE_KEY, payload);
+    lastWrite = payload;
     return { ok: true };
   } catch (err) {
     const error =

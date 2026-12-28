@@ -2,6 +2,21 @@ import { useLayoutEffect, useRef } from 'react';
 import type { TabStatus } from '../services/ownership';
 
 const notices = {
+  legacy: [
+    'Older save found',
+    'Check older tabs for save errors and let sync finish. Close them before continuing. Only saved progress can be loaded. If none are open, continue now.',
+    'Load saved progress',
+  ],
+  legacySaved: [
+    'Save updated',
+    'Check older tabs for save errors and let sync finish. Close them before loading the latest save. Do not take over there.',
+    'Load saved progress',
+  ],
+  conflict: [
+    'Older tab detected',
+    'Keep this tab open. Close older tabs first. Continuing keeps progress from this tab and replaces conflicting changes from older tabs.',
+    'Keep this progress',
+  ],
   unreadable: ['Save unavailable', 'Play is paused to protect your previous save.', 'Retry'],
   secondary: [
     'Active in another tab',
@@ -15,7 +30,7 @@ const notices = {
   ],
   saving: [
     'Finishing transfer',
-    'Waiting for synchronization and saving progress. Keep this tab open.',
+    'Keep this tab open. If sync stalls, pending progress will be saved for retry.',
     null,
   ],
   failed: [

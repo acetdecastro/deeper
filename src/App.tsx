@@ -129,16 +129,20 @@ export default function App() {
   const loadActivity = useGameStore((s) => s.loadActivity);
   const loadCommunity = useGameStore((s) => s.loadCommunity);
 
-  const getAuthContext = useCallback(async (forceRefresh = false): Promise<AuthContext> => {
-    let currentUser = auth.currentUser;
-    if (!currentUser) {
-      const cred = await signInAnonymously(auth);
-      currentUser = cred.user;
-      useGameStore.getState().setPlayerUid(currentUser.uid);
-    }
-    const idToken = await currentUser.getIdToken(forceRefresh);
-    return { uid: currentUser.uid, idToken };
-  }, []);
+  const getAuthContext = useCallback(
+    async (forceRefresh = false, signal?: AbortSignal): Promise<AuthContext> => {
+      let currentUser = auth.currentUser;
+      if (!currentUser) {
+        const cred = await signInAnonymously(auth);
+        signal?.throwIfAborted();
+        currentUser = cred.user;
+        useGameStore.getState().setPlayerUid(currentUser.uid);
+      }
+      const idToken = await currentUser.getIdToken(forceRefresh);
+      return { uid: currentUser.uid, idToken };
+    },
+    [],
+  );
 
   const triggerSync = useCallback(
     (trigger: SyncTrigger) => {
