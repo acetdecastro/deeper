@@ -126,6 +126,10 @@ try {
   await other.getByRole('navigation').getByText('DIG', { exact: true }).click();
   await other.getByText('Pending: ~2 m', { exact: true }).waitFor();
   console.log('Touch tap, pointer cancellation and navigation cleanup passed');
+  const forged = await api.post(origin + '/api/dig', {
+    headers: c.headers, data: { submissionId: 'forged', rawPower: 7265, auth_time: 1 },
+  });
+  assert.equal(forged.status(), 400);
   const excessive = await send('excess', 1000000);
   assert.equal(excessive.acceptedRawPower, 4096);
   assert.equal(excessive.rejectedRawPower, 995904);

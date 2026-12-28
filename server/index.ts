@@ -183,7 +183,7 @@ app.post('/api/dig', async (c) => {
   try {
     const result =
       'rawPower' in payload
-        ? await recordDigRaw(payload.submissionId, decoded.uid, payload.rawPower)
+        ? await recordDigRaw(payload.submissionId, decoded.uid, payload.rawPower, decoded.auth_time)
         : await recordDigLegacy(
             payload.submissionId,
             decoded.uid,

@@ -257,6 +257,7 @@ export async function recordDigRaw(
   submissionId: string,
   playerUid: string,
   rawPower: number,
+  verifiedAuthTime: number,
 ): Promise<RecordDigResult> {
   const res = await postgrestFetch('rpc/record_dig_raw', {
     method: 'POST',
@@ -264,6 +265,7 @@ export async function recordDigRaw(
       p_submission_id: submissionId,
       p_player_uid: playerUid,
       p_raw_power: rawPower,
+      p_auth_time: verifiedAuthTime,
     }),
   });
 

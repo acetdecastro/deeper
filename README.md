@@ -67,30 +67,49 @@ This limits the normal client. Only PostgreSQL limits shared progress.
 
 ### Server allowance in raw power
 
-One ore corresponds to one raw power. The first positive submission for a UID
-with no contribution history has 4,096 manual credit and no passive credit.
-This covers the 30-second first sync with rapid drill purchases (even reaching
-level 25 costs 3,180 ore and takes about 35 seconds of ideal drill-only play).
-Unused credit carries forward. A first sync after prolonged disconnected play
-can exceed this cap. Existing contributors start with their accepted raw sum
-(legacy crust meters count 1:1) and elapsed time since their last contribution,
-with at least one five-minute window on migration for pending saves.
+One ore corresponds to one raw power. All times below are measured by
+PostgreSQL under the Earth lock. The public request accepts no clock or gear.
 
-For each new request under the Earth row lock, let L be lifetime accepted
-power, t nonnegative database seconds since the last positive settlement,
-and w = min(t, 600). Estimate affordable levels independently using the inverse
-of cumulative upgrade cost, capped at 100. The 200-power margin covers rounding
-down 100 prices and up to 99 unspent geological power.
+**First positive settlement.** Start with 4,096 manual power for the first
+30 seconds. Add one starter drone for `clamp(age - 30, 0, 7200)` seconds.
+Age uses the earliest available player creation time or Firebase Admin
+verified sign-in time (`auth_time`, in seconds). Reading a missing profile
+does not create a row. With neither timestamp the bonus is zero. A two-hour
+history allows 11,266 power, covering 65 earned before a failed sync plus
+7,200 offline, including when the original 65 retries separately. Aged
+identities stop at 11,296. This grant never repeats after settlement.
 
-- level(b, x) = min(100, floor(log(1 + 0.15 × x / b) / log(1.15))).
-- M(x) = 6 × (1 + level(15, x)), P(x) = level(50, x).
-- Start x = L + 200 + 706 × w. Twice replace x with
-  L + 200 + (M(x) + P(x)) × w. This tightens the maximum-rate estimate
-  while allowing purchases during a window without trusting reported levels.
-- Refill manual to min(600 × M, previous manual + w × M) and drone to
-  min(43,200 × P, previous drone + min(t, 43,200) × P) at those final rates.
-  Spend whole power from manual first, then drone, only for meters actually dug.
-  At maximum levels the ceilings are 606/s and 100/s respectively.
+**Later settlements.** Let L be lifetime accepted raw power and t the
+nonnegative seconds since the last positive settlement. Existing contributors
+start with historical accepted power (legacy crust meters count 1:1) and at
+least five minutes of elapsed time on migration. Use the inverse cumulative
+upgrade price `level(b,x) = min(100, floor(log(1 + 0.15x/b) / log(1.15)))`.
+Using base price minus one allows for rounding each purchase down.
+
+- **Passive.** Try the six capacitor totals 0, 250, 537, 867, 1,247 and
+  1,684 for 2, 4, 6, 8, 10 and 12 hours respectively. For each affordable
+  cost C, use D = level(49, L - C) drones and retention R in seconds.
+  Take the largest `min(R × D, previous drone credit + t × D)`. This
+  estimates the best affordable combination without spending the same
+  power twice on drones and retention. No projected upgrades enter this pool.
+- **Manual.** Base rate B = 6 × (1 + level(14, L)). Only the first
+  w = min(t, 300) seconds get upgrade headroom. Start x = L + 200 + 706w
+  and twice replace x with L + 200 + 6 × (1 + level(15, x)) × w.
+  The 200 margin covers price rounding and geological change. Take
+  M = max(B, 6 × (1 + level(15, x))). Refill to the smaller of
+  `300 × (M + B)` and `previous manual credit + w × M + min(t - w, 300) × B`.
+  Both sources share one settlement, so this headroom also covers typical
+  new drones during active play. Spend manual credit first.
+
+With empty balances after 24 hours, the following are **manual / passive**
+power ceilings. These are limits, not awards.
+
+| Lifetime power | Original Phase 2C | Revised |
+| ---: | ---: | ---: |
+| 65 | 201,600 / 1,987,200 | 95,400 / 7,200 |
+| 1,000 | 201,600 / 1,987,200 | 120,600 / 129,600 |
+| 100,000 | 212,400 / 2,116,800 | 189,000 / 1,728,000 |
+| 500,000,000 | 363,600 / 4,320,000 | 363,600 / 4,320,000 |
 
 Only excess above the whole available budget is permanently rejected. For
 example, with 25 credit and a request for 40 in the mantle, 20 buys two
@@ -101,14 +120,17 @@ zero-meter ID costs one small receipt. No per-input calls or budget timers.
 
 Elapsed time is no proof of activity. The two rates are deliberately generous
 upper bounds, and combined raw input cannot identify its source. Modified
-clients can spend available credit or rotate anonymous identities. Long
-disconnected manual sessions, clock discrepancies and saves without matching
-server history can lose excess shared credit. Personal ore and upgrades remain.
+clients can spend available credit or rotate anonymous identities. Never-connected
+play before sign-in has no verifiable age. Long disconnected manual sessions,
+multiple unconfirmed upgrades or a recent reauthentication without a player
+row can exceed the allowance and lose shared credit. Personal ore and upgrades remain.
 
 ### Rollout
 
-Antigravity must apply the Phase 2C migration atomically before the matching
-server and client, verify the backend role's RLS access to the receipt table
-and EXECUTE on the recreated RPC, then refresh the PostgREST schema cache.
+Antigravity must apply both Phase 2C migrations in order before the matching
+server and client. Apply the RPC replacement atomically, verify backend RLS
+access to the receipt table and EXECUTE on `record_dig_raw(text,text,integer,bigint)`,
+then refresh the PostgREST schema cache. The last argument defaults to NULL
+for older callers. Local startup applies the follow-up on existing volumes.
 Keep direct client access revoked. Older clients cannot retire rejected excess
 and should refresh. No production migration runs from the app.

@@ -4,6 +4,25 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { getDerivedStats, getUpgradeCost } from '../src/game/economy/upgrades';
+
+// Evaluate affordable builds with actual game prices, independently of the SQL inverse.
+function bestOffline(lifetime: number, hours: number) {
+  let best = 0;
+  for (let capacitorLevel = 0; capacitorLevel <= 5; capacitorLevel++) {
+    let remaining = lifetime;
+    let droneLevel = 0;
+    while (droneLevel < 100 && remaining >= getUpgradeCost('drone', droneLevel)!) {
+      remaining -= getUpgradeCost('drone', droneLevel++)!;
+    }
+    const stats = getDerivedStats({ drillLevel: 0, droneLevel, capacitorLevel });
+    best = Math.max(best, stats.orePerSecond * Math.min(hours * 3600, stats.maxOfflineSeconds));
+    lifetime -= getUpgradeCost('capacitor', capacitorLevel) ?? 0;
+    if (lifetime < 0) break;
+  }
+  return best;
+}
+
 // Exercise the actual migration in an isolated database without published ports.
 const socket = '--host=unix:///var/run/docker.sock';
 const docker = (...args: string[]) => execFileSync('docker', [socket, ...args], { encoding: 'utf8' }).trim();
@@ -42,15 +61,61 @@ describe.skipIf(!available)('PostgreSQL settlement', () => {
     expect(sql("SELECT lifetime_raw_power,total_meters FROM players WHERE player_uid='fresh'")).toBe('4096|4096');
   });
 
-  it('uses lifetime power for progressive ceilings and caps manual time at ten minutes', () => {
-    sql(`SELECT public.ensure_player('early');
-         UPDATE world_state SET total_depth_meters=0;
-         UPDATE players SET lifetime_raw_power=65, credit_at=now()-interval '24 hours'
-         WHERE player_uid='early'`);
-    // With 65 lifetime power the conservative window gives M=336 and P=46.
-    expect(sql(dig('early-offline', 'early', 100))).toBe('100|0|100|f');
-    expect(sql("SELECT manual_credit,drone_credit FROM players WHERE player_uid='early'"))
-      .toBe('201500|1987200');
+  it.each([[65, 2], [65, 12], [65, 24], [1000, 24], [100000, 24], [500000000, 24]])(
+    'bounds offline production at %i lifetime power after %i hours', (lifetime, hours) => {
+      const uid = `offline-${lifetime}-${hours}`;
+      sql(`SELECT public.ensure_player('${uid}');
+           UPDATE world_state SET total_depth_meters=0;
+           UPDATE players SET lifetime_raw_power=${lifetime}, credit_at=now()-interval '${hours} hours'
+           WHERE player_uid='${uid}'`);
+      // One manual unit settles the window without spending any passive power.
+      sql(dig(uid, uid, 1));
+      const [manual, drone] = sql(`SELECT manual_credit+1, drone_credit FROM players
+                                  WHERE player_uid='${uid}'`).split('|').map(Number);
+      const feasible = bestOffline(lifetime, hours);
+      expect(drone).toBeGreaterThanOrEqual(feasible);
+      expect(drone).toBeLessThanOrEqual(feasible * 1.05);
+      if (lifetime === 65) {
+        expect(drone).toBe(7200);
+        expect(manual).toBeLessThan(100000);
+      }
+      if (lifetime === 500000000) expect(manual).toBe(6 * 101 * 600);
+    },
+  );
+
+  it('covers a failed first batch and two hours of one drone without double credit', () => {
+    sql("UPDATE world_state SET total_depth_meters=0");
+    const first = `SELECT accepted_raw_power FROM record_dig_raw('retry65','delayed',65,
+      floor(extract(epoch FROM now()))::bigint - 7200)`;
+    expect(sql(first)).toBe('65');
+    expect(sql(first)).toBe('65');
+    expect(sql(dig('remainder', 'delayed', 7200))).toBe('7200|0|7200|f');
+    expect(sql("SELECT lifetime_raw_power FROM players WHERE player_uid='delayed'")).toBe('7265');
+  });
+
+  it('uses an existing creation time once and caps initial credit even after days', () => {
+    sql(`SELECT public.ensure_player('known');
+         UPDATE players SET created_at=now()-interval '2 days' WHERE player_uid='known';
+         UPDATE world_state SET total_depth_meters=0`);
+    const accepted = Number(sql(dig('return', 'known', 1000000)).split('|')[0]);
+    expect(accepted).toBeGreaterThanOrEqual(7265);
+    expect(accepted).toBeLessThanOrEqual(4096 + 7200);
+    expect(sql(dig('return', 'known', 1000000))).toBe(`${accepted}|${1000000-accepted}|${accepted}|t`);
+  });
+
+  it('supports immediate drill upgrades throughout a normal five-minute window', () => {
+    let ore = 65, power = 0, level = 0;
+    for (let tap = 0; tap < 300 * 6; tap++) {
+      const cost = getUpgradeCost('drill', level);
+      if (cost !== null && ore >= cost) { ore -= cost; level++; }
+      ore += 1 + level;
+      power += 1 + level;
+    }
+    sql(`SELECT public.ensure_player('active');
+         UPDATE players SET lifetime_raw_power=65, credit_at=now()-interval '5 minutes'
+         WHERE player_uid='active'`);
+    expect(power).toBeGreaterThan(60000);
+    expect(sql(dig('active', 'active', power)).split('|')[1]).toBe('0');
   });
 
   it('preserves geological change and remembers zero credit after refill', () => {
