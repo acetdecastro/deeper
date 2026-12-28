@@ -36,7 +36,7 @@ export default function App() {
   const tabControllerRef = useRef<ActiveTabController | null>(null);
   const firstEligibleAtRef = useRef<number | null>(null);
   const offlineReturnSyncPendingRef = useRef(false);
-  const profileFetchedRef = useRef(false);
+  const profileFetchedUidRef = useRef<string | null>(null);
 
   const ore = useGameStore((s) => s.ore);
   const pendingRawPower = useGameStore((s) => s.pendingRawPower);
@@ -137,12 +137,12 @@ export default function App() {
     };
   }, []);
 
-  // 2. Automatic Firebase Anonymous Auth + one-time profile fetch
+  // 2. Automatic Firebase Anonymous Auth + per-UID profile fetch
   useEffect(() => {
     const onSignedIn = (uid: string) => {
       useGameStore.getState().setPlayerUid(uid);
-      if (!profileFetchedRef.current) {
-        profileFetchedRef.current = true;
+      if (profileFetchedUidRef.current !== uid) {
+        profileFetchedUidRef.current = uid;
         void loadProfile(getAuthContext);
       }
       if (offlineReturnSyncPendingRef.current && !document.hidden) {

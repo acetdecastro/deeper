@@ -404,3 +404,374 @@ describe('Phase 2B — Profile Reroll Cooldown & Country Store Actions', () => {
     expect(useGameStore.getState().profile?.countryCode).toBeNull();
   });
 });
+
+describe('Phase 2B.1 — Final Regression Fixes', () => {
+  beforeEach(() => {
+    resetCommunityCachesForTests();
+    useGameStore.setState({
+      ...createInitialPlayerState(1_000_000),
+      hydrated: true,
+      dirty: false,
+      connectionStatus: 'connected',
+      syncState: 'idle',
+      syncMessage: null,
+      saveError: null,
+      corruptedSaveDetected: false,
+      offlineSummary: null,
+      isSyncing: false,
+      isSecondaryTab: false,
+      worldUpdatedAt: null,
+      firstSessionSyncDone: false,
+      nextAutoSyncAt: 1_300_000,
+      manualCooldownUntil: 0,
+      retryAttempt: 0,
+      nextRetryAt: null,
+      lastAcceptedSummary: null,
+      profile: null,
+      profileUid: null,
+      profileLoaded: false,
+      profileLoading: false,
+      profileError: null,
+      rerollCooldownUntil: 0,
+      profileMutationVersion: 0,
+      leaderboard: [],
+      totalUniqueDiggers: 0,
+      recentActivity: [],
+      leaderboardUpdatedAt: null,
+      activityUpdatedAt: null,
+      communityLastFetchedAt: null,
+      activityLastFetchedAt: null,
+      communityLoading: false,
+      activityLoading: false,
+      communityError: null,
+    });
+  });
+
+  it('Issue 1: prevents lifetime contribution double-counting after lost ack, profile reload, and idempotent retry', async () => {
+    const storage = createMemoryStorage();
+    // Local had 100m, submitted 10m (succeeded on server -> 110m), ack was lost,
+    // player also dug 3.5 raw power since then (13.5 total pending).
+    useGameStore.setState({
+      playerUid: 'uid-player-1',
+      totalContributedMeters: 100,
+      pendingRawPower: 13.5,
+      unresolvedSubmission: {
+        submissionId: 'sub-lost-ack',
+        kind: 'rawPower',
+        amount: 10,
+        playerUid: 'uid-player-1',
+        createdAt: 999_000,
+      },
+    });
+
+    // On reload, GET /api/profile returns authoritative totalMeters: 110
+    const profileFetch: FetchLike = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          exists: true,
+          profile: {
+            publicPlayerId: 'pub-1',
+            displayName: 'CopperMole-42',
+            countryCode: 'PH',
+            totalMeters: 110,
+            rerollCooldownSeconds: 0,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await useGameStore.getState().loadProfile(defaultAuth('uid-player-1'), profileFetch);
+    expect(useGameStore.getState().totalContributedMeters).toBe(110);
+
+    // Retry original submission -> server returns alreadyApplied: true, acceptedDeltaMeters: 10, player.totalMeters: 110
+    const retryFetch: FetchLike = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          submissionId: 'sub-lost-ack',
+          acceptedRawPower: 10,
+          acceptedDeltaMeters: 10,
+          alreadyApplied: true,
+          world: {
+            id: 'earth',
+            total_depth_meters: 500,
+            updated_at: '2026-12-28T12:30:00Z',
+          },
+          player: {
+            publicPlayerId: 'pub-1',
+            displayName: 'CopperMole-42',
+            countryCode: 'PH',
+            totalMeters: 110,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await useGameStore.getState().syncContributions(defaultAuth('uid-player-1'), {
+      trigger: 'manual',
+      fetchImpl: retryFetch,
+      storage,
+      nowMs: 1_100_000,
+      maxBatches: 1,
+    });
+
+    const after = useGameStore.getState();
+    expect(after.totalContributedMeters).toBe(110); // NOT 120!
+    expect(after.profile?.totalMeters).toBe(110);
+    expect(after.pendingRawPower).toBe(3.5); // 10 deducted once, 3.5 preserved!
+    expect(after.unresolvedSubmission).toBeNull();
+  });
+
+  it('Issue 2: isolates profile state across anonymous UID changes and ignores delayed responses from old UID', async () => {
+    let resolveOldProfile!: (res: Response) => void;
+    const delayedOldProfileFetch: FetchLike = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveOldProfile = resolve;
+        }),
+    );
+
+    useGameStore.setState({
+      playerUid: 'uid-A',
+      ore: 75,
+      drillLevel: 3,
+      droneLevel: 2,
+      pendingRawPower: 25,
+      totalContributedMeters: 150,
+      profile: {
+        publicPlayerId: 'pub-A',
+        displayName: 'CopperMole-42',
+        countryCode: 'PH',
+        totalMeters: 150,
+        rerollCooldownSeconds: 45,
+      },
+      profileUid: 'uid-A',
+      profileLoaded: true,
+      profileError: 'Old error',
+      rerollCooldownUntil: 9_999_999,
+      unresolvedSubmission: {
+        submissionId: 'sub-A',
+        kind: 'rawPower',
+        amount: 10,
+        playerUid: 'uid-A',
+        createdAt: 1000,
+      },
+    });
+
+    // Start an in-flight profile fetch for uid-A and let getAuthContext resolve so fetch is in flight
+    const oldFetchPromise = useGameStore
+      .getState()
+      .loadProfile(defaultAuth('uid-A'), delayedOldProfileFetch);
+    await Promise.resolve();
+
+    // Switch Firebase anonymous identity to uid-B
+    useGameStore.getState().setPlayerUid('uid-B');
+
+    const switched = useGameStore.getState();
+    expect(switched.playerUid).toBe('uid-B');
+    expect(switched.profile).toBeNull();
+    expect(switched.profileUid).toBeNull();
+    expect(switched.profileLoaded).toBe(false);
+    expect(switched.profileError).toBeNull();
+    expect(switched.rerollCooldownUntil).toBe(0);
+    expect(switched.totalContributedMeters).toBe(0);
+    // Local equipment, ore, pendingRawPower, and unresolvedSubmission ownership preserved!
+    expect(switched.ore).toBe(75);
+    expect(switched.drillLevel).toBe(3);
+    expect(switched.droneLevel).toBe(2);
+    expect(switched.pendingRawPower).toBe(25);
+    expect(switched.unresolvedSubmission?.playerUid).toBe('uid-A');
+
+    // Now the delayed uid-A profile response resolves -> MUST be ignored!
+    resolveOldProfile(
+      new Response(
+        JSON.stringify({
+          exists: true,
+          profile: {
+            publicPlayerId: 'pub-A',
+            displayName: 'CopperMole-42',
+            countryCode: 'PH',
+            totalMeters: 150,
+            rerollCooldownSeconds: 30,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await oldFetchPromise;
+
+    expect(useGameStore.getState().profile).toBeNull();
+    expect(useGameStore.getState().totalContributedMeters).toBe(0);
+  });
+
+  it('Issue 3: hydrates historical activity from PostgreSQL even when recordRecentActivityEvent fires on a cold cache', async () => {
+    const t0 = 2_000_000;
+    // Cold start: a new dig is recorded BEFORE any GET /api/community read
+    recordRecentActivityEvent(
+      {
+        eventId: 'ev-live-1',
+        publicPlayerId: 'pub-live',
+        displayName: 'QuartzDuck-18',
+        countryCode: 'JP',
+        deltaMeters: 25,
+        createdAt: new Date(1_700_000_500_000).toISOString(),
+      },
+      t0,
+    );
+
+    const historicalEvents: PublicActivityEvent[] = [
+      {
+        eventId: 'ev-hist-1',
+        publicPlayerId: 'pub-h1',
+        displayName: 'IronOtter-51',
+        countryCode: null,
+        deltaMeters: 100,
+        createdAt: new Date(1_700_000_400_000).toISOString(),
+      },
+      {
+        eventId: 'ev-hist-2',
+        publicPlayerId: 'pub-h2',
+        displayName: 'RustyFox-07',
+        countryCode: 'US',
+        deltaMeters: 50,
+        createdAt: new Date(1_700_000_300_000).toISOString(),
+      },
+    ];
+
+    const dbFetcher = vi.fn(async () => historicalEvents);
+
+    // First read MUST still hydrate from PostgreSQL and merge with the live event!
+    const hydrated = await getCachedRecentActivity(dbFetcher, t0 + 1000);
+    expect(dbFetcher).toHaveBeenCalledTimes(1);
+    expect(hydrated.stale).toBe(false);
+    expect(hydrated.data.recentActivity.map((e) => e.eventId)).toEqual([
+      'ev-live-1',
+      'ev-hist-1',
+      'ev-hist-2',
+    ]);
+
+    // Subsequent read within 60s uses the hydrated cache without another DB query
+    const cachedHit = await getCachedRecentActivity(dbFetcher, t0 + 10_000);
+    expect(dbFetcher).toHaveBeenCalledTimes(1);
+    expect(cachedHit.data.recentActivity).toHaveLength(3);
+  });
+
+  it('Issue 4: prevents older in-flight leaderboard refresh from restoring removed country flag', async () => {
+    let resolveStaleLeaderboard!: (snap: LeaderboardSnapshot) => void;
+    const slowLeaderboardFetcher = vi.fn(
+      () =>
+        new Promise<LeaderboardSnapshot>((resolve) => {
+          resolveStaleLeaderboard = resolve;
+        }),
+    );
+
+    const t0 = 3_000_000;
+    // Leaderboard refresh starts at t0 (when DB still had countryCode: 'PH')
+    const refreshPromise = getCachedLeaderboard(slowLeaderboardFetcher, t0);
+
+    // While refresh is in flight, player clears their country to null at t0 + 100
+    updateCachedPlayerAppearance('pub-1', 'CopperMole-42', null, t0 + 100);
+
+    // Now the older DB refresh resolves with stale countryCode: 'PH'
+    resolveStaleLeaderboard({
+      leaderboard: [
+        {
+          publicPlayerId: 'pub-1',
+          displayName: 'CopperMole-42',
+          countryCode: 'PH',
+          totalMeters: 500,
+        },
+      ],
+      totalUniqueDiggers: 1,
+      updatedAt: new Date(t0).toISOString(),
+    });
+
+    const result = await refreshPromise;
+    expect(result.data.leaderboard[0].countryCode).toBeNull();
+
+    // Subsequent cached read also preserves null
+    const cached = await getCachedLeaderboard(slowLeaderboardFetcher, t0 + 5000);
+    expect(cached.data.leaderboard[0].countryCode).toBeNull();
+  });
+
+  it('Issue 4 (client): prevents older in-flight community fetch from overwriting cleared country in store', async () => {
+    let resolveCommunity!: (res: Response) => void;
+    const slowCommunityFetch: FetchLike = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveCommunity = resolve;
+        }),
+    );
+
+    useGameStore.setState({
+      playerUid: 'uid-1',
+      profile: {
+        publicPlayerId: 'pub-1',
+        displayName: 'CopperMole-42',
+        countryCode: 'PH',
+        totalMeters: 100,
+        rerollCooldownSeconds: 0,
+      },
+    });
+
+    const communityPromise = useGameStore
+      .getState()
+      .loadCommunity({ force: true, fetchImpl: slowCommunityFetch, nowMs: 4_000_000 });
+
+    // Player clears country while community fetch is in flight
+    const clearCountryFetch: FetchLike = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          profile: {
+            publicPlayerId: 'pub-1',
+            displayName: 'CopperMole-42',
+            countryCode: null,
+            totalMeters: 100,
+            rerollCooldownSeconds: 0,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await useGameStore
+      .getState()
+      .updateCountry(defaultAuth('uid-1'), null, clearCountryFetch);
+
+    // Older community response arrives with stale countryCode: 'PH'
+    resolveCommunity(
+      new Response(
+        JSON.stringify({
+          leaderboard: [
+            {
+              publicPlayerId: 'pub-1',
+              displayName: 'CopperMole-42',
+              countryCode: 'PH',
+              totalMeters: 100,
+            },
+          ],
+          totalUniqueDiggers: 1,
+          recentActivity: [
+            {
+              eventId: 'ev-1',
+              publicPlayerId: 'pub-1',
+              displayName: 'CopperMole-42',
+              countryCode: 'PH',
+              deltaMeters: 100,
+              createdAt: '2026-12-28T12:00:00Z',
+            },
+          ],
+          leaderboardUpdatedAt: '2026-12-28T12:00:00Z',
+          activityUpdatedAt: '2026-12-28T12:00:00Z',
+          stale: false,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    await communityPromise;
+    expect(useGameStore.getState().leaderboard[0].countryCode).toBeNull();
+    expect(useGameStore.getState().recentActivity[0].countryCode).toBeNull();
+  });
+});

@@ -28,10 +28,18 @@ export interface ActivitySnapshot {
 export const LEADERBOARD_CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 export const ACTIVITY_CACHE_TTL_MS = 60 * 1000; // 60 seconds
 const MAX_ACTIVITY_EVENTS = 10;
+const MAX_APPEARANCE_OVERRIDES = 500;
 
 interface CacheBox<T> {
   data: T;
   fetchedAt: number;
+  hydrated: boolean;
+}
+
+interface AppearanceOverride {
+  displayName: string;
+  countryCode: string | null;
+  updatedAtMs: number;
 }
 
 let leaderboardCache: CacheBox<LeaderboardSnapshot> | null = null;
@@ -39,6 +47,58 @@ let leaderboardPending: Promise<LeaderboardSnapshot> | null = null;
 
 let activityCache: CacheBox<ActivitySnapshot> | null = null;
 let activityPending: Promise<ActivitySnapshot> | null = null;
+
+const appearanceOverrides = new Map<string, AppearanceOverride>();
+
+function pruneAppearanceOverrides(nowMs: number): void {
+  const cutoff = nowMs - LEADERBOARD_CACHE_TTL_MS;
+  for (const [id, override] of appearanceOverrides) {
+    if (override.updatedAtMs < cutoff) {
+      appearanceOverrides.delete(id);
+    }
+  }
+  while (appearanceOverrides.size > MAX_APPEARANCE_OVERRIDES) {
+    const oldestKey = appearanceOverrides.keys().next().value;
+    if (!oldestKey) break;
+    appearanceOverrides.delete(oldestKey);
+  }
+}
+
+function applyAppearanceOverridesToLeaderboard(
+  entries: PublicLeaderboardEntry[],
+  refreshStartedAt: number,
+): PublicLeaderboardEntry[] {
+  if (appearanceOverrides.size === 0) return entries;
+  return entries.map((entry) => {
+    const override = appearanceOverrides.get(entry.publicPlayerId);
+    if (override && override.updatedAtMs >= refreshStartedAt) {
+      return {
+        ...entry,
+        displayName: override.displayName,
+        countryCode: override.countryCode,
+      };
+    }
+    return entry;
+  });
+}
+
+function applyAppearanceOverridesToActivity(
+  events: PublicActivityEvent[],
+  refreshStartedAt: number,
+): PublicActivityEvent[] {
+  if (appearanceOverrides.size === 0) return events;
+  return events.map((ev) => {
+    const override = appearanceOverrides.get(ev.publicPlayerId);
+    if (override && override.updatedAtMs >= refreshStartedAt) {
+      return {
+        ...ev,
+        displayName: override.displayName,
+        countryCode: override.countryCode,
+      };
+    }
+    return ev;
+  });
+}
 
 function mergeActivityEvents(
   incoming: PublicActivityEvent[],
@@ -63,7 +123,7 @@ function mergeActivityEvents(
 /**
  * Lazy 15-minute leaderboard + total unique diggers cache.
  * Zero background timers, shared in-flight promise deduplication,
- * and safe stale snapshot fallback on temporary upstream failures.
+ * appearance-override race protection, and safe stale fallback on errors.
  */
 export async function getCachedLeaderboard(
   fetcher: () => Promise<LeaderboardSnapshot>,
@@ -71,6 +131,7 @@ export async function getCachedLeaderboard(
 ): Promise<{ data: LeaderboardSnapshot; stale: boolean }> {
   if (
     leaderboardCache &&
+    leaderboardCache.hydrated &&
     nowMs - leaderboardCache.fetchedAt < LEADERBOARD_CACHE_TTL_MS
   ) {
     return { data: leaderboardCache.data, stale: false };
@@ -91,9 +152,20 @@ export async function getCachedLeaderboard(
   const refreshStartedAt = nowMs;
   leaderboardPending = fetcher()
     .then((incoming) => {
-      // Do not overwrite a newer snapshot if another refresh already landed
+      const protectedEntries = applyAppearanceOverridesToLeaderboard(
+        incoming.leaderboard,
+        refreshStartedAt,
+      );
+      const snapshot: LeaderboardSnapshot = {
+        ...incoming,
+        leaderboard: protectedEntries,
+      };
       if (!leaderboardCache || refreshStartedAt >= leaderboardCache.fetchedAt) {
-        leaderboardCache = { data: incoming, fetchedAt: refreshStartedAt };
+        leaderboardCache = {
+          data: snapshot,
+          fetchedAt: refreshStartedAt,
+          hydrated: true,
+        };
       }
       return leaderboardCache.data;
     })
@@ -114,14 +186,18 @@ export async function getCachedLeaderboard(
 
 /**
  * Lazy 60-second recent activity cache.
- * Merges incoming DB events with any newer in-memory events appended from
- * POST /api/dig so stale refreshes never drop newly accepted contributions.
+ * Distinguishes cold-start in-memory events (hydrated: false) from a fully
+ * hydrated DB snapshot so historical contributions are never hidden on cold start.
  */
 export async function getCachedRecentActivity(
   fetcher: () => Promise<PublicActivityEvent[]>,
   nowMs: number = Date.now(),
 ): Promise<{ data: ActivitySnapshot; stale: boolean }> {
-  if (activityCache && nowMs - activityCache.fetchedAt < ACTIVITY_CACHE_TTL_MS) {
+  if (
+    activityCache &&
+    activityCache.hydrated &&
+    nowMs - activityCache.fetchedAt < ACTIVITY_CACHE_TTL_MS
+  ) {
     return { data: activityCache.data, stale: false };
   }
 
@@ -137,17 +213,26 @@ export async function getCachedRecentActivity(
     }
   }
 
+  const refreshStartedAt = nowMs;
   activityPending = fetcher()
     .then((incoming) => {
       const merged = mergeActivityEvents(
         incoming,
         activityCache?.data.recentActivity ?? [],
       );
+      const protectedEvents = applyAppearanceOverridesToActivity(
+        merged,
+        refreshStartedAt,
+      );
       const snapshot: ActivitySnapshot = {
-        recentActivity: merged,
-        updatedAt: new Date(nowMs).toISOString(),
+        recentActivity: protectedEvents,
+        updatedAt: new Date(refreshStartedAt).toISOString(),
       };
-      activityCache = { data: snapshot, fetchedAt: nowMs };
+      activityCache = {
+        data: snapshot,
+        fetchedAt: refreshStartedAt,
+        hydrated: true,
+      };
       return snapshot;
     })
     .finally(() => {
@@ -167,29 +252,42 @@ export async function getCachedRecentActivity(
 
 /**
  * Immediately prepends a newly accepted contribution to the bounded recent
- * activity cache without rebuilding the 15-minute leaderboard cache.
+ * activity cache without marking a cold-start cache as hydrated from PostgreSQL.
  */
-export function recordRecentActivityEvent(event: PublicActivityEvent): void {
+export function recordRecentActivityEvent(
+  event: PublicActivityEvent,
+  nowMs: number = Date.now(),
+): void {
   const existing = activityCache?.data.recentActivity ?? [];
   const merged = mergeActivityEvents([event], existing);
   activityCache = {
     data: {
       recentActivity: merged,
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date(nowMs).toISOString(),
     },
-    fetchedAt: activityCache ? activityCache.fetchedAt : Date.now(),
+    fetchedAt: activityCache ? activityCache.fetchedAt : 0,
+    hydrated: activityCache ? activityCache.hydrated : false,
   };
 }
 
 /**
  * Updates display name / country code in cached activity & leaderboard entries
- * when a player edits their profile (avoids extra DB queries).
+ * and records a timestamped override so older in-flight DB refreshes cannot
+ * restore stale profile fields.
  */
 export function updateCachedPlayerAppearance(
   publicPlayerId: string,
   displayName: string,
   countryCode: string | null,
+  nowMs: number = Date.now(),
 ): void {
+  appearanceOverrides.set(publicPlayerId, {
+    displayName,
+    countryCode,
+    updatedAtMs: nowMs,
+  });
+  pruneAppearanceOverrides(nowMs);
+
   if (activityCache) {
     activityCache = {
       ...activityCache,
@@ -223,4 +321,5 @@ export function resetCommunityCachesForTests(): void {
   leaderboardPending = null;
   activityCache = null;
   activityPending = null;
+  appearanceOverrides.clear();
 }

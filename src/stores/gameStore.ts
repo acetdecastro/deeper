@@ -105,10 +105,12 @@ export interface GameStoreState extends PlayerProgressState {
 
   // Phase 2B transient profile & community state (never persisted in localStorage)
   profile: MinerProfile | null;
+  profileUid: string | null;
   profileLoaded: boolean;
   profileLoading: boolean;
   profileError: string | null;
   rerollCooldownUntil: number;
+  profileMutationVersion: number;
 
   leaderboard: LeaderboardEntry[];
   totalUniqueDiggers: number;
@@ -180,6 +182,30 @@ function extractProgress(state: GameStoreState): PlayerProgressState {
   };
 }
 
+function overlayProfileOnLeaderboard(
+  entries: LeaderboardEntry[],
+  profile: MinerProfile | null,
+): LeaderboardEntry[] {
+  if (!profile) return entries;
+  return entries.map((e) =>
+    e.publicPlayerId === profile.publicPlayerId
+      ? { ...e, displayName: profile.displayName, countryCode: profile.countryCode }
+      : e,
+  );
+}
+
+function overlayProfileOnActivity(
+  events: ActivityEvent[],
+  profile: MinerProfile | null,
+): ActivityEvent[] {
+  if (!profile) return events;
+  return events.map((ev) =>
+    ev.publicPlayerId === profile.publicPlayerId
+      ? { ...ev, displayName: profile.displayName, countryCode: profile.countryCode }
+      : ev,
+  );
+}
+
 function defaultGenerateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -212,10 +238,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   lastAcceptedSummary: null,
 
   profile: null,
+  profileUid: null,
   profileLoaded: false,
   profileLoading: false,
   profileError: null,
   rerollCooldownUntil: 0,
+  profileMutationVersion: 0,
 
   leaderboard: [],
   totalUniqueDiggers: 0,
@@ -399,8 +427,34 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     return true;
   },
 
+  /**
+   * Updates the active Firebase UID. When switching from one authenticated UID
+   * to another, clears the previous player's transient profile, errors, reroll
+   * cooldown, and identity-specific confirmed lifetime contribution while
+   * preserving local equipment, ore, pendingRawPower, and unresolvedSubmission
+   * ownership restrictions.
+   */
   setPlayerUid: (uid) => {
-    if (get().playerUid !== uid) {
+    const current = get();
+    if (current.playerUid === uid) return;
+
+    const switchingIdentity =
+      current.playerUid !== null && uid !== current.playerUid;
+
+    if (switchingIdentity) {
+      set({
+        playerUid: uid,
+        profile: null,
+        profileUid: null,
+        profileLoaded: false,
+        profileLoading: false,
+        profileError: null,
+        rerollCooldownUntil: 0,
+        totalContributedMeters: 0,
+        profileMutationVersion: current.profileMutationVersion + 1,
+        dirty: true,
+      });
+    } else {
       set({ playerUid: uid, dirty: true });
     }
   },
@@ -448,12 +502,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // Manual sync respects both post-sync cooldown AND server Retry-After limits
     if (trigger === 'manual' && nowMs < initial.manualCooldownUntil) {
       return;
     }
 
-    // Automatic/recovery triggers respect backoff timers
     if (
       trigger !== 'manual' &&
       initial.nextRetryAt !== null &&
@@ -462,8 +514,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // Pre-flight fix #2: Never auto-retry permanently rejected (HTTP 400),
-    // conflicted, or identity-mismatched states.
     if (
       trigger !== 'manual' &&
       (initial.syncState === 'permanent_error' ||
@@ -656,22 +706,31 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               ? `+${totalAcceptedMetersInRun.toLocaleString()} m contributed to Earth!`
               : `Need at least ${layerAfter.resistance} raw power for 1 m in ${layerAfter.name}. Progress preserved.`;
 
-          // Update confirmed miner profile metadata returned by POST /api/dig (avoids extra read!)
-          const updatedProfile: MinerProfile | null = result.player
-            ? {
-                publicPlayerId: result.player.publicPlayerId,
-                displayName: result.player.displayName,
-                countryCode: result.player.countryCode,
-                totalMeters: result.player.totalMeters,
-                rerollCooldownSeconds: latest.profile?.rerollCooldownSeconds ?? 0,
-              }
-            : latest.profile;
+          // Issue #1 fix: When the server returns authoritative player.totalMeters,
+          // use it directly (monotonically against latest.totalContributedMeters)
+          // instead of adding acceptedDeltaMeters a second time!
+          const sameIdentity =
+            latest.playerUid === null || latest.playerUid === authCtx.uid;
+          const nextTotalContributedMeters =
+            result.player && sameIdentity
+              ? Math.max(latest.totalContributedMeters, result.player.totalMeters)
+              : confirmed.totalContributedMeters;
+
+          const updatedProfile: MinerProfile | null =
+            result.player && sameIdentity
+              ? {
+                  publicPlayerId: result.player.publicPlayerId,
+                  displayName: result.player.displayName,
+                  countryCode: result.player.countryCode,
+                  totalMeters: nextTotalContributedMeters,
+                  rerollCooldownSeconds:
+                    latest.profile?.rerollCooldownSeconds ?? 0,
+                }
+              : latest.profile;
 
           set({
             pendingRawPower: confirmed.pendingRawPower,
-            totalContributedMeters: result.player
-              ? Math.max(confirmed.totalContributedMeters, result.player.totalMeters)
-              : confirmed.totalContributedMeters,
+            totalContributedMeters: nextTotalContributedMeters,
             confirmedGlobalDepthMeters: confirmed.confirmedGlobalDepthMeters,
             unresolvedSubmission: null,
             worldUpdatedAt: result.world.updated_at,
@@ -699,6 +758,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                   }
                 : latest.lastAcceptedSummary,
             profile: updatedProfile,
+            profileUid: updatedProfile ? authCtx.uid : latest.profileUid,
             profileLoaded: updatedProfile !== null ? true : latest.profileLoaded,
           });
 
@@ -754,8 +814,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
 
         if (result.status === 'bad_request') {
-          // Pre-flight fix #2: permanent 400 rejection clears invalid submission draft,
-          // preserves pendingRawPower, and blocks automatic retry loops.
           set({
             unresolvedSubmission: null,
             isSyncing: false,
@@ -768,14 +826,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           return;
         }
 
-        // Retryable errors: network, 5xx, invalid_ack, 429, 401 after refresh
         const attempt = get().retryAttempt;
         const backoffDelay =
           result.status === 'rate_limited' && result.retryAfterMs !== null
             ? result.retryAfterMs
             : calculateRetryDelayMs(attempt, randomFn);
 
-        // Pre-flight fix #2: manual sync ALSO respects server-provided Retry-After limits!
         const nextManualCooldown =
           result.status === 'rate_limited' && result.retryAfterMs !== null
             ? Math.max(get().manualCooldownUntil, nowMs + result.retryAfterMs)
@@ -801,14 +857,27 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   loadProfile: async (getAuthContext, fetchImpl = fetch) => {
-    if (get().profileLoading) return;
+    const mutationVersionBefore = get().profileMutationVersion;
     set({ profileLoading: true, profileError: null });
+    let requestUid: string | null = null;
     try {
       const authCtx = await getAuthContext(false);
+      requestUid = authCtx.uid;
       const profile = await fetchProfile(authCtx.idToken, fetchImpl);
+
+      // Ignore delayed response if UID changed or a newer profile mutation landed
+      const latest = get();
+      if (
+        (latest.playerUid !== null && latest.playerUid !== requestUid) ||
+        latest.profileMutationVersion !== mutationVersionBefore
+      ) {
+        return;
+      }
+
       const now = Date.now();
       set((state) => ({
         profile,
+        profileUid: requestUid,
         profileLoaded: true,
         profileLoading: false,
         rerollCooldownUntil:
@@ -820,6 +889,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           : state.totalContributedMeters,
       }));
     } catch {
+      const latest = get();
+      if (requestUid && latest.playerUid !== null && latest.playerUid !== requestUid) {
+        return;
+      }
       set({
         profileLoading: false,
         profileError: 'Could not load miner profile right now.',
@@ -835,26 +908,29 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (get().profileLoading) return;
     if (nowMs < get().rerollCooldownUntil) return;
     set({ profileLoading: true, profileError: null });
+    let requestUid: string | null = null;
     try {
       const authCtx = await getAuthContext(false);
+      requestUid = authCtx.uid;
       const res = await postRerollCallsign(authCtx.idToken, fetchImpl);
+
+      // Ignore delayed response belonging to a previous UID
+      const latest = get();
+      if (latest.playerUid !== null && latest.playerUid !== requestUid) {
+        return;
+      }
+
       if (res.status === 'ok') {
         const cooldownMs = Math.max(0, res.profile.rerollCooldownSeconds) * 1000;
         set((state) => ({
           profile: res.profile,
+          profileUid: requestUid,
           profileLoaded: true,
           profileLoading: false,
+          profileMutationVersion: state.profileMutationVersion + 1,
           rerollCooldownUntil: nowMs + cooldownMs,
-          leaderboard: state.leaderboard.map((e) =>
-            e.publicPlayerId === res.profile.publicPlayerId
-              ? { ...e, displayName: res.profile.displayName }
-              : e,
-          ),
-          recentActivity: state.recentActivity.map((ev) =>
-            ev.publicPlayerId === res.profile.publicPlayerId
-              ? { ...ev, displayName: res.profile.displayName }
-              : ev,
-          ),
+          leaderboard: overlayProfileOnLeaderboard(state.leaderboard, res.profile),
+          recentActivity: overlayProfileOnActivity(state.recentActivity, res.profile),
         }));
       } else if (res.status === 'cooldown') {
         set({
@@ -866,6 +942,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         set({ profileLoading: false, profileError: res.message });
       }
     } catch {
+      const latest = get();
+      if (requestUid && latest.playerUid !== null && latest.playerUid !== requestUid) {
+        return;
+      }
       set({
         profileLoading: false,
         profileError: 'Could not reroll callsign right now.',
@@ -876,29 +956,36 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   updateCountry: async (getAuthContext, countryCode, fetchImpl = fetch) => {
     if (get().profileLoading) return;
     set({ profileLoading: true, profileError: null });
+    let requestUid: string | null = null;
     try {
       const authCtx = await getAuthContext(false);
+      requestUid = authCtx.uid;
       const res = await postUpdateCountry(authCtx.idToken, countryCode, fetchImpl);
+
+      // Ignore delayed response belonging to a previous UID
+      const latest = get();
+      if (latest.playerUid !== null && latest.playerUid !== requestUid) {
+        return;
+      }
+
       if (res.status === 'ok') {
         set((state) => ({
           profile: res.profile,
+          profileUid: requestUid,
           profileLoaded: true,
           profileLoading: false,
-          leaderboard: state.leaderboard.map((e) =>
-            e.publicPlayerId === res.profile.publicPlayerId
-              ? { ...e, countryCode: res.profile.countryCode }
-              : e,
-          ),
-          recentActivity: state.recentActivity.map((ev) =>
-            ev.publicPlayerId === res.profile.publicPlayerId
-              ? { ...ev, countryCode: res.profile.countryCode }
-              : ev,
-          ),
+          profileMutationVersion: state.profileMutationVersion + 1,
+          leaderboard: overlayProfileOnLeaderboard(state.leaderboard, res.profile),
+          recentActivity: overlayProfileOnActivity(state.recentActivity, res.profile),
         }));
       } else {
         set({ profileLoading: false, profileError: res.message });
       }
     } catch {
+      const latest = get();
+      if (requestUid && latest.playerUid !== null && latest.playerUid !== requestUid) {
+        return;
+      }
       set({
         profileLoading: false,
         profileError: 'Could not update country right now.',
@@ -921,14 +1008,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ activityLoading: true });
     try {
       const data = await fetchCommunityActivity(fetchImpl);
+      const currentProfile = get().profile;
       set({
-        recentActivity: data.recentActivity,
+        recentActivity: overlayProfileOnActivity(
+          data.recentActivity,
+          currentProfile,
+        ),
         activityUpdatedAt: data.activityUpdatedAt,
         activityLastFetchedAt: nowMs,
         activityLoading: false,
       });
     } catch {
-      // Non-blocking: never disrupt gameplay on community errors
       set({ activityLoading: false });
     }
   },
@@ -948,10 +1038,14 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     set({ communityLoading: true, communityError: null });
     try {
       const data = await fetchCommunityFull(fetchImpl);
+      const currentProfile = get().profile;
       set({
-        leaderboard: data.leaderboard,
+        leaderboard: overlayProfileOnLeaderboard(data.leaderboard, currentProfile),
         totalUniqueDiggers: data.totalUniqueDiggers,
-        recentActivity: data.recentActivity,
+        recentActivity: overlayProfileOnActivity(
+          data.recentActivity,
+          currentProfile,
+        ),
         leaderboardUpdatedAt: data.leaderboardUpdatedAt,
         activityUpdatedAt: data.activityUpdatedAt,
         communityLastFetchedAt: nowMs,

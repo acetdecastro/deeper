@@ -48,7 +48,7 @@ export class ExcavationCompleteError extends Error {
 
 export class LegacyPathDisabledError extends Error {
   constructor() {
-    super('Legacy deltaMeters submissions are no longer accepted beyond Crust');
+    super('Legacy deltaMeters submissions are restricted to reconciling existing historical submissions');
     this.name = 'LegacyPathDisabledError';
   }
 }
