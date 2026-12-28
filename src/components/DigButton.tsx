@@ -19,11 +19,31 @@ export function DigButton({
   useLayoutEffect(() => {
     const cancel = () => hold.stop();
     const visibility = () => { if (document.hidden) cancel(); };
+    const release = (event: KeyboardEvent) => {
+      if (event.key === ' ') hold.stop(' ');
+    };
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || event.defaultPrevented || disabled || document.hidden ||
+          event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing ||
+          document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"]') ||
+          (event.target instanceof Element && event.target.closest(
+            'button, input, textarea, select, a, summary, form, [contenteditable], [role], [tabindex]'
+          ))) return;
+      event.preventDefault();
+      if (!event.repeat) hold.start(' ');
+    };
+    const stopShortcut = () => hold.stop(' ');
+    document.addEventListener('keydown', shortcut);
+    document.addEventListener('keyup', release);
+    document.addEventListener('focusin', stopShortcut);
     window.addEventListener('blur', cancel);
     window.addEventListener('pagehide', cancel);
     document.addEventListener('visibilitychange', visibility);
     return () => {
       cancel();
+      document.removeEventListener('keydown', shortcut);
+      document.removeEventListener('keyup', release);
+      document.removeEventListener('focusin', stopShortcut);
       window.removeEventListener('blur', cancel);
       window.removeEventListener('pagehide', cancel);
       document.removeEventListener('visibilitychange', visibility);
