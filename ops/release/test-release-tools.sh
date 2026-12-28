@@ -567,6 +567,36 @@ assert_pass "50. Valid internal runtime file symlink (node_modules/.bin/hono-cli
   bash "$SCRIPT_DIR/verify-package.sh" --dir "$FIX_VALID" --manifest "$SYM_VALID_MANIFEST"
 rm -rf "$FIX_VALID/node_modules/.bin"
 
+# 51. Regular file reached through an external parent directory symlink
+OUTSIDE_DIR="$TMP_ROOT/outside-parent-dir"
+mkdir -p "$OUTSIDE_DIR"
+printf 'synthetic-outside-file\n' > "$OUTSIDE_DIR/secret.txt"
+ln -s "$OUTSIDE_DIR" "$FIX_VALID/linked-parent"
+PARENT_SYM_MANIFEST="$TMP_ROOT/parent-sym-manifest.txt"
+cp "$VALID_MANIFEST" "$PARENT_SYM_MANIFEST"
+printf 'linked-parent/secret.txt\n' >> "$PARENT_SYM_MANIFEST"
+assert_fail_match "51. Regular file reached through external parent directory symlink" \
+  "resolves outside release root: linked-parent/secret\.txt" \
+  bash "$SCRIPT_DIR/verify-package.sh" --dir "$FIX_VALID" --manifest "$PARENT_SYM_MANIFEST"
+rm -f "$FIX_VALID/linked-parent"
+
+# 52. Bidirectional archive inventory check detects missing validated manifest entry
+REAL_TAR="$(command -v tar)"
+FAKE_TAR_BIN="$TMP_ROOT/fake-tar-bin"
+mkdir -p "$FAKE_TAR_BIN"
+cat > "$FAKE_TAR_BIN/tar" <<EOF
+#!/usr/bin/env bash
+if [[ "\${1:-}" == "-tzf" ]]; then
+  "$REAL_TAR" "\$@" | grep -v '^package\.json\$'
+else
+  exec "$REAL_TAR" "\$@"
+fi
+EOF
+chmod +x "$FAKE_TAR_BIN/tar"
+assert_fail_match "52. Bidirectional archive inventory rejects missing validated manifest entry" \
+  "Archive missing validated manifest entry: package\.json" \
+  env PATH="${FAKE_TAR_BIN}:${PATH}" bash "$SCRIPT_DIR/verify-package.sh" --dir "$FIX_VALID" --manifest "$VALID_MANIFEST"
+
 echo "=== Summary: $PASSED passed, $FAILED failed ==="
 if [[ "$FAILED" -gt 0 ]]; then
   exit 1

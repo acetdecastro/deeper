@@ -137,25 +137,45 @@ PATH_ERRORS="$(node -e '
       errors.push("directory entry not permitted: " + raw);
       continue;
     }
-    if (lstat.isSymbolicLink()) {
-      let real;
-      try {
-        real = fs.realpathSync(candidate);
-      } catch {
+    if (!lstat.isFile() && !lstat.isSymbolicLink()) {
+      errors.push("unsupported non-file entry: " + raw);
+      continue;
+    }
+    let real;
+    try {
+      real = fs.realpathSync(candidate);
+    } catch {
+      if (lstat.isSymbolicLink()) {
         errors.push("dangling symlink not permitted: " + raw);
-        continue;
+      } else {
+        errors.push("failed to resolve canonical path: " + raw);
       }
-      if (real !== root && !real.startsWith(root + path.sep)) {
+      continue;
+    }
+    if (real !== root && !real.startsWith(root + path.sep)) {
+      if (lstat.isSymbolicLink()) {
         errors.push("symlink resolves outside release root: " + raw);
+      } else {
+        errors.push("resolves outside release root: " + raw);
+      }
+      continue;
+    }
+    if (lstat.isSymbolicLink()) {
+      let targetStat;
+      try {
+        targetStat = fs.statSync(real);
+      } catch {
+        errors.push("failed to stat symlink target: " + raw);
         continue;
       }
-      if (fs.statSync(real).isDirectory()) {
+      if (targetStat.isDirectory()) {
         errors.push("symlink to directory not permitted: " + raw);
         continue;
       }
-    } else if (!lstat.isFile()) {
-      errors.push("unsupported non-file entry: " + raw);
-      continue;
+      if (!targetStat.isFile()) {
+        errors.push("symlink to unsupported non-file entry: " + raw);
+        continue;
+      }
     }
   }
   if (errors.length > 0) {
@@ -444,21 +464,33 @@ else
 
   COPYFILE_DISABLE=1 tar -czf "$TMP_TAR" -C "$PKG_DIR" -T "$TMP_LIST"
 
-  # Verify final archive inventory matches the validated manifest (prevents silent expansion)
+  # Verify final archive inventory matches the validated manifest bidirectionally
   TMP_ARCHIVE_LIST="$TMP_DIR/archive-inventory.txt"
   tar -tzf "$TMP_TAR" | sed 's#^\./##' | awk 'NF > 0' > "$TMP_ARCHIVE_LIST"
   ARCHIVE_DIFF="$(node -e '
     const fs = require("node:fs");
-    const manifest = new Set(fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).filter(Boolean));
-    const archived = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean);
-    const unexpected = archived.filter((entry) => !manifest.has(entry));
-    if (unexpected.length > 0) {
-      process.stdout.write(unexpected.slice(0, 10).join("\n"));
+    const manifestList = fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).filter(Boolean);
+    const archivedList = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean);
+    const manifestSet = new Set(manifestList);
+    const archivedSet = new Set(archivedList);
+    const issues = [];
+    for (const entry of archivedList) {
+      if (!manifestSet.has(entry)) issues.push("unexpected\t" + entry);
+    }
+    for (const entry of manifestList) {
+      if (!archivedSet.has(entry)) issues.push("missing\t" + entry);
+    }
+    if (issues.length > 0) {
+      process.stdout.write(issues.slice(0, 20).join("\n"));
     }
   ' "$TMP_LIST" "$TMP_ARCHIVE_LIST")"
   if [[ -n "$ARCHIVE_DIFF" ]]; then
-    while IFS= read -r extra; do
-      fail "Archive contains unlisted entry not in validated manifest: $extra"
+    while IFS=$'\t' read -r kind entry; do
+      if [[ "$kind" == "unexpected" ]]; then
+        fail "Archive contains unlisted entry not in validated manifest: $entry"
+      else
+        fail "Archive missing validated manifest entry: $entry"
+      fi
     done <<< "$ARCHIVE_DIFF"
   else
     pass "Final archive inventory matches validated manifest ($MANIFEST_COUNT entries)"
