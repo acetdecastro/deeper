@@ -1,3 +1,4 @@
+import { verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -16,7 +17,7 @@ function fixture(sql) {
     'psql', '-X', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'deeper_local', '-c', sql]);
 }
 mkdirSync('test-results', { recursive: true });
-const shot = (page, name) => page.screenshot({ path: `test-results/${name}.png`, fullPage: true });
+const shot = (page, name) => page.screenshot({ path: `test-results/${name}.png` });
 const dig = page => page.getByRole('button', { name: /^dig \+/i });
 const saved = page => page.evaluate(() => JSON.parse(localStorage['deeper:save:v2']));
 const synced = page => page.waitForResponse(origin + '/api/dig').then(async response => {
@@ -24,7 +25,7 @@ const synced = page => page.waitForResponse(origin + '/api/dig').then(async resp
   return response.json();
 });
 
-async function miner() {
+async function miner(mockClock = true) {
   const context = await browser.newContext({ hasTouch: true, viewport: { width: 430, height: 900 } });
   await context.route('**/*', route => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
@@ -33,7 +34,7 @@ async function miner() {
   });
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
-  await page.clock.install();
+  if (mockClock) await page.clock.install();
   const signup = page.waitForResponse(r => r.url().includes('/accounts:signUp?'));
   const profile = page.waitForResponse(origin + '/api/profile');
   await page.goto(origin);
@@ -203,6 +204,16 @@ try {
   assert.equal((await crossing.json()).world.total_depth_meters, 35002);
   assert.equal((await api.get(origin + '/.local/password')).status(), 403);
   console.log('Mantle resistance and Vite credential protection passed');
+
+  await other.context().close();
+  await verifyLayouts(reopened, dig);
+  await reopened.close();
+  await verifyShortcuts(b.page, dig);
+  await b.page.context().close();
+  const live = await miner(false);
+  await sampleFrames(live.page);
+  await live.page.context().close();
+  assert.deepEqual(errors, []);
 
   execFileSync('bash', ['scripts/local-db/db.sh', 'test-outage']);
   const outage = await api.get(profile, { headers: a.headers });
