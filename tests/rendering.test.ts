@@ -129,7 +129,12 @@ it('owns one frame, pauses when hidden, bounds time and disconnects on cleanup',
   const renderer = mount();
   frame(100);
   frame(900);
-  expect(scene.draw).toHaveBeenLastCalledWith(64, 2, false);
+  expect(scene.draw).toHaveBeenLastCalledWith(64, 2, false, false);
+  renderer.setCinematic(true);
+  frame(916);
+  expect(scene.draw).toHaveBeenLastCalledWith(16, 2, false, true);
+  expect(scene.resize).toHaveBeenCalledTimes(1);
+  renderer.setCinematic(false);
   function hide(hidden: boolean) {
     doc.hidden = hidden;
     doc.dispatchEvent(new Event('visibilitychange'));
@@ -138,7 +143,7 @@ it('owns one frame, pauses when hidden, bounds time and disconnects on cleanup',
   expect(queue.size).toBe(0);
   hide(false);
   frame(99999);
-  expect(scene.draw).toHaveBeenLastCalledWith(0, 2, false);
+  expect(scene.draw).toHaveBeenLastCalledWith(0, 2, false, false);
   media.matches = true;
   media.dispatchEvent(new Event('change'));
   frame(100015);

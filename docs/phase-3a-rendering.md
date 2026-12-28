@@ -20,15 +20,41 @@ summaries and layer changes for short effects. Drone level controls the
 passive bit speed. No effects enter the game save. Activity outside the
 mounted scene is never replayed for animation.
 
+## Locked desktop references
+
+**Desktop V02.2 Standard** supersedes Desktop V01. The logo sits at top
+left, the depth and next geological threshold at top center, and ore and
+the cinematic toggle at top right. Audio and settings remain future slots.
+The Workshop and World panels collapse independently. World retains all
+ten leaderboard positions when populated, recent contributions, world
+information and the profile editor. Scroll within the panel for more.
+
+**Desktop Cinematic Mode** reveals the same panorama. Only the depth and
+layer HUD, compact DIG and Show HUD controls remain during ordinary play.
+The rig, pilot, miners, parallax, sparks and recoil continue. The scene
+suppresses floating labels. Use Show HUD or Escape to return. A dialog or
+another interaction that consumes Escape has priority.
+
+On every device the Workshop contains its heading and three purchase rows
+for Carbide Drill Bit, Auto-Rig Drone and Core Capacitor. Icons, levels,
+effects, prices and disabled states follow the existing economy. The panel
+ends after the third row. There is no Workshop illustration or second
+scene. Find personal statistics in Dig under Diagnostics & Detailed Stats.
+
 ## Framing and lifecycle
 
 - Below 1280 CSS pixels the bottom navigation opens one view at a time.
   Tablets and compact desktops get a full-width cavern and bounded panels.
   Short landscape windows condense the HUD. Scroll for details or notices.
-- Starting at 1280, Workshop and World scroll separately. The canvas spans
-  the viewport behind both. The central column sets the safe width for
-  the rig and companions. Cinematic mode removes both panels and stores
-  a boolean string at `deeper:ui:cinematic`. Show panels restores them.
+- Starting at 1280, one viewport-sized canvas runs behind both overlays.
+  The center grid track protects the rig and companions in both modes.
+  The camera reserves the same HUD and control space even when hidden.
+  The mode toggle keeps both panels mounted and changes label visibility
+  in the existing renderer. It stores a boolean at `deeper:ui:cinematic`.
+  No mode transition recreates the renderer, game timers or asset cache.
+- For Phase 3B, use the existing far and near planes in cavern.ts for
+  parallax. Draw moving props such as elevators and lanterns in scene.ts
+  using the same scene clock and camera. Keep ambient effects bounded.
 - The rig origin is bottom center. One scale preserves its aspect ratio.
   ResizeObserver updates the camera and rebuilds the two cached cave planes.
   Nearest-neighbor sampling keeps pixel edges sharp. DPR is limited to 2,

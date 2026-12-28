@@ -31,24 +31,108 @@ export async function verifyLayouts(page, dig) {
     assert(box.y >= 0 && box.y + box.height <= bottom, 'DIG above navigation at ' + width);
     assert(Math.abs(box.x + box.width / 2 - width / 2) < 2, 'centered controls at ' + width);
     if (wide) {
+      await verifyWorkshop(page);
       const left = await page.locator('.workshop').boundingBox();
       const right = await page.locator('.world').boundingBox();
       assert(left.x >= 0 && left.x + left.width <= box.x);
       assert(right.x >= box.x + box.width && right.x + right.width <= width);
     }
     await page.screenshot({ path: 'test-results/view-' + width + 'x' + height + '.png' });
+    if ([375, 390, 768].includes(width)) {
+      await page.getByRole('navigation').getByText('WORKSHOP').click();
+      await verifyWorkshop(page);
+      await page.getByRole('navigation').getByText('DIG', { exact: true }).click();
+    }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('button', { name: 'Cinematic mode' }).click();
-  assert.equal(await page.locator('.panel').count(), 0);
+  await verifyDesktopModes(page, dig);
   await page.reload();
-  const restore = page.getByRole('button', { name: 'Show panels' });
+  const restore = page.getByRole('button', { name: 'Show HUD' });
   await restore.waitFor();
   await page.waitForFunction(() => document.querySelector('canvas').width === 1440);
-  await page.screenshot({ path: 'test-results/cinematic.png' });
+  await page.screenshot({ path: 'test-results/cinematic-reloaded.png' });
   await restore.click();
   await page.locator('.world .self').waitFor();
   console.log('Viewport, orientation, current player and cinematic persistence passed');
+}
+
+export async function verifyWorkshop(page) {
+  const shop = page.locator('.workshop');
+  assert.equal(await shop.locator('.upgrade-row').count(), 3);
+  assert.equal(await shop.locator('canvas,dl').count(), 0);
+  const box = await shop.boundingBox();
+  assert(box.height < page.viewportSize().height * 0.6);
+  assert(await shop.evaluate((el) => el.scrollHeight <= el.clientHeight));
+}
+
+async function verifyDesktopModes(page, dig) {
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const canvas = await page.locator('canvas').elementHandle();
+  const camera = () =>
+    canvas.evaluate((c) => {
+      const { x, y, width, height } = c.getBoundingClientRect();
+      return [
+        c.isConnected,
+        x,
+        y,
+        width,
+        height,
+        c.width,
+        c.height,
+        ...c.getContext('2d').getTransform().toFloat64Array(),
+      ];
+    });
+  const initial = await camera();
+  assert.deepEqual(initial.slice(0, 5), [true, 0, 0, 1440, 900]);
+  const large = await dig(page).boundingBox();
+  // Monitor new timers and image decodes through a full in-place round trip.
+  await page.evaluate(() => {
+    window.restarts = [];
+    for (const [owner, key] of [
+      [window, 'setInterval'],
+      [HTMLImageElement.prototype, 'decode'],
+    ]) {
+      const original = owner[key];
+      owner[key] = function (...args) {
+        window.restarts.push(key);
+        return original.apply(this, args);
+      };
+    }
+  });
+  for (const [name, content] of [
+    ['Workshop', '.upgrade-row'],
+    ['World', '.world ol'],
+  ]) {
+    await button('Collapse ' + name).click();
+    assert(await page.locator(content).first().isHidden());
+    await button('Expand ' + name).click();
+    assert(await page.locator(content).first().isVisible());
+  }
+  await page.screenshot({ path: 'test-results/standard.png' });
+  await button('Cinematic mode').click();
+  assert.equal(
+    await page
+      .locator(
+        '.panel:visible,.mast h1:visible,.ore:visible,.strip:visible,.sync:visible,.info:visible',
+      )
+      .count(),
+    0,
+  );
+  assert((await dig(page).boundingBox()).width < large.width);
+  await page.screenshot({ path: 'test-results/cinematic.png' });
+  assert.deepEqual(await camera(), initial);
+  await page.evaluate(() =>
+    document.body.appendChild(document.createElement('dialog')).showModal(),
+  );
+  await page.keyboard.press('Escape');
+  await page.locator('dialog[open]').waitFor({ state: 'detached' });
+  assert(await button('Show HUD').isVisible());
+  await page.keyboard.press('Escape');
+  await button('Cinematic mode').click();
+  await button('Show HUD').click();
+  assert.deepEqual(await camera(), initial);
+  assert.deepEqual(await page.evaluate(() => window.restarts), []);
+  await button('Cinematic mode').click();
 }
 
 export async function verifyShortcuts(page, dig) {

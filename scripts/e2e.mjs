@@ -1,4 +1,4 @@
-import { verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
+import { verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -170,6 +170,7 @@ try {
   assert.equal(before.drillLevel, 1);
   assert.equal(before.droneLevel, 1);
   assert(before.ore >= 5);
+  await verifyWorkshop(p);
   await shot(p, 'workshop');
 
   // Advance the browser clock while the page is closed. Leave the save intact.
