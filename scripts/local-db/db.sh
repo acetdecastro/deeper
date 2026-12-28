@@ -44,6 +44,7 @@ compose up -d --wait db
     echo "INSERT INTO local_setup.applied VALUES ('$file');"
     echo '\endif'
   done
+  cat scripts/local-db/grants.sql
   echo "NOTIFY pgrst, 'reload schema';"
 } | compose exec -T db psql -X -U postgres -d deeper_local -1 -v ON_ERROR_STOP=1 -v password="$LOCAL_PASSWORD" -f -
 compose up -d rest

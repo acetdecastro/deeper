@@ -1,7 +1,6 @@
 .git/
 .gitignore
 .env*
-firebase-applet-config.json
 Dockerfile
 .next/cache/
 node_modules/.cache/

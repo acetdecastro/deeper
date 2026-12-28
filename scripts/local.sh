@@ -22,11 +22,12 @@ for (const port of [5173, 8787, 9099, 4400, 4500, 5432, 3001]) {
 }
 JS
 stop=stop
-host=0.0.0.0
+host=127.0.0.1
 if [[ ${1:-} == test ]]; then
   node scripts/guards.mjs
   stop=test-clean
-  host=127.0.0.1
+elif [[ -z ${1:-} && ${DEEPER_CLOUD_PREVIEW:-} == true ]]; then
+  host=0.0.0.0
 fi
 
 for key in "${!VITE_@}"; do unset "$key"; done

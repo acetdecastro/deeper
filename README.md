@@ -1,8 +1,10 @@
 # DEEPER local development
 
-Use Node 24, npm, Bash, Docker Compose v2 on the local Unix socket, curl,
-OpenSSL, flock and Chromium. Codex Cloud includes these tools. For a new
-task with these changes in the checkout, use this setup command.
+Use Linux with Bash 4.4+ (tested on 5.2), `flock` from util-linux, Node 24,
+npm, OpenSSL and curl 7.71+. Stock macOS Bash 3.2 is unsupported.
+Docker must be running with access to `/var/run/docker.sock` and the
+Compose v2 plugin with `up --wait` (tested on 2.40.3). Browser tests need
+Chromium. Codex Cloud includes these tools. For a new task run
 
 ```sh
 set -eu
@@ -28,8 +30,10 @@ Run **one command at a time** from the repository root.
 
 ## Cloud preview and isolation
 
-Use `npm run dev:local` as the foreground startup command. Configure only
-5173 as an authenticated HTTP preview, or forward 5173 over Cloud SSH.
+By default Vite listens on 127.0.0.1. Forward only port 5173 over Cloud SSH.
+For an authenticated Cloud HTTP preview that requires all interfaces, use
+`DEEPER_CLOUD_PREVIEW=true npm run dev:local` to bind Vite to 0.0.0.0.
+This exposes 5173 on every network interface. E2E always uses loopback.
 For a hosted Vite hostname set `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`
 to that exact hostname. Never publish this development server publicly.
 Vite proxies /api to loopback Hono on 8787 (Cloud reserves 8080) and the
@@ -44,6 +48,11 @@ and .local/firebase-debug.log. The CLI can warn about unavailable remote
 config while offline. A fresh npm install may compile re2. If either password
 is lost, use the local reset command. After an interrupted run, stop any
 leftover launcher before restarting.
+
+Production startup reads `FIREBASE_PROJECT_ID` first. If it is absent,
+the root `firebase-applet-config.json` must supply `projectId`. This file
+is eligible for packaging. Only public Firebase web configuration belongs
+there. Keep private credentials and emulator settings out of it.
 
 New migrations use UTC YYYYMMDDHHMMSS_description.sql in sql/migrations/
 after 20261228123500. Never edit applied files. Local roles and grants
