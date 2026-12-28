@@ -7,6 +7,13 @@ import type { Viewport } from './viewport';
 type Brush = CanvasRenderingContext2D;
 export type Feedback = 'impact' | 'upgrade' | 'sync' | 'breakthrough';
 
+const notices = {
+  sync: { priority: 1, text: 'Synced' },
+  upgrade: { priority: 2, text: 'Upgraded' },
+  breakthrough: { priority: 3, text: 'New layer' },
+};
+const noticeMs = 610;
+
 function drawPilot(
   c: Brush,
   art: Art,
@@ -104,6 +111,8 @@ export function createScene(c: Brush, art: Art) {
   let cursor = 0;
   let labelSide = 1;
   let age = 0;
+  let notice: (typeof notices)[keyof typeof notices] | undefined;
+  let noticeUntil = 0;
   let phase = 0;
   let sinceImpact = Infinity;
   let scenery: ReturnType<typeof cavern>;
@@ -183,25 +192,28 @@ export function createScene(c: Brush, art: Art) {
       c.imageSmoothingEnabled = false;
       bit = makeBit(c);
     },
-    hasEffects: () => particles.some((p) => p.life > 0),
+    hasEffects: () => !!notice || particles.some((p) => p.life > 0),
     feedback(kind: Feedback, reduced: boolean, ore = 0) {
-      if (kind === 'impact') pilot.accept();
-      if (kind === 'upgrade' || kind === 'breakthrough') pilot.celebrate();
+      if (kind !== 'impact') {
+        if (kind !== 'sync') pilot.celebrate();
+        // A duplicate cannot restart the animation or extend its lifetime.
+        const next = notices[kind];
+        if (!notice || next.priority > notice.priority) {
+          notice = next;
+          noticeUntil = age + noticeMs;
+        }
+        return;
+      }
+
+      pilot.accept();
       const p = particles[cursor++ % particles.length];
-      p.label =
-        kind === 'impact'
-          ? '+' + ore
-          : kind === 'upgrade'
-            ? 'Upgraded'
-            : kind === 'sync'
-              ? 'Synced'
-              : 'New layer';
-      p.x = kind === 'impact' ? 68 * labelSide : 0;
-      p.y = kind === 'impact' ? -38 : -204;
+      p.label = '+' + ore;
+      p.x = 68 * labelSide;
+      p.y = -38;
       p.vx = 0;
       p.vy = reduced ? 0 : -82;
       p.life = 0.61;
-      if (kind === 'impact' && !reduced) labelSide *= -1;
+      if (!reduced) labelSide *= -1;
     },
     draw(ms: number, drones: number, reduced: boolean, cinematic: boolean) {
       const dt = ms / 1000;
@@ -256,8 +268,18 @@ export function createScene(c: Brush, art: Art) {
       glow(c, 0, 0, impact ? 51 : 24, '#ffca23ec');
       c.lineWidth = 4;
       c.strokeStyle = '#0a0b20';
-      c.font = 'bold 22px monospace';
       c.textAlign = 'center';
+      if (age >= noticeUntil) notice = undefined;
+      if (notice && !cinematic) {
+        // Keep the entire label left of the cockpit, above the miners.
+        const rise = reduced ? 0 : 16 * (1 - (noticeUntil - age) / noticeMs);
+        const y = Math.round(-221 - rise);
+        c.font = 'bold 17px monospace';
+        c.fillStyle = '#ffdf50';
+        c.strokeText(notice.text, -105, y, 94);
+        c.fillText(notice.text, -105, y, 94);
+      }
+      c.font = 'bold 22px monospace';
       for (const p of particles) {
         p.life -= dt;
         if (p.life <= 0) continue;
