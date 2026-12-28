@@ -17,7 +17,11 @@ export function viewport(
   const w = Math.max(1, Math.round(width * density));
   const h = Math.max(1, Math.round(height * density));
   const visible = Math.round(visibleWidth * density);
-  const scale = Math.min((visible * 0.59) / rigWidth, (h * 0.82) / rigHeight);
-  return { w, h, visible, scale, x: Math.round(w / 2), y: Math.round(h * 0.9) };
+  // Desktop draws behind both HUD and controls, even when those overlays are hidden.
+  const panoramic = width >= 1280;
+  const ground = panoramic ? Math.min(height * 0.78, height - 218) / height : 0.9;
+  const available = panoramic ? Math.max(0.15, ground - 0.19) : 0.82;
+  const scale = Math.min((visible * 0.59) / rigWidth, (h * available) / rigHeight);
+  return { w, h, visible, scale, x: Math.round(w / 2), y: Math.round(h * ground) };
 }
 export type Viewport = ReturnType<typeof viewport>;

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { BottomNav, type AppTab } from './components/BottomNav';
-import { PersonalStats } from './components/PersonalStats';
 import { Icon } from './components/Icon';
 import { DigTab } from './components/DigTab';
 import { WelcomeBackBanner } from './components/WelcomeBackBanner';
@@ -41,14 +40,35 @@ export default function App() {
     media.addEventListener('change', resize);
     return () => media.removeEventListener('change', resize);
   }, []);
-  const togglePanels = () => {
-    setCinematic(!cinematic);
+  const immersive = wide && cinematic;
+  const setMode = useCallback((enabled: boolean) => {
+    setCinematic(enabled);
     try {
-      localStorage.setItem(viewPreference, String(!cinematic));
+      localStorage.setItem(viewPreference, String(enabled));
     } catch {
       /* The preference is session-only when storage is blocked. */
     }
-  };
+  }, []);
+  useEffect(() => {
+    if (!immersive) return;
+    const escape = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.repeat ||
+        event.isComposing ||
+        document.querySelector('dialog[open], [aria-modal="true"], [role="dialog"]') ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            'select, input, textarea, [contenteditable], [aria-expanded="true"]',
+          ))
+      )
+        return;
+      setMode(false);
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [immersive, setMode]);
   const [activeTab, setActiveTab] = useState<AppTab>('dig');
   const [uiNowMs, setUiNowMs] = useState<number>(() => Date.now());
   const signingInRef = useRef(false);
@@ -418,8 +438,8 @@ export default function App() {
   }, [loadActivity]);
 
   const showDig = wide || activeTab === 'dig';
-  const showWorld = wide ? !cinematic : activeTab === 'world';
-  const showWorkshop = wide ? !cinematic : activeTab === 'workshop';
+  const showWorld = wide || activeTab === 'world';
+  const showWorkshop = wide || activeTab === 'workshop';
 
   // Fetch the same cached snapshot whenever the community panel opens.
   useEffect(() => {
@@ -446,7 +466,7 @@ export default function App() {
     : nextAutoSyncAt;
 
   return (
-    <main className={wide && !cinematic ? 'shell panels' : 'shell'}>
+    <main className={immersive ? 'shell cinematic' : 'shell'}>
       <header className="mast">
         <h1>DEEPER</h1>
         <div className="ore" aria-label="Available ore">
@@ -454,8 +474,8 @@ export default function App() {
           {formatOre(ore)}
         </div>
         {wide && (
-          <button type="button" aria-pressed={cinematic} onClick={togglePanels}>
-            {cinematic ? 'Show panels' : 'Cinematic mode'}
+          <button type="button" aria-pressed={cinematic} onClick={() => setMode(!cinematic)}>
+            {cinematic ? 'Show HUD' : 'Cinematic mode'}
           </button>
         )}
       </header>
@@ -498,6 +518,7 @@ export default function App() {
       <div className="layout">
         {showDig && (
           <DigTab
+            cinematic={immersive}
             profile={profile}
             layer={layer}
             connectionStatus={connectionStatus}
@@ -527,14 +548,6 @@ export default function App() {
               levels={levels}
               disabled={isSecondaryTab}
               onPurchase={purchaseUpgrade}
-            />
-            <PersonalStats
-              ore={ore}
-              pendingRawPower={pendingRawPower}
-              confirmedGlobalDepthMeters={confirmedGlobalDepthMeters}
-              totalContributedMeters={totalContributedMeters}
-              stats={stats}
-              resistance={layer.resistance}
             />
           </aside>
         )}

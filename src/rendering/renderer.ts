@@ -11,6 +11,7 @@ export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
   let previous: number | undefined;
   let view: Viewport | undefined;
   let disposed = false;
+  let cinematic = false;
   let dirty = true;
   const scene = createScene(c, loadArt(invalidate));
 
@@ -45,7 +46,7 @@ export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
     }
     const delta = Math.min(64, Math.max(0, now - (previous ?? now)));
     previous = now;
-    scene.draw(delta, drones(), motion.matches);
+    scene.draw(delta, drones(), motion.matches, cinematic);
     if (!motion.matches || scene.hasEffects()) schedule();
     else previous = undefined;
   }
@@ -65,6 +66,10 @@ export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
   document.addEventListener('visibilitychange', visibility);
   schedule();
   return {
+    setCinematic(enabled: boolean) {
+      cinematic = enabled;
+      schedule();
+    },
     feedback(kind: Feedback, ore?: number) {
       if (!disposed && !document.hidden) {
         scene.feedback(kind, motion.matches, ore);

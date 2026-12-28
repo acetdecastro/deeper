@@ -5,7 +5,13 @@ import { useGameStore } from '../stores/gameStore';
 
 export type Renderer = ReturnType<typeof mountRenderer>;
 
-export function GameCanvas({ renderer }: { renderer: RefObject<Renderer> }) {
+export function GameCanvas({
+  renderer,
+  cinematic,
+}: {
+  renderer: RefObject<Renderer>;
+  cinematic: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const scene = mountRenderer(canvas.current!, () => useGameStore.getState().droneLevel);
@@ -34,6 +40,9 @@ export function GameCanvas({ renderer }: { renderer: RefObject<Renderer> }) {
       scene.dispose();
     };
   }, [renderer]);
+  useLayoutEffect(() => {
+    renderer.current?.setCinematic(cinematic);
+  }, [renderer, cinematic]);
   return (
     <div className="cavern">
       <canvas ref={canvas} aria-hidden="true" />

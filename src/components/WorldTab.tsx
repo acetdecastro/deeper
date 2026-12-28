@@ -1,3 +1,4 @@
+import { PanelToggle } from './PanelToggle';
 import { Icon } from './Icon';
 import { EARTH_TOTAL_DEPTH_METERS } from '../game/config';
 import { COUNTRY_OPTIONS, countryCodeToFlag } from '../game/countries';
@@ -130,6 +131,7 @@ export function WorldTab({
             <Icon name="trophy" /> Top diggers
           </h2>
           <span className="text-[10px] text-neutral-500">Cached up to 15m</span>
+          <PanelToggle label="World" />
         </div>
 
         {leaderboard.length === 0 ? (

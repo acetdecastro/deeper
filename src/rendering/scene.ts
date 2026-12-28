@@ -115,7 +115,7 @@ export function createScene(c: Brush, art: Art) {
       }
       if (kind === 'impact' && !reduced) labelSide *= -1;
     },
-    draw(ms: number, drones: number, reduced: boolean) {
+    draw(ms: number, drones: number, reduced: boolean, cinematic: boolean) {
       const dt = ms / 1000;
       age += ms;
       sinceImpact += ms;
@@ -178,6 +178,7 @@ export function createScene(c: Brush, art: Art) {
         p.y += dt * p.vy;
         c.fillStyle = '#ffdf50';
         if (p.label) {
+          if (cinematic) continue;
           c.strokeText(p.label, p.x, p.y);
           c.fillText(p.label, p.x, p.y);
         } else if (!reduced) {

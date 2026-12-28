@@ -1,3 +1,4 @@
+import { PersonalStats } from './PersonalStats';
 import { useCallback, useRef } from 'react';
 import { GameCanvas, type Renderer } from './GameCanvas';
 import { EARTH_TOTAL_DEPTH_METERS, MAX_SYNC_RAW_POWER } from '../game/config';
@@ -12,6 +13,7 @@ import { ActivityTicker } from './ActivityTicker';
 import { DigButton } from './DigButton';
 
 interface DigTabProps {
+  cinematic: boolean;
   profile: MinerProfile | null;
   layer: LayerStatus;
   connectionStatus: ConnectionStatus;
@@ -53,6 +55,7 @@ function getConnectionShortLabel(status: ConnectionStatus): string {
 }
 
 export function DigTab({
+  cinematic,
   profile,
   layer,
   connectionStatus,
@@ -128,11 +131,19 @@ export function DigTab({
               {layer.name} · {layer.resistance}×
             </b>
             <span>{layer.progressPercent.toFixed(2)}% of layer</span>
-            <span>{formatDistance(layer.remainingMeters)} left</span>
+            <span className="remaining">{formatDistance(layer.remainingMeters)} left</span>
+            <span className="threshold">
+              {layer.isComplete
+                ? 'Complete'
+                : layer.endDepthMeters === EARTH_TOTAL_DEPTH_METERS
+                  ? 'Target'
+                  : 'Next layer'}{' '}
+              {formatDistance(layer.endDepthMeters)}
+            </span>
           </div>
         </section>
 
-        <GameCanvas renderer={renderer} />
+        <GameCanvas renderer={renderer} cinematic={cinematic} />
 
         <div className="controls">
           <section className="strip">
@@ -242,6 +253,14 @@ export function DigTab({
               </dd>
             </div>
           </dl>
+          <PersonalStats
+            ore={ore}
+            pendingRawPower={pendingRawPower}
+            confirmedGlobalDepthMeters={layer.clampedDepthMeters}
+            totalContributedMeters={totalContributedMeters}
+            stats={stats}
+            resistance={layer.resistance}
+          />
         </details>
       </div>
     </div>

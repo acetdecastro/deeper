@@ -162,9 +162,9 @@ canvas {
 }
 .equipment,.price { display: flex; gap: 6px; align-items: center; font-weight: 800 }
 .equipment { font-size: 15px }
-.price { color: var(--gold); font-size: 14px }
+.panel .price { justify-content: center; padding: 5px 9px; color: var(--gold); font-size: 14px }
 .price svg { width: 18px }
-.workshop button:enabled { background: var(--gold); border-color: #ffef9c; color: #10132a }
+.workshop .price:enabled { background: var(--gold); border-color: #ffef9c; color: #10132a }
 .world section:first-child { order: 1 }
 .world section:last-child { order: 2 }
 .world li { font-size: 13px }
@@ -209,7 +209,7 @@ nav [aria-current] { background: linear-gradient(#ffdc37,#ffa900); color: #160e2
   .mast { position: relative; z-index: 2; margin-bottom: calc(-1 * var(--head)); pointer-events: none; font-size: 13px }
   .mast button { pointer-events: auto }
   .notices:not(:empty) { padding-top: var(--head) }
-  .panels .layout { display: grid; grid-template-columns: minmax(340px,24%) 1fr minmax(340px,24%); padding-inline: 16px }
+  .layout { display: grid; grid-template-columns: minmax(340px,24%) 1fr minmax(340px,24%); padding-inline: 16px }
   .play { grid-column: 2; grid-row: 1 }
   .panel {
     position: relative;
@@ -243,4 +243,30 @@ nav [aria-current] { background: linear-gradient(#ffdc37,#ffa900); color: #160e2
   .layer span { display: none }
   .cavern { flex-basis: 108px }
   .dig { height: 46px; font-size: 26px }
+}
+
+.upgrade-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 9px }
+.panel-toggle,.threshold { display: none }
+@media(min-width:1280px) {
+  .stage { position: relative; min-height: max(var(--play), 580px) }
+  .cavern { position: absolute; inset: 0 }
+  canvas { mask-image: none }
+  .hud { background: linear-gradient(#080e21ee,#080e21ab); border-radius: 0 0 16px 16px; padding-inline: 14px; padding-bottom: 6px }
+  .remaining { display: none }
+  .threshold { display: inline }
+  .controls { margin-top: auto }
+  .sync { height: 40px; text-shadow: 0 1px 3px #000 }
+  .info { padding-top: 50px }
+  .panel { margin-top: max(95px,18dvh); max-height: max(340px,78dvh) }
+  .panel-toggle { display: block; min-width: 40px; font-size: 18px; align-self: center }
+  .panel:has(.panel-toggle[aria-expanded=false]) { overflow: hidden }
+  .workshop:has(.panel-toggle[aria-expanded=false]) h2 + div,
+  .world:has(.panel-toggle[aria-expanded=false]) section:not(:has(.panel-toggle)),
+  .world:has(.panel-toggle[aria-expanded=false]) section > :not(:has(.panel-toggle)) { display: none }
+  .cinematic .mast h1, .cinematic .ore,
+  .cinematic .strip, .cinematic .sync, .cinematic .info { display: none }
+  .cinematic .panel { visibility: hidden }
+  .cinematic .mast { justify-content: flex-end }
+  .cinematic .controls { width: min(86%,390px); padding-bottom: 4dvh }
+  .cinematic .dig { height: 64px; font-size: 32px }
 }
