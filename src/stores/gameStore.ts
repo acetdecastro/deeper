@@ -16,6 +16,7 @@ import {
   createInitialPlayerState,
   reconcileOfflineState,
 } from '../game/engine/simulation';
+import { createDigLimiter } from '../game/manualDig';
 import { clampGlobalDepth, getLayerForDepth } from '../game/progression/layers';
 import type {
   OfflineSummary,
@@ -217,6 +218,8 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const takeManualDig = createDigLimiter();
+
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...createInitialPlayerState(Date.now()),
   hydrated: false,
@@ -318,7 +321,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   dig: () => {
     const current = get();
-    if (current.isSecondaryTab) return;
+    if (current.isSecondaryTab || !takeManualDig(performance.now())) return;
     const progress = extractProgress(current);
     const { nextState } = applyManualDig(progress);
     set({
@@ -688,6 +691,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             result.acceptedRawPower,
             result.acceptedDeltaMeters,
             result.world.total_depth_meters,
+            result.rejectedRawPower,
           );
 
           totalAcceptedMetersInRun += result.acceptedDeltaMeters;
@@ -701,8 +705,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             confirmed.confirmedGlobalDepthMeters,
           );
 
-          const syncMessage =
-            totalAcceptedMetersInRun > 0
+          const syncMessage = result.rejectedRawPower > 0
+            ? `+${totalAcceptedMetersInRun.toLocaleString()} m contributed. ${result.rejectedRawPower.toLocaleString()} power exceeded the shared limit. Ore kept.`
+            : totalAcceptedMetersInRun > 0
               ? `+${totalAcceptedMetersInRun.toLocaleString()} m contributed to Earth!`
               : `Need at least ${layerAfter.resistance} raw power for 1 m in ${layerAfter.name}. Progress preserved.`;
 
@@ -769,7 +774,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             });
           }
 
-          if (result.acceptedDeltaMeters <= 0 || isComplete) {
+          if (result.rejectedRawPower > 0 || result.acceptedDeltaMeters <= 0 || isComplete) {
             break;
           }
 

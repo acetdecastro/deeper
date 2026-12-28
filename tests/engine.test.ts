@@ -401,6 +401,37 @@ describe('Group E — Automated sync, backoff, cooldown, identity binding & cach
     expect(calculateRetryDelayMs(9, mid)).toBe(300_000);
   });
 
+  it.each([0, 20])('settles %i accepted power once after a lost response', async (accepted) => {
+    const storage = createMemoryStorage();
+    useGameStore.setState({ pendingRawPower: 40.75, ore: 100, confirmedGlobalDepthMeters: 35000 });
+    const requests: string[] = [];
+    const fetchImpl: FetchLike = async (_, init) => {
+      const { submissionId, rawPower } = JSON.parse(String(init?.body));
+      requests.push(submissionId);
+      expect(rawPower).toBe(40);
+      if (requests.length === 1) throw new Error('lost response');
+      useGameStore.setState(s => ({ pendingRawPower: s.pendingRawPower + 15, ore: s.ore + 15 }));
+      return Response.json({
+        ok: true, submissionId, alreadyApplied: true,
+        acceptedRawPower: accepted, rejectedRawPower: 35 - accepted,
+        acceptedDeltaMeters: accepted / 10, world: { total_depth_meters: 35000 + accepted / 10 },
+      });
+    };
+    const sync = () => useGameStore.getState().syncContributions(defaultAuth(), {
+      trigger: 'manual', fetchImpl, storage, generateId: () => 'partial',
+    });
+    await sync();
+    expect(useGameStore.getState().unresolvedSubmission?.amount).toBe(40);
+    await sync();
+    expect(requests).toEqual(['partial', 'partial']);
+    expect(useGameStore.getState()).toMatchObject({
+      pendingRawPower: 20.75, ore: 115, totalContributedMeters: accepted / 10, unresolvedSubmission: null,
+    });
+    expect(JSON.parse(storage.getItem(SAVE_STORAGE_KEY)!)).toMatchObject({
+      pendingRawPower: 20.75, ore: 115, unresolvedSubmission: null,
+    });
+  });
+
   it('deducts only acceptedRawPower, preserves in-flight digs, and enforces 10s manual cooldown', async () => {
     const storage = createMemoryStorage();
     useGameStore.setState({

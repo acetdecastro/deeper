@@ -19,6 +19,7 @@ export type DigSubmitResult =
       status: 'ok';
       submissionId: string;
       acceptedRawPower: number;
+      rejectedRawPower: number;
       acceptedDeltaMeters: number;
       alreadyApplied: boolean;
       world: WorldApiResponse;
@@ -130,6 +131,7 @@ export async function submitDigBatch({
       error?: unknown;
       code?: unknown;
       acceptedRawPower?: unknown;
+      rejectedRawPower?: unknown;
       acceptedDeltaMeters?: unknown;
       alreadyApplied?: unknown;
       world?: Partial<WorldApiResponse>;
@@ -137,6 +139,8 @@ export async function submitDigBatch({
     } | null;
 
     if (res.ok) {
+      // Pre-2C servers leave all unspent power pending.
+      const rejected = payload?.rejectedRawPower === undefined ? 0 : payload.rejectedRawPower;
       if (
         !payload ||
         payload.ok !== true ||
@@ -144,7 +148,10 @@ export async function submitDigBatch({
         typeof payload.acceptedRawPower !== 'number' ||
         !Number.isInteger(payload.acceptedRawPower) ||
         payload.acceptedRawPower < 0 ||
-        payload.acceptedRawPower > amount ||
+        typeof rejected !== 'number' ||
+        !Number.isInteger(rejected) ||
+        rejected < 0 ||
+        payload.acceptedRawPower + rejected > amount ||
         typeof payload.acceptedDeltaMeters !== 'number' ||
         !Number.isInteger(payload.acceptedDeltaMeters) ||
         payload.acceptedDeltaMeters < 0 ||
@@ -163,6 +170,7 @@ export async function submitDigBatch({
         status: 'ok',
         submissionId: payload.submissionId,
         acceptedRawPower: payload.acceptedRawPower,
+        rejectedRawPower: rejected,
         acceptedDeltaMeters: payload.acceptedDeltaMeters,
         alreadyApplied: Boolean(payload.alreadyApplied),
         world: {

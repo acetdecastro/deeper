@@ -23,6 +23,7 @@ export interface PlayerProfile {
 export interface RecordDigResult {
   world: WorldState;
   acceptedRawPower: number;
+  rejectedRawPower: number;
   acceptedDeltaMeters: number;
   alreadyApplied: boolean;
   event: PublicActivityEvent | null;
@@ -129,6 +130,7 @@ interface RawRecordDigPowerRow {
   total_depth_meters: string | number;
   updated_at: string;
   accepted_raw_power?: string | number;
+  rejected_raw_power?: string | number;
   accepted_delta_meters: string | number;
   already_applied: boolean;
   event_id: string | null;
@@ -205,6 +207,7 @@ function parseRecordDigRow(
       updated_at: row.updated_at,
     },
     acceptedRawPower: acceptedPower,
+    rejectedRawPower: Number(row.rejected_raw_power ?? 0),
     acceptedDeltaMeters: acceptedMeters,
     alreadyApplied: Boolean(row.already_applied),
     event,
@@ -254,6 +257,7 @@ export async function recordDigRaw(
   submissionId: string,
   playerUid: string,
   rawPower: number,
+  verifiedAuthTime: number,
 ): Promise<RecordDigResult> {
   const res = await postgrestFetch('rpc/record_dig_raw', {
     method: 'POST',
@@ -261,6 +265,7 @@ export async function recordDigRaw(
       p_submission_id: submissionId,
       p_player_uid: playerUid,
       p_raw_power: rawPower,
+      p_auth_time: verifiedAuthTime,
     }),
   });
 
