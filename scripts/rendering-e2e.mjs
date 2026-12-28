@@ -26,6 +26,16 @@ async function verifySafeAreas(page) {
       [844, 390, 0, 21], [812, 375, 0, 21], [812, 375, 0, 21, 44],
       [390, 844, 47, 34], [393, 852, 59, 34], [402, 874, 62, 34],
       [402, 874, 0, 34], [375, 600], [375, 600, 44, 34], [320, 568],
+      [393, 750, 59, 34], [402, 745, 62, 34], [430, 741, 59, 34],
+      [430, 750, 59, 34], [440, 745, 62, 34], [414, 661, 44, 34],
+      [440, 661, 62, 34], [440, 838, 62, 34],
+      // The 720px media query uses viewport height.
+      ...[719, 720, 721].map((h) => [414, h, 44, 34]),
+      // Stage height excludes the mast (58+47) and navigation (69+34).
+      // A 390px width keeps the aspect-ratio rule from masking the 740px cutoff.
+      ...[614, 615, 616, 639, 640, 641, 739, 740, 741].map((h) => [390, h + 208, 47, 34]),
+      // The compact mast and navigation use 44+44 and 47+34 pixels.
+      ...[479, 480, 481].map((h) => [375, h + 169, 44, 34]),
     ]) {
       await page.setViewportSize({ width, height });
       await insets(top, bottom, side);
@@ -65,6 +75,8 @@ async function verifySafeAreas(page) {
           check(rect('.sync').right < center - halfRig, 'Sync covers rig');
           check(Math.min(strip.left, rect('.dig').left) > center + halfRig, 'controls cover rig');
         } else {
+          const roof = rig.layers.find((p) => p.id === 'rig.light.roof');
+          check(rect('.hud').bottom <= y(origin.y + roof.y / 2), 'HUD covers roof light');
           check(y(110) + 1 < strip.top, 'status covers impact');
         }
         function target(button, limit) {
