@@ -1,3 +1,4 @@
+import { Icon } from './Icon';
 import { useState } from 'react';
 
 export function PanelToggle({ label }: { label: string }) {
@@ -5,12 +6,12 @@ export function PanelToggle({ label }: { label: string }) {
   return (
     <button
       type="button"
-      className="panel-toggle"
+      className="panel-toggle steel"
       aria-label={(expanded ? 'Collapse ' : 'Expand ') + label}
       aria-expanded={expanded}
       onClick={() => setExpanded(!expanded)}
     >
-      {expanded ? '⌃' : '⌄'}
+      <Icon name={expanded ? 'collapse' : 'expand'} size={16} />
     </button>
   );
 }

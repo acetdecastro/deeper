@@ -34,7 +34,7 @@ import {
   type LeaderboardEntry,
   type MinerProfile,
 } from '../services/community';
-import { loadGameSave, writeGameSave } from '../services/persistence';
+import { createSaveVisibility } from '../services/saveVisibility';
 import { submitDigBatch, type FetchLike } from '../services/sync';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'offline';
@@ -61,7 +61,10 @@ export interface AuthContext {
   idToken: string;
 }
 
-export type GetAuthContextFn = (forceRefresh?: boolean) => Promise<AuthContext>;
+export type GetAuthContextFn = (
+  forceRefresh?: boolean,
+  signal?: AbortSignal,
+) => Promise<AuthContext>;
 
 export interface SyncContributionsOptions {
   trigger?: SyncTrigger;
@@ -125,7 +128,8 @@ export interface GameStoreState extends PlayerProgressState {
   communityError: string | null;
 
   // Actions
-  hydrateGame: (nowMs?: number, storage?: Storage | null) => void;
+  saveVisibility: ReturnType<typeof createSaveVisibility>;
+  hydrateGame: (nowMs?: number, storage?: Storage | null, confirmedLegacy?: boolean) => boolean;
   dig: () => number;
   purchaseUpgrade: (upgradeId: UpgradeId, storage?: Storage | null) => boolean;
   tick: (elapsedSeconds: number, nowMs?: number) => void;
@@ -136,6 +140,7 @@ export interface GameStoreState extends PlayerProgressState {
   setConnectionStatus: (status: ConnectionStatus) => void;
   setSecondaryTab: (isSecondary: boolean) => void;
   updateGlobalDepth: (depthMeters: number, updatedAt?: string) => void;
+  cancelSyncForHandoff: () => void;
   syncContributions: (
     getAuthContext: GetAuthContextFn,
     options?: SyncContributionsOptions,
@@ -218,7 +223,15 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const saveVisibility = createSaveVisibility(() => {
+  useGameStore.setState({
+    dirty: true,
+    saveError: 'Cannot confirm the latest save. Keep this tab open and check browser storage.',
+  });
+});
+const writeGameSave = saveVisibility.write;
 const takeManualDig = createDigLimiter();
+let activeSync: AbortController | null = null;
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...createInitialPlayerState(Date.now()),
@@ -259,8 +272,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activityLoading: false,
   communityError: null,
 
-  hydrateGame: (nowMs = Date.now(), storage) => {
-    const loaded = loadGameSave(storage);
+  saveVisibility,
+  hydrateGame: (nowMs = Date.now(), storage, confirmedLegacy) => {
+    const loaded = saveVisibility.load(storage, confirmedLegacy);
     let baseState: PlayerProgressState;
     let saveError: string | null = null;
     let corruptedSaveDetected = false;
@@ -274,8 +288,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       corruptedSaveDetected = true;
       saveError = `Saved data could not be loaded (${loaded.reason}). A backup was preserved and a fresh session started in memory.`;
     } else {
-      baseState = createInitialPlayerState(nowMs);
-      saveError = `Local save unavailable (${loaded.reason}). Progress will stay in memory until storage is available.`;
+      // Never replace an unreadable save with a new balance on a later write.
+      set({ saveError: `Cannot read local save (${loaded.reason}). Enable storage and retry.` });
+      return false;
     }
 
     const { nextState, summary } = reconcileOfflineState(
@@ -317,6 +332,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         });
       }
     }
+    return true;
   },
 
   dig: () => {
@@ -489,6 +505,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     });
   },
 
+  cancelSyncForHandoff: () => {
+    if (get().isSecondaryTab) activeSync?.abort();
+  },
+
   syncContributions: async (getAuthContext, options = {}) => {
     const {
       trigger = 'manual',
@@ -548,30 +568,40 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
+    // Race each external wait, never the whole state-mutating sync routine.
+    // An auth provider or fetch that ignores abort can finish later, but its
+    // result cannot re-enter this run once the race has settled.
+    const controller = new AbortController();
+    activeSync = controller;
+    const { signal } = controller;
+    const cancelled = new Promise<null>((resolve) => {
+      signal.addEventListener('abort', () => resolve(null), { once: true });
+    });
+    const wait = <T>(operation: Promise<T>) => Promise.race([operation, cancelled]);
     set({ isSyncing: true, syncState: 'syncing' });
 
-    let authCtx: AuthContext;
     try {
-      authCtx = await getAuthContext(false);
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Unable to obtain auth token';
-      const delay = calculateRetryDelayMs(get().retryAttempt, randomFn);
-      set({
-        isSyncing: false,
-        syncState: 'retry_available',
-        syncMessage: `Auth unavailable: ${msg}`,
-        retryAttempt: get().retryAttempt + 1,
-        nextRetryAt: nowMs + delay,
-      });
-      return;
-    }
+      let authCtx: AuthContext | null;
+      try {
+        authCtx = await wait(getAuthContext(false, signal));
+        if (!authCtx) return;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to obtain auth token';
+        const delay = calculateRetryDelayMs(get().retryAttempt, randomFn);
+        set({
+          syncState: 'retry_available',
+          syncMessage: `Auth unavailable: ${msg}`,
+          retryAttempt: get().retryAttempt + 1,
+          nextRetryAt: nowMs + delay,
+        });
+        return;
+      }
 
-    let totalAcceptedMetersInRun = 0;
-    let totalAcceptedPowerInRun = 0;
-    let batchesSent = 0;
+      let totalAcceptedMetersInRun = 0;
+      let totalAcceptedPowerInRun = 0;
+      let batchesSent = 0;
 
-    try {
       while (batchesSent < Math.max(1, maxBatches)) {
         const current = get();
         if (current.isSecondaryTab) break;
@@ -581,7 +611,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         if (submission) {
           if (submission.playerUid && submission.playerUid !== authCtx.uid) {
             set({
-              isSyncing: false,
               syncState: 'identity_mismatch',
               syncMessage:
                 'Saved pending contribution belongs to a different anonymous session. Preserved safely without replaying.',
@@ -594,7 +623,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             const bindSave = writeGameSave(extractProgress(get()), storage);
             if (!bindSave.ok) {
               set({
-                isSyncing: false,
                 syncState: 'retry_available',
                 saveError: `Could not persist pending submission (${bindSave.error ?? 'storage error'}). Sync paused.`,
                 syncMessage: 'Local save failed before sync. Progress preserved.',
@@ -635,7 +663,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           const preSave = writeGameSave(candidateProgress, storage);
           if (!preSave.ok) {
             set({
-              isSyncing: false,
               syncState: 'retry_available',
               saveError: `Could not save before syncing (${preSave.error ?? 'storage error'}). Request aborted to protect progress.`,
               syncMessage: 'Local save failed before sync. Progress preserved.',
@@ -650,21 +677,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
         }
 
-        let result = await submitDigBatch({
-          submissionId: submission.submissionId,
-          kind: submission.kind,
-          amount: submission.amount,
-          idToken: authCtx.idToken,
-          fetchImpl,
-          keepalive: trigger === 'background',
-        });
-
-        if (result.status === 'unauthorized') {
+        if (get().isSecondaryTab) break;
+        const submit = (idToken: string) =>
+          wait(
+            submitDigBatch({
+              submissionId: submission.submissionId,
+              kind: submission.kind,
+              amount: submission.amount,
+              idToken,
+              fetchImpl,
+              signal,
+              keepalive: trigger === 'background',
+            }),
+          );
+        let result = await submit(authCtx.idToken);
+        if (result?.status === 'unauthorized' && !get().isSecondaryTab) {
           try {
-            const refreshed = await getAuthContext(true);
+            const refreshed = await wait(getAuthContext(true, signal));
+            if (!refreshed || get().isSecondaryTab) return;
             if (refreshed.uid !== submission.playerUid) {
               set({
-                isSyncing: false,
                 syncState: 'identity_mismatch',
                 syncMessage:
                   'Session identity changed during token refresh. Pending contribution preserved without replaying.',
@@ -672,18 +704,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               return;
             }
             authCtx = refreshed;
-            result = await submitDigBatch({
-              submissionId: submission.submissionId,
-              kind: submission.kind,
-              amount: submission.amount,
-              idToken: authCtx.idToken,
-              fetchImpl,
-              keepalive: trigger === 'background',
-            });
+            result = await submit(authCtx.idToken);
           } catch {
             // Fall through to retryable error handling
           }
         }
+
+        if (!result || signal.aborted) return;
 
         if (result.status === 'ok') {
           const latest = get();
@@ -783,12 +810,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             get().pendingRawPower,
             get().confirmedGlobalDepthMeters,
           );
-          if (remainingEligible < 1 || batchesSent >= maxBatches) {
+          if (get().isSecondaryTab || remainingEligible < 1 || batchesSent >= maxBatches) {
             break;
           }
 
           if (SEQUENTIAL_BATCH_DELAY_MS > 0) {
-            await sleepFn(SEQUENTIAL_BATCH_DELAY_MS);
+            await wait(sleepFn(SEQUENTIAL_BATCH_DELAY_MS));
           }
           continue;
         }
@@ -797,7 +824,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           set({
             confirmedGlobalDepthMeters: EARTH_TOTAL_DEPTH_METERS,
             unresolvedSubmission: null,
-            isSyncing: false,
             syncState: 'complete',
             syncMessage: result.message,
             retryAttempt: 0,
@@ -810,7 +836,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
         if (result.status === 'conflict') {
           set({
-            isSyncing: false,
             syncState: 'conflict',
             syncMessage:
               'Submission ID conflicted on server. Pending contribution preserved for safe reconciliation.',
@@ -822,7 +847,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         if (result.status === 'bad_request') {
           set({
             unresolvedSubmission: null,
-            isSyncing: false,
             syncState: 'permanent_error',
             syncMessage: `Sync rejected: ${result.message} Pending progress preserved.`,
             nextRetryAt: null,
@@ -844,7 +868,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             : get().manualCooldownUntil;
 
         set({
-          isSyncing: false,
           connectionStatus:
             result.status === 'error' ? 'offline' : get().connectionStatus,
           syncState: 'retry_available',
@@ -856,8 +879,19 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return;
       }
     } finally {
-      if (get().isSyncing) {
-        set({ isSyncing: false });
+      if (activeSync === controller) {
+        activeSync = null;
+        if (signal.aborted) {
+          // The server may have committed. Keep the exact submission ID and
+          // pending balance for reconciliation by the next owner.
+          set({
+            isSyncing: false,
+            syncState: 'retry_available',
+            syncMessage: 'Sync interrupted by tab transfer. Pending progress preserved for retry.',
+          });
+        } else {
+          set({ isSyncing: false });
+        }
       }
     }
   },

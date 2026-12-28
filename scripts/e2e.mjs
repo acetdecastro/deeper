@@ -1,5 +1,8 @@
+import { verifyCommitVisibility } from './visibility-e2e.mjs';
+import { verifyRollout } from './rollout-e2e.mjs';
+import { verifyNotices, verifyUnsavedTransfer } from './notices-e2e.mjs';
 import { verifyGrounding, verifyRigRecovery } from './grounding-e2e.mjs';
-import { verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
+import { verifyHud, verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -26,13 +29,18 @@ const synced = page => page.waitForResponse(origin + '/api/dig').then(async resp
   return response.json();
 });
 
-async function miner(mockClock = true) {
+async function isolatedContext() {
   const context = await browser.newContext({ hasTouch: true, viewport: { width: 430, height: 900 } });
   await context.route('**/*', route => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
     errors.push(new URL(route.request().url()).hostname);
     return route.abort();
   });
+  return context;
+}
+
+async function miner(mockClock = true) {
+  const context = await isolatedContext();
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
   if (mockClock) await page.clock.install();
@@ -164,6 +172,8 @@ try {
   await shot(p, 'world');
   await p.getByText('WORKSHOP', { exact: true }).click();
   const upgrade = p.getByRole('button', { name: /upgrade/i });
+  assert(await upgrade.nth(0).isEnabled());
+  assert(await upgrade.nth(2).isDisabled());
   await upgrade.nth(0).click();
   await upgrade.nth(1).click();
   await p.clock.fastForward(6000);
@@ -208,6 +218,23 @@ try {
   await sampleFrames(live.page);
   await verifyGrounding(live.page);
   await verifyRigRecovery(live.page);
+  const hud = await miner(false);
+  await verifyHud(hud.page);
+  await hud.page.context().close();
+  const visibility = await isolatedContext();
+  visibility.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+  await verifyCommitVisibility(visibility, origin);
+  await visibility.close();
+  const isolated = await isolatedContext();
+  isolated.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+  await verifyRollout(isolated, origin);
+  await isolated.close();
+  const transfer = await miner(false);
+  await verifyUnsavedTransfer(transfer.page);
+  await transfer.page.context().close();
+  const notices = await miner(false);
+  await verifyNotices(notices.page);
+  await notices.page.context().close();
   await live.page.context().close();
   assert.deepEqual(errors, []);
 

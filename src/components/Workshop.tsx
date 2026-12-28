@@ -49,12 +49,12 @@ function getEffectSummary(
 
 export function Workshop({ ore, levels, disabled, onPurchase }: WorkshopProps) {
   return (
-    <section className="border border-neutral-300 bg-white p-4 space-y-3">
-      <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-600 border-b border-neutral-200 pb-1.5">
-        Workshop <PanelToggle label="Workshop" />
+    <section className="equipment-list">
+      <h2 className="panel-title">
+        <Icon name="workshop" /> Workshop <PanelToggle label="Workshop" />
       </h2>
 
-      <div className="space-y-2.5">
+      <div className="rows">
         {UPGRADE_ORDER.map((upgradeId) => {
           const config = UPGRADES[upgradeId];
           const currentLevel = getEquipmentLevel(levels, upgradeId);
@@ -64,16 +64,27 @@ export function Workshop({ ore, levels, disabled, onPurchase }: WorkshopProps) {
           const effect = getEffectSummary(upgradeId, levels);
 
           return (
-            <div key={upgradeId} className="upgrade-row bg-neutral-50 border border-neutral-200">
+            <div key={upgradeId} className="upgrade-row card">
               <div>
                 <div className="equipment">
-                  <Icon name={upgradeId === 'drill' ? 'dig' : upgradeId} />
+                  <picture>
+                    <source
+                      media="(orientation:portrait) and (min-height:780px) and (max-width:1179px)"
+                      srcSet={`/assets/deeper/ui/deeper-ui-${upgradeId === 'drill' ? 'drill-upgrade' : upgradeId}-48-v02.png`}
+                      width="48"
+                      height="48"
+                    />
+                    <Icon name={upgradeId === 'drill' ? 'drill-upgrade' : upgradeId} size={32} />
+                  </picture>
                   {config.name}
                 </div>
-                <div className="text-xs text-neutral-600">
-                  Lv. {currentLevel} / {config.maxLevel} · {effect.current}
+                <div
+                  className="text-xs text-neutral-600"
+                  title={`Maximum level: ${config.maxLevel}`}
+                >
+                  Lv. {currentLevel} · {effect.current}
                 </div>
-                {effect.next && <div className="text-xs text-neutral-500">Next: {effect.next}</div>}
+                {effect.next && <div className="next">Next: {effect.next}</div>}
               </div>
               <button
                 type="button"
@@ -84,9 +95,9 @@ export function Workshop({ ore, levels, disabled, onPurchase }: WorkshopProps) {
                     ? config.name + ' max level'
                     : 'Upgrade ' + config.name + ' for ' + cost.toLocaleString() + ' ore'
                 }
-                className="price"
+                className={isMax ? 'price steel maximum' : 'price gold'}
               >
-                {!isMax && <Icon name="ore" />}
+                {!isMax && <Icon name="ore" size={16} />}
                 {isMax ? 'MAX LEVEL' : cost.toLocaleString()}
               </button>
             </div>

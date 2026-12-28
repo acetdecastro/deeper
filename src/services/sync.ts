@@ -99,6 +99,7 @@ export interface SubmitDigBatchParams {
   idToken: string;
   fetchImpl?: FetchLike;
   keepalive?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function submitDigBatch({
@@ -108,6 +109,7 @@ export async function submitDigBatch({
   idToken,
   fetchImpl = fetch,
   keepalive = false,
+  signal,
 }: SubmitDigBatchParams): Promise<DigSubmitResult> {
   const requestBody =
     kind === 'rawPower'
@@ -117,6 +119,7 @@ export async function submitDigBatch({
   try {
     const res = await fetchImpl('/api/dig', {
       method: 'POST',
+      signal,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,

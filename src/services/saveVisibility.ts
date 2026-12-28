@@ -1,0 +1,127 @@
+import type { PlayerProgressState } from '../game/types';
+import { openCommitLedger, type Revision } from './commitLedger';
+import { loadGameSave, SAVE_STORAGE_KEY, writeGameSave, type LoadSaveResult } from './persistence';
+
+const key = 'deeper:commit';
+type Ledger = Awaited<ReturnType<typeof openCommitLedger>>;
+
+// A wakeup or a timer can prompt another read, never authorize a stale one.
+function waitForSave(signal: AbortSignal, visible: () => boolean) {
+  return new Promise<void>((resolve, reject) => {
+    function finish(error?: unknown) {
+      clearTimeout(timeout);
+      clearInterval(poll);
+      window.removeEventListener('storage', changed);
+      signal.removeEventListener('abort', cancel);
+      if (error) reject(error);
+      else resolve();
+    }
+    const cancel = () => finish();
+    function check() {
+      try {
+        if (visible()) finish();
+      } catch (e) {
+        finish(e);
+      }
+    }
+    function changed(event: StorageEvent) {
+      if (event.key === key || event.key === SAVE_STORAGE_KEY) check();
+    }
+    const poll = setInterval(check, 50);
+    const timeout = setTimeout(
+      () => finish(new Error('The latest save has not reached this tab. Retry.')),
+      5000,
+    );
+    signal.addEventListener('abort', cancel);
+    window.addEventListener('storage', changed);
+  });
+}
+
+export function createSaveVisibility(onCommitFailure: () => void) {
+  let ledger: Ledger | undefined;
+  let sequence = 0;
+  let latest: Promise<boolean> | undefined;
+
+  function current(saved: LoadSaveResult, minimum: Revision | null, confirmedLegacy = false) {
+    if (!minimum) return true;
+    if (saved.status !== 'ok') return false;
+    const r = saved.revision;
+    if (!r) return confirmedLegacy && !saved.migratedFromV1;
+    return (
+      r.writer > minimum.writer || (r.writer === minimum.writer && r.sequence >= minimum.sequence)
+    );
+  }
+
+  async function observe(signal: AbortSignal, legacyPresent: () => boolean) {
+    // Older clients may still advertise a live receipt. Never infer freshness
+    // from an empty inventory, even if the previous owner has already closed.
+    const { held } = await navigator.locks.query();
+    if (signal.aborted) return;
+    const oldReceipt = Math.max(
+      0,
+      ...(held ?? [])
+        .filter((lock) => lock.name?.startsWith(key + ':'))
+        .map((lock) => Number(lock.name!.slice(key.length + 1)))
+        .filter(Number.isSafeInteger),
+    );
+    const grant = await openCommitLedger();
+    try {
+      const visible = () => {
+        if (oldReceipt && !(Number(localStorage.getItem(key)) >= oldReceipt)) return false;
+        if (!grant.minimum || legacyPresent()) return true;
+        const saved = loadGameSave();
+        if (saved.status === 'storage_error') throw new Error(saved.reason);
+        return current(saved, grant.minimum);
+      };
+      if (!signal.aborted && !visible()) await waitForSave(signal, visible);
+      if (signal.aborted) return;
+      ledger = grant;
+      sequence = Math.max(oldReceipt, grant.minimum?.sequence ?? 0);
+    } finally {
+      if (ledger !== grant) grant.close();
+    }
+  }
+
+  // Check the exact bytes used by hydration, including after a legacy prompt.
+  function load(storage?: Storage | null, confirmedLegacy = false): LoadSaveResult {
+    const saved = loadGameSave(storage);
+    if (
+      ledger &&
+      saved.status !== 'storage_error' &&
+      !current(saved, ledger.minimum, confirmedLegacy)
+    ) {
+      return { status: 'storage_error', reason: 'The latest save is not visible yet' };
+    }
+    return saved;
+  }
+
+  function write(state: PlayerProgressState, storage?: Storage | null) {
+    if (!ledger) return writeGameSave(state, storage);
+    const revision = { writer: ledger.writer, sequence: ++sequence };
+    const result = writeGameSave(state, storage, revision);
+    if (result.ok) {
+      const pending = ledger.advance(revision).then(
+        () => true,
+        () => false,
+      );
+      latest = pending;
+      void pending.then((ok) => {
+        if (!ok && latest === pending) onCommitFailure();
+      });
+    }
+    return result;
+  }
+
+  async function publish() {
+    if (!latest || !(await latest)) throw new Error('Cannot confirm the save revision');
+    localStorage.setItem(key, String(sequence));
+  }
+
+  function close() {
+    ledger?.close();
+    ledger = undefined;
+    latest = undefined;
+  }
+
+  return { observe, load, write, publish, close };
+}

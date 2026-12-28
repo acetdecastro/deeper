@@ -20,6 +20,7 @@ export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
           const active = activeTab === tab.id;
           return (
             <button
+              className="nav-key"
               key={tab.id}
               type="button"
               onClick={() => {
@@ -28,8 +29,9 @@ export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
               }}
               aria-current={active ? 'page' : undefined}
             >
-              <Icon name={tab.id} />
-              {tab.label}
+              <Icon name={tab.id} size={24} variant={active ? '-selected' : ''} />
+              <Icon name={tab.id} size={32} variant={active ? '-selected' : ''} />
+              <span>{tab.label}</span>
             </button>
           );
         })}
