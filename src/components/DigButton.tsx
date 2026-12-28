@@ -1,3 +1,4 @@
+import { Icon } from './Icon';
 import { useLayoutEffect, useMemo } from 'react';
 import { createDigHold } from '../game/manualDig';
 import { formatSmallNumber } from '../game/format';
@@ -9,21 +10,51 @@ interface DigButtonProps {
   onDig: () => void;
 }
 
-export function DigButton({
-  orePerTap,
-  effectiveMetersPerTap,
-  disabled,
-  onDig,
-}: DigButtonProps) {
+export function DigButton({ orePerTap, effectiveMetersPerTap, disabled, onDig }: DigButtonProps) {
   const hold = useMemo(() => createDigHold(onDig), [onDig]);
   useLayoutEffect(() => {
     const cancel = () => hold.stop();
-    const visibility = () => { if (document.hidden) cancel(); };
+    const visibility = () => {
+      if (document.hidden) cancel();
+    };
+    const release = (event: KeyboardEvent) => {
+      if (event.key === ' ') hold.stop(' ');
+    };
+    const shortcut = (event: KeyboardEvent) => {
+      if (
+        event.key !== ' ' ||
+        event.defaultPrevented ||
+        disabled ||
+        document.hidden ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"]') ||
+        (event.target instanceof Element &&
+          event.target.closest(
+            'button, input, textarea, select, a, summary, form, [contenteditable], [role], [tabindex]',
+          ))
+      )
+        return;
+      event.preventDefault();
+      if (!event.repeat) hold.start(' ');
+    };
+    const stopShortcut = (event: FocusEvent) => {
+      if (!(event.target instanceof Element && event.target.matches('.dig'))) hold.stop(' ');
+    };
+    document.addEventListener('keydown', shortcut);
+    document.addEventListener('keyup', release);
+    document.addEventListener('focusin', stopShortcut);
     window.addEventListener('blur', cancel);
     window.addEventListener('pagehide', cancel);
     document.addEventListener('visibilitychange', visibility);
     return () => {
       cancel();
+      document.removeEventListener('keydown', shortcut);
+      document.removeEventListener('keyup', release);
+      document.removeEventListener('focusin', stopShortcut);
       window.removeEventListener('blur', cancel);
       window.removeEventListener('pagehide', cancel);
       document.removeEventListener('visibilitychange', visibility);
@@ -56,16 +87,22 @@ export function DigButton({
           hold.stop(e.key);
         }}
         // Pointer clicks already dug on press. Preserve assistive activation.
-        onClick={(e) => { if (e.detail === 0 && !document.hidden) hold.click(); }}
+        onClick={(e) => {
+          if (e.detail === 0 && !document.hidden) hold.click();
+        }}
         disabled={disabled}
-        className="w-full min-h-[76px] py-4 px-6 bg-neutral-900 text-white font-bold text-lg uppercase tracking-widest border-2 border-neutral-900 select-none touch-none cursor-pointer transition-transform duration-75 hover:bg-neutral-800 active:scale-[0.98] active:bg-neutral-700 disabled:bg-neutral-400 disabled:border-neutral-400 disabled:cursor-not-allowed"
+        className="dig"
+        aria-keyshortcuts="Space"
       >
-        <div>DIG</div>
-        <div className="text-xs font-normal normal-case tracking-normal text-neutral-300 mt-1 tabular-nums">
+        <Icon name="dig" />
+        <span>DIG</span>
+        <span className="sr-only">
           +{orePerTap.toLocaleString()} ore · +{formatSmallNumber(effectiveMetersPerTap)} m
-        </div>
+        </span>
+        <small>
+          Tap or hold<span> · Space</span>
+        </small>
       </button>
-      <p className="mt-1 text-center text-xs text-neutral-500">Tap or hold to dig</p>
     </section>
   );
 }

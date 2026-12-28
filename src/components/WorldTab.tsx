@@ -1,3 +1,5 @@
+import { PanelToggle } from './PanelToggle';
+import { Icon } from './Icon';
 import { EARTH_TOTAL_DEPTH_METERS } from '../game/config';
 import { COUNTRY_OPTIONS, countryCodeToFlag } from '../game/countries';
 import {
@@ -7,11 +9,7 @@ import {
   formatRelativeTime,
 } from '../game/format';
 import type { LayerStatus } from '../game/types';
-import type {
-  ActivityEvent,
-  LeaderboardEntry,
-  MinerProfile,
-} from '../services/community';
+import type { ActivityEvent, LeaderboardEntry, MinerProfile } from '../services/community';
 
 interface WorldTabProps {
   layer: LayerStatus;
@@ -52,31 +50,23 @@ export function WorldTab({
   onRerollCallsign,
   onChangeCountry,
 }: WorldTabProps) {
-  const confirmedPersonalMeters = Math.max(
-    totalContributedMeters,
-    profile?.totalMeters ?? 0,
-  );
+  const confirmedPersonalMeters = Math.max(totalContributedMeters, profile?.totalMeters ?? 0);
   const personalShare = formatContributionPercent(
     confirmedPersonalMeters,
     layer.clampedDepthMeters,
   );
-  const earthCompletion = formatEarthCompletionPercent(
-    layer.clampedDepthMeters,
-  );
-  const rerollCooldownSec = Math.max(
-    0,
-    Math.ceil((rerollCooldownUntil - nowMs) / 1000),
-  );
+  const earthCompletion = formatEarthCompletionPercent(layer.clampedDepthMeters);
+  const rerollCooldownSec = Math.max(0, Math.ceil((rerollCooldownUntil - nowMs) / 1000));
   const currentFlag = countryCodeToFlag(profile?.countryCode);
   const lastUpdatedIso = activityUpdatedAt ?? leaderboardUpdatedAt;
 
   return (
-    <div className="space-y-3">
+    <aside className="world panel" aria-label="World">
       {/* Global Excavation Summary */}
       <section className="border border-neutral-300 bg-white p-4 space-y-3">
         <div className="flex items-center justify-between gap-2 border-b border-neutral-200 pb-2">
           <div>
-            <h1 className="text-base font-bold tracking-wider">WORLD</h1>
+            <h2 className="text-base font-bold tracking-wider">World</h2>
             <p className="text-[11px] text-neutral-500">
               {lastUpdatedIso
                 ? `Updated ${formatRelativeTime(lastUpdatedIso, nowMs)}`
@@ -95,9 +85,7 @@ export function WorldTab({
 
         <dl className="grid grid-cols-2 gap-2 text-xs">
           <div className="bg-neutral-50 border border-neutral-200 p-2.5">
-            <dt className="text-[10px] uppercase text-neutral-500">
-              Global Depth
-            </dt>
+            <dt className="text-[10px] uppercase text-neutral-500">Global Depth</dt>
             <dd className="text-base font-bold tabular-nums">
               {formatDistance(layer.clampedDepthMeters)}
             </dd>
@@ -107,9 +95,7 @@ export function WorldTab({
           </div>
 
           <div className="bg-neutral-50 border border-neutral-200 p-2.5">
-            <dt className="text-[10px] uppercase text-neutral-500">
-              Unique Diggers
-            </dt>
+            <dt className="text-[10px] uppercase text-neutral-500">Unique Diggers</dt>
             <dd className="text-base font-bold tabular-nums">
               {totalUniqueDiggers.toLocaleString()}
             </dd>
@@ -119,18 +105,14 @@ export function WorldTab({
           </div>
 
           <div className="bg-neutral-50 border border-neutral-200 p-2.5">
-            <dt className="text-[10px] uppercase text-neutral-500">
-              Your Confirmed Depth
-            </dt>
+            <dt className="text-[10px] uppercase text-neutral-500">Your Confirmed Depth</dt>
             <dd className="text-sm font-bold tabular-nums">
               {formatDistance(confirmedPersonalMeters)}
             </dd>
           </div>
 
           <div className="bg-neutral-50 border border-neutral-200 p-2.5">
-            <dt className="text-[10px] uppercase text-neutral-500">
-              Your Global Share
-            </dt>
+            <dt className="text-[10px] uppercase text-neutral-500">Your Global Share</dt>
             <dd className="text-sm font-bold tabular-nums">{personalShare}</dd>
           </div>
         </dl>
@@ -146,42 +128,36 @@ export function WorldTab({
       <section className="border border-neutral-300 bg-white p-4 space-y-2.5">
         <div className="flex items-baseline justify-between gap-2 border-b border-neutral-200 pb-1.5">
           <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-600">
-            Top 10 Contributors
+            <Icon name="trophy" /> Top diggers
           </h2>
-          <span className="text-[10px] text-neutral-500">
-            Cached up to 15m
-          </span>
+          <span className="text-[10px] text-neutral-500">Cached up to 15m</span>
+          <PanelToggle label="World" />
         </div>
 
         {leaderboard.length === 0 ? (
           <p className="text-xs text-neutral-500 py-2">
-            {communityLoading
-              ? 'Loading leaderboard...'
-              : 'No confirmed contributions yet.'}
+            {communityLoading ? 'Loading leaderboard...' : 'No confirmed contributions yet.'}
           </p>
         ) : (
           <ol className="divide-y divide-neutral-200 text-xs">
             {leaderboard.map((entry, idx) => {
-              const isSelf =
-                profile !== null &&
-                entry.publicPlayerId === profile.publicPlayerId;
+              const isSelf = profile !== null && entry.publicPlayerId === profile.publicPlayerId;
               const flag = countryCodeToFlag(entry.countryCode);
               return (
                 <li
                   key={entry.publicPlayerId}
                   className={`py-2 px-2 flex items-center justify-between gap-2 ${
-                    isSelf ? 'bg-neutral-100 font-bold' : ''
+                    isSelf ? 'self font-bold' : ''
                   }`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="w-5 text-neutral-500 tabular-nums shrink-0">
-                      #{idx + 1}
-                    </span>
+                    <span className="rank">#{idx + 1}</span>
+                    <span className="avatar" aria-hidden="true" />
                     <span className="truncate">
                       {flag ? `${flag} ` : ''}
                       {entry.displayName}
-                      {isSelf ? ' (You)' : ''}
                     </span>
+                    {isSelf && <b className="you">You</b>}
                   </div>
                   <span className="tabular-nums shrink-0 text-neutral-800">
                     {formatDistance(entry.totalMeters)}
@@ -196,22 +172,17 @@ export function WorldTab({
       {/* Latest 10 Contributions */}
       <section className="border border-neutral-300 bg-white p-4 space-y-2.5">
         <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-600 border-b border-neutral-200 pb-1.5">
-          Latest Contributions
+          Recent activity
         </h2>
 
         {recentActivity.length === 0 ? (
-          <p className="text-xs text-neutral-500 py-2">
-            No recent contributions yet.
-          </p>
+          <p className="text-xs text-neutral-500 py-2">No recent contributions yet.</p>
         ) : (
           <ul className="divide-y divide-neutral-200 text-xs">
             {recentActivity.map((ev) => {
               const flag = countryCodeToFlag(ev.countryCode);
               return (
-                <li
-                  key={ev.eventId}
-                  className="py-1.5 flex items-baseline justify-between gap-2"
-                >
+                <li key={ev.eventId} className="py-1.5 flex items-baseline justify-between gap-2">
                   <span className="truncate">
                     {flag ? `${flag} ` : ''}
                     <span className="font-semibold">{ev.displayName}</span> dug{' '}
@@ -237,9 +208,7 @@ export function WorldTab({
 
         <div className="flex items-center justify-between gap-2 text-xs">
           <div>
-            <div className="text-[10px] uppercase text-neutral-500">
-              Callsign
-            </div>
+            <div className="text-[10px] uppercase text-neutral-500">Callsign</div>
             <div className="text-sm font-bold">
               {profile
                 ? `${currentFlag ? `${currentFlag} ` : ''}${profile.displayName}`
@@ -253,17 +222,12 @@ export function WorldTab({
             disabled={profileLoading || rerollCooldownSec > 0}
             className="px-3 py-2 text-xs font-bold uppercase tracking-wider bg-neutral-900 text-white touch-manipulation cursor-pointer hover:bg-neutral-700 disabled:bg-neutral-300 disabled:text-neutral-500 disabled:cursor-not-allowed"
           >
-            {rerollCooldownSec > 0
-              ? `Reroll (${rerollCooldownSec}s)`
-              : 'Reroll Callsign'}
+            {rerollCooldownSec > 0 ? `Reroll (${rerollCooldownSec}s)` : 'Reroll Callsign'}
           </button>
         </div>
 
         <div className="space-y-1 text-xs">
-          <label
-            htmlFor="country-select"
-            className="block text-[10px] uppercase text-neutral-500"
-          >
+          <label htmlFor="country-select" className="block text-[10px] uppercase text-neutral-500">
             Optional Country Flag
           </label>
           <select
@@ -292,11 +256,10 @@ export function WorldTab({
         )}
 
         <p className="text-[11px] text-neutral-500 leading-relaxed">
-          Your callsign and selected flag are public on the leaderboard and
-          activity feed. Your anonymous miner identity is tied to this
-          browser&apos;s storage.
+          Your callsign and selected flag are public on the leaderboard and activity feed. Your
+          anonymous miner identity is tied to this browser&apos;s storage.
         </p>
       </section>
-    </div>
+    </aside>
   );
 }

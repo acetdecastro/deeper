@@ -47,7 +47,12 @@ it('rejects excess store actions without changing rewards or limiting drones', (
   vi.useFakeTimers();
   useGameStore.setState({ ore: 0, pendingRawPower: 0, drillLevel: 2, droneLevel: 5 });
   const { dig, tick } = useGameStore.getState();
-  for (let i = 0; i < 100; i++) dig();
+  const feedback = Array.from({ length: 100 }, () => dig());
+  expect(feedback.filter(ore => ore > 0)).toEqual([3, 3, 3]);
+  vi.advanceTimersByTime(1000);
+  useGameStore.setState({ isSecondaryTab: true });
+  expect(dig()).toBe(0);
+  useGameStore.setState({ isSecondaryTab: false });
   expect(useGameStore.getState()).toMatchObject({ ore: 9, pendingRawPower: 9 });
   tick(2);
   expect(useGameStore.getState()).toMatchObject({ ore: 19, pendingRawPower: 19 });

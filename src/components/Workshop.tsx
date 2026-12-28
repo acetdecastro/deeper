@@ -1,9 +1,7 @@
+import { PanelToggle } from './PanelToggle';
+import { Icon } from './Icon';
 import { UPGRADES, UPGRADE_ORDER } from '../game/config';
-import {
-  getDerivedStats,
-  getEquipmentLevel,
-  getUpgradeCost,
-} from '../game/economy/upgrades';
+import { getDerivedStats, getEquipmentLevel, getUpgradeCost } from '../game/economy/upgrades';
 import type { EquipmentLevels, UpgradeId } from '../game/types';
 
 interface WorkshopProps {
@@ -23,9 +21,7 @@ function getEffectSummary(
   const isMax = currentLevel >= maxLevel;
 
   if (upgradeId === 'drill') {
-    const nextStats = isMax
-      ? null
-      : getDerivedStats({ ...levels, drillLevel: currentLevel + 1 });
+    const nextStats = isMax ? null : getDerivedStats({ ...levels, drillLevel: currentLevel + 1 });
     return {
       current: `${currentStats.orePerTap} ore/tap, ${currentStats.digPowerPerTap} power/tap`,
       next: nextStats
@@ -35,9 +31,7 @@ function getEffectSummary(
   }
 
   if (upgradeId === 'drone') {
-    const nextStats = isMax
-      ? null
-      : getDerivedStats({ ...levels, droneLevel: currentLevel + 1 });
+    const nextStats = isMax ? null : getDerivedStats({ ...levels, droneLevel: currentLevel + 1 });
     return {
       current: `${currentStats.orePerSecond} ore/s, ${currentStats.digPowerPerSecond} power/s`,
       next: nextStats
@@ -46,25 +40,18 @@ function getEffectSummary(
     };
   }
 
-  const nextStats = isMax
-    ? null
-    : getDerivedStats({ ...levels, capacitorLevel: currentLevel + 1 });
+  const nextStats = isMax ? null : getDerivedStats({ ...levels, capacitorLevel: currentLevel + 1 });
   return {
     current: `${currentStats.maxOfflineHours}h max offline`,
     next: nextStats ? `${nextStats.maxOfflineHours}h max offline` : null,
   };
 }
 
-export function Workshop({
-  ore,
-  levels,
-  disabled,
-  onPurchase,
-}: WorkshopProps) {
+export function Workshop({ ore, levels, disabled, onPurchase }: WorkshopProps) {
   return (
     <section className="border border-neutral-300 bg-white p-4 space-y-3">
       <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-600 border-b border-neutral-200 pb-1.5">
-        Workshop
+        Workshop <PanelToggle label="Workshop" />
       </h2>
 
       <div className="space-y-2.5">
@@ -77,39 +64,31 @@ export function Workshop({
           const effect = getEffectSummary(upgradeId, levels);
 
           return (
-            <div
-              key={upgradeId}
-              className="border border-neutral-200 bg-neutral-50 p-3 flex flex-col gap-2"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="font-bold text-sm">{config.name}</div>
-                <div className="text-xs text-neutral-600 tabular-nums">
-                  Lv. {currentLevel} / {config.maxLevel}
+            <div key={upgradeId} className="upgrade-row bg-neutral-50 border border-neutral-200">
+              <div>
+                <div className="equipment">
+                  <Icon name={upgradeId === 'drill' ? 'dig' : upgradeId} />
+                  {config.name}
                 </div>
-              </div>
-
-              <div className="text-xs text-neutral-700 space-y-0.5">
-                <div>Current: {effect.current}</div>
-                {effect.next ? (
-                  <div className="text-neutral-500">Next: {effect.next}</div>
-                ) : (
-                  <div className="font-semibold text-neutral-700">MAX LEVEL</div>
-                )}
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <div className="text-xs font-semibold tabular-nums">
-                  {isMax ? 'MAX LEVEL' : `Cost: ${cost.toLocaleString()} ore`}
+                <div className="text-xs text-neutral-600">
+                  Lv. {currentLevel} / {config.maxLevel} · {effect.current}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onPurchase(upgradeId)}
-                  disabled={disabled || isMax || !canAfford}
-                  className="px-3 py-1.5 text-xs font-bold uppercase tracking-wider bg-neutral-900 text-white touch-manipulation cursor-pointer hover:bg-neutral-700 active:bg-neutral-600 disabled:bg-neutral-300 disabled:text-neutral-500 disabled:cursor-not-allowed"
-                >
-                  {isMax ? 'MAX LEVEL' : 'Upgrade'}
-                </button>
+                {effect.next && <div className="text-xs text-neutral-500">Next: {effect.next}</div>}
               </div>
+              <button
+                type="button"
+                onClick={() => onPurchase(upgradeId)}
+                disabled={disabled || isMax || !canAfford}
+                aria-label={
+                  isMax
+                    ? config.name + ' max level'
+                    : 'Upgrade ' + config.name + ' for ' + cost.toLocaleString() + ' ore'
+                }
+                className="price"
+              >
+                {!isMax && <Icon name="ore" />}
+                {isMax ? 'MAX LEVEL' : cost.toLocaleString()}
+              </button>
             </div>
           );
         })}

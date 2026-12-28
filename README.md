@@ -134,3 +134,8 @@ then refresh the PostgREST schema cache. The last argument defaults to NULL
 for older callers. Local startup applies the follow-up on existing volumes.
 Keep direct client access revoked. Older clients cannot retire rejected excess
 and should refresh. No production migration runs from the app.
+
+## Phase 3A rendering
+
+See [the rendering guide](docs/phase-3a-rendering.md) for responsive layouts,
+Space and pointer controls, the local sprite registry and studio handoff.

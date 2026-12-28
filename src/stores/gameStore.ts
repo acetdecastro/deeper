@@ -126,7 +126,7 @@ export interface GameStoreState extends PlayerProgressState {
 
   // Actions
   hydrateGame: (nowMs?: number, storage?: Storage | null) => void;
-  dig: () => void;
+  dig: () => number;
   purchaseUpgrade: (upgradeId: UpgradeId, storage?: Storage | null) => boolean;
   tick: (elapsedSeconds: number, nowMs?: number) => void;
   reconcileOfflineProgress: (nowMs?: number, storage?: Storage | null) => void;
@@ -321,15 +321,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   dig: () => {
     const current = get();
-    if (current.isSecondaryTab || !takeManualDig(performance.now())) return;
+    if (current.isSecondaryTab || !takeManualDig(performance.now())) return 0;
     const progress = extractProgress(current);
-    const { nextState } = applyManualDig(progress);
+    const { nextState, oreEarned } = applyManualDig(progress);
     set({
       ore: nextState.ore,
       pendingRawPower: nextState.pendingRawPower,
       dirty: true,
       corruptedSaveDetected: false,
     });
+    return oreEarned;
   },
 
   purchaseUpgrade: (upgradeId, storage) => {

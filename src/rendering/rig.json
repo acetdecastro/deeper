@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "canvas": { "width": 192, "height": 256 },
+  "layers": [
+    { "id": "rig.chassis.rear", "file": "rear.svg", "x": 0, "y": 0, "z": 0 },
+    { "id": "rig.chassis.front", "file": "front.svg", "x": 0, "y": 0, "z": 2 }
+  ],
+  "anchors": { "pilot": { "x": 96, "y": 90, "z": 1 } }
+}
