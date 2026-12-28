@@ -29,13 +29,18 @@ async function verifySafeAreas(page) {
       [393, 750, 59, 34], [402, 745, 62, 34], [430, 741, 59, 34],
       [430, 750, 59, 34], [440, 745, 62, 34], [414, 661, 44, 34],
       [440, 661, 62, 34], [440, 838, 62, 34],
+      [768, 1024, 24, 20], [768, 900], [768, 900, 24, 20],
+      // At 768px wide the panoramic camera ends at 896px, then portrait starts.
+      [768, 896, 24, 20], [768, 897, 24, 20], [768, 960, 24, 20],
+      [820, 960, 24, 20], [834, 980, 24, 20],
+      [430, 642, 59, 34], [430, 680, 59, 34], [440, 656, 62, 34],
       // The 720px media query uses viewport height.
       ...[719, 720, 721].map((h) => [414, h, 44, 34]),
       // Stage height excludes the mast (58+47) and navigation (69+34).
       // A 390px width keeps the aspect-ratio rule from masking the 740px cutoff.
       ...[614, 615, 616, 639, 640, 641, 739, 740, 741].map((h) => [390, h + 208, 47, 34]),
       // The compact mast and navigation use 44+44 and 47+34 pixels.
-      ...[479, 480, 481].map((h) => [375, h + 169, 44, 34]),
+      ...[479, 480, 481, 519, 520, 521].map((h) => [375, h + 169, 44, 34]),
     ]) {
       await page.setViewportSize({ width, height });
       await insets(top, bottom, side);
@@ -65,6 +70,10 @@ async function verifySafeAreas(page) {
 
         // Match crust.present's rounded destination and include the 1px impact shake.
         const c = camera(canvas.width, canvas.height);
+        if (innerWidth === 768 && (innerHeight === 896 || innerHeight === 897)) {
+          const portrait = c.placements.some((p) => p.asset === 'upper-vault');
+          check(portrait === (innerHeight === 897), 'unexpected camera at tablet boundary');
+        }
         const y = (world) => canvas.top + (c.cy + world) * c.displayHeight / c.h - c.cropTop;
         const frame = rig.layers.find((p) => p.id === 'rig.cockpit.frame');
         check(rect('.hud').bottom <= y(origin.y + frame.y / 2), 'HUD covers cockpit');
