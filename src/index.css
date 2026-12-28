@@ -348,6 +348,11 @@
   }
 }
 .controls .sync {
+  /* Keep stacked retry and connection messages clear of the diagnostics below. */
+  max-height: 112px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   position: absolute;
   width: 100%;
   top: calc(100% + var(--nav) + var(--bottom) + 8px);
@@ -377,21 +382,19 @@
 .info > div {
   background: #101930;
 }
-.notices {
-  position: relative;
-  z-index: 6;
+.mast .save-warning {
+  margin-right: auto;
+  color: #ffdb83;
 }
-.notices > section {
-  position: absolute;
-  background: #101930;
-  color: #ffedcd;
-  width: min(96%, 520px);
-  left: 50%;
-  transform: translateX(-50%);
-  top: var(--mast);
+.mast .modal {
+  pointer-events: auto;
 }
-.notices :is(.text-amber-800, .text-amber-900) {
-  color: #ffe6ac;
+.modal .save-error {
+  color: #ffdb83;
+}
+.modal.tab-notice h2 {
+  font-size: 36px;
+  outline: none;
 }
 .shell nav {
   position: fixed;
@@ -604,6 +607,11 @@
 }
 .modal {
   margin: auto;
+  inset: var(--top) var(--right) var(--bottom) var(--left);
+  max-height: calc(var(--height) - 16px);
+  max-width: calc(100% - var(--left) - var(--right) - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 26px;
   width: min(94%, 410px);
   text-align: center;

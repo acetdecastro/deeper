@@ -1,3 +1,4 @@
+import { SaveWarning, TabNotice } from './components/TabNotice';
 import type { Renderer } from './components/GameCanvas';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
@@ -493,9 +494,13 @@ export default function App() {
   return (
     <main className={immersive ? 'shell cinematic' : 'shell'}>
       <header className="mast">
-        <h1>
-          <img src="/assets/deeper/ui/logo.png" width="145" height="38" alt="DEEPER" />
-        </h1>
+        {saveError && !isSecondaryTab && !(showDig && offlineSummary) ? (
+          <SaveWarning message={saveError} />
+        ) : (
+          <h1>
+            <img src="/assets/deeper/ui/logo.png" width="145" height="38" alt="DEEPER" />
+          </h1>
+        )}
         <div className="ore" aria-label={`Available ore: ${formatOre(ore)}`} title={formatOre(ore)}>
           <Icon name="ore" />
           {ore >= 1000000
@@ -516,36 +521,17 @@ export default function App() {
         )}
       </header>
 
-      <div className="notices">
-        {isSecondaryTab && (
-          <section
-            role="alert"
-            className="border-2 border-amber-500 bg-amber-50 p-3 text-xs space-y-2"
-          >
-            <div className="font-bold text-amber-900">Active in another tab</div>
-            <p className="text-amber-800">
-              Simulation and saving are paused in this tab to prevent duplicate earnings or
-              contributions.
-            </p>
-            <button type="button" onClick={handleTakeOverTab} className="steel">
-              Take Over Here
-            </button>
-          </section>
-        )}
-
-        {saveError && (
-          <section
-            role="alert"
-            className="border border-amber-400 bg-amber-50 p-3 text-xs text-amber-900"
-          >
-            {saveError}
-          </section>
-        )}
-
-        {showDig && (
-          <WelcomeBackBanner summary={offlineSummary} onDismiss={dismissOfflineSummary} />
-        )}
-      </div>
+      {isSecondaryTab ? (
+        <TabNotice saveError={saveError} onTakeOver={handleTakeOverTab} />
+      ) : (
+        showDig && (
+          <WelcomeBackBanner
+            summary={offlineSummary}
+            onDismiss={dismissOfflineSummary}
+            saveError={saveError}
+          />
+        )
+      )}
 
       <div className={showDig ? 'layout' : 'layout browsing'}>
         <DigTab

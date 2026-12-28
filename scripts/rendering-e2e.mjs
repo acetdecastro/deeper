@@ -372,7 +372,7 @@ export async function verifyShortcuts(page, dig) {
   await next.clock.runFor(200);
   assert.deepEqual(failures, []);
   await page.getByText('Active in another tab').waitFor();
-  assert(await dig(page).isDisabled());
+  assert(await page.locator('.dig').isDisabled());
   await page.keyboard.press('Space');
   assert.equal(await ore(), before + 7);
   await next.close();

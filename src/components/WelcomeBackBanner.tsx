@@ -6,11 +6,12 @@ import { formatDistance, formatDuration, formatOre } from '../game/format';
 import type { OfflineSummary } from '../game/types';
 
 interface WelcomeBackBannerProps {
+  saveError: string | null;
   summary: OfflineSummary | null;
   onDismiss: () => void;
 }
 
-export function WelcomeBackBanner({ summary, onDismiss }: WelcomeBackBannerProps) {
+export function WelcomeBackBanner({ summary, onDismiss, saveError }: WelcomeBackBannerProps) {
   const [waking, setWaking] = useState(false);
   const finish = useCallback(() => setWaking(false), []);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -39,6 +40,11 @@ export function WelcomeBackBanner({ summary, onDismiss }: WelcomeBackBannerProps
         Auto-Rig ran for {formatDuration(summary.effectiveDurationSeconds)}.
         {summary.capReached && ` Offline capacity reached (${summary.maxOfflineHours}h max).`}
       </p>
+      {saveError && (
+        <p role="alert" className="save-error">
+          {saveError}
+        </p>
+      )}
       <button type="button" onClick={dismiss} className="gold">
         Dismiss
       </button>

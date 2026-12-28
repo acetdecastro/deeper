@@ -1,3 +1,4 @@
+import { verifyNotices } from './notices-e2e.mjs';
 import { verifyGrounding, verifyRigRecovery } from './grounding-e2e.mjs';
 import { verifyHud, verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
 import assert from 'node:assert/strict';
@@ -213,6 +214,9 @@ try {
   const hud = await miner(false);
   await verifyHud(hud.page);
   await hud.page.context().close();
+  const notices = await miner(false);
+  await verifyNotices(notices.page);
+  await notices.page.context().close();
   await live.page.context().close();
   assert.deepEqual(errors, []);
 
