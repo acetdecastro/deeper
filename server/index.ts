@@ -4,7 +4,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { verifyBearerToken } from './auth.js';
+import { localPostgrest, verifyBearerToken } from './auth.js';
 import {
   getCachedLeaderboard,
   getCachedRecentActivity,
@@ -408,6 +408,11 @@ app.get('/api/community', async (c) => {
     return c.json({ error: 'Internal server error', code: 'INTERNAL_ERROR' }, 500);
   }
 });
+
+// Local clients must use Vite, never a previously built production bundle.
+if (localPostgrest) {
+  app.all('*', (c) => c.notFound());
+}
 
 // Serve built Vite static files from dist/client
 app.use('*', serveStatic({ root: './dist/client' }));

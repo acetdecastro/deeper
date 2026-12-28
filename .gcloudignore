@@ -14,3 +14,12 @@ coverage/
 /server/
 /sql/
 /tests/
+
+.local/
+.firebase/
+*.log
+*.log.*
+*-export/
+playwright-report/
+test-results/
+/scripts/
