@@ -13,12 +13,92 @@ const sizes = [
   [2560, 1080],
 ];
 
+// Chromium overrides the env() insets used by the real stylesheet.
+async function verifySafeAreas(page) {
+  const session = await page.context().newCDPSession(page);
+  const insets = (top = 0, bottom = 0, side = 0) =>
+    session.send('Emulation.setSafeAreaInsetsOverride', {
+      insets: { top, bottom, left: side, right: side },
+    });
+  try {
+    for (const [width, height, top = 0, bottom = 0, side = 0] of [
+      [667, 375], [740, 360], [640, 320], [640, 511],
+      [844, 390, 0, 21], [812, 375, 0, 21], [812, 375, 0, 21, 44],
+      [390, 844, 47, 34], [393, 852, 59, 34], [402, 874, 62, 34],
+      [402, 874, 0, 34], [375, 600], [375, 600, 44, 34], [320, 568],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await insets(top, bottom, side);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForFunction(() => {
+        const c = document.querySelector('canvas');
+        return c.width === innerWidth && c.height === innerHeight;
+      });
+      await page.evaluate(async ({ top, bottom, side }) => {
+        const { camera } = await import('/src/rendering/viewport.ts');
+        const { origin } = await import('/src/rendering/machine.ts');
+        const { rig } = await import('/src/rendering/assets.ts');
+        const check = (ok, message) => {
+          if (!ok) throw Error(`${innerWidth}×${innerHeight} (${top}/${bottom}/${side}) ${message}`);
+        };
+        const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const nav = rect('nav');
+        const canvas = rect('canvas');
+        const strip = rect('.strip');
+        const landscape = innerWidth > innerHeight;
+        check(!scrollY && !canvas.x && !canvas.y && canvas.width === innerWidth &&
+          canvas.height === innerHeight, 'initial framing');
+        check(document.documentElement.scrollWidth === innerWidth, 'horizontal overflow');
+        const style = (selector) => getComputedStyle(document.querySelector(selector));
+        check(parseFloat(style('.mast').paddingTop) === top &&
+          parseFloat(style('nav').paddingBottom) === bottom, 'safe insets missing');
+
+        // Match crust.present's rounded destination and include the 1px impact shake.
+        const c = camera(canvas.width, canvas.height);
+        const y = (world) => canvas.top + (c.cy + world) * c.displayHeight / c.h - c.cropTop;
+        const frame = rig.layers.find((p) => p.id === 'rig.cockpit.frame');
+        check(rect('.hud').bottom <= y(origin.y + frame.y / 2), 'HUD covers cockpit');
+        check(y(110) + 1 < nav.top, 'navigation covers impact');
+        if (landscape) {
+          const center = canvas.left + c.cx * c.displayWidth / c.w - c.cropLeft;
+          const halfRig = rig.canvas.width / 2 * c.displayWidth / c.w;
+          check(rect('.sync').right < center - halfRig, 'Sync covers rig');
+          check(Math.min(strip.left, rect('.dig').left) > center + halfRig, 'controls cover rig');
+        } else {
+          check(y(110) + 1 < strip.top, 'status covers impact');
+        }
+        function target(button, limit) {
+          const b = button.getBoundingClientRect();
+          check(b.width >= 44 && b.height >= 44 && b.top >= top && b.bottom <= limit &&
+            b.left >= side && b.right <= innerWidth - side, button.textContent + ' out of bounds');
+          for (const sample of [b.top + 2, b.top + b.height / 2, b.bottom - 2])
+            check(button.contains(document.elementFromPoint(b.left + b.width / 2, sample)),
+              button.textContent + ' obstructed');
+        }
+        target(document.querySelector('.dig'), nav.top);
+        for (const tab of document.querySelectorAll('nav button')) target(tab, innerHeight - bottom);
+        const sync = document.querySelector('.sync button');
+        // Secondary details may sit below the fold on short portrait screens.
+        if (!landscape && sync.getBoundingClientRect().top >= nav.top)
+          sync.scrollIntoView({ block: 'center' });
+        target(sync, nav.top);
+        window.scrollTo(0, 0);
+      }, { top, bottom, side });
+    }
+  } finally {
+    await insets();
+    await session.detach();
+  }
+  console.log('Safe-area controls, hit targets, cockpit and impact clearance passed');
+}
+
 export async function verifyLayouts(page, dig) {
   await page.getByRole('button', { name: 'Dismiss' }).click();
   await page.locator('img[src$="deeper-sleeper-wake.png"]').waitFor();
   assert.equal(await page.getByText('Welcome back!', { exact: true }).count(), 0);
   await page.locator('img[src$="deeper-sleeper-wake.png"]').waitFor({state:'detached'});
   await page.evaluate(() => window.scrollTo(0, 0));
+  await verifySafeAreas(page);
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
     const wide = width >= 1280;

@@ -68,7 +68,7 @@ button:disabled { cursor: not-allowed; opacity: .68 }
 .play { min-width: 0 }
 .info { width: min(92%,490px); margin: 0 auto 24px }
 .stage {
-  min-height: max(var(--play), 444px);
+  min-height: var(--play);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -230,14 +230,18 @@ nav [aria-current] { background: linear-gradient(#ffdc37,#ffa900); color: #160e2
   .strip { min-height: 35px; font-size: 14px; padding: 6px; margin-bottom: 7px }
   .sync { margin-top: 13px }
 }
-@media(max-height:510px) and (max-width:1279px) {
-  .shell { --head: calc(44px + env(safe-area-inset-top)); --nav: calc(51px + env(safe-area-inset-bottom)) }
+@media(max-height:510px) and (max-width:1279px),
+      (max-height:660px) and (orientation:portrait) {
+  .shell { --head: calc(44px + env(safe-area-inset-top)); --nav: calc(47px + env(safe-area-inset-bottom)) }
   .mast h1 { font-size: 26px }
-  nav button { flex-direction: row; height: 40px; gap: 5px }
-  .stage { min-height: max(var(--play),300px) }
+  nav { padding-top: 1px }
+  nav button { height: 44px }
+  .gauge { width: 100%; height: 10px; margin: 2px auto }
+}
+@media(max-height:510px) and (max-width:1279px) {
+  nav button { flex-direction: row; gap: 5px }
   .hud { display: grid; grid-template-columns: 1fr 1.5fr; align-items: center }
   .hud strong { font-size: 23px }
-  .gauge { width: 100% }
   .layer { display: contents }
   .layer span { display: none }
   .dig { height: 46px; font-size: 26px }
@@ -275,10 +279,28 @@ nav [aria-current] { background: linear-gradient(#ffdc37,#ffa900); color: #160e2
   .cavern { top: calc(-1 * var(--head)); bottom: auto; height: 100dvh }
   .hud { background: #080e21ba; border-radius: 12px; padding-inline: 10px }
   .sync { background: #080e21de; border-radius: 8px }
+  .sync button { min-height: 44px; scroll-margin-bottom: var(--nav) }
   .sync > p:last-child { position: absolute; width: 100% }
   .notices:not(:empty) + .layout .cavern { top: 0; height: 100% }
 }
-@media(max-width:1279px) and (max-height:820px), (min-width:600px) and (orientation:portrait) {
+@media(max-width:1279px) and (orientation:portrait) {
+  /* Measure space between the mast and navigation after both safe insets. */
+  .stage { container: portrait / size; height: var(--play) }
+  .sync { margin-bottom: 2px }
+}
+/* Wider phones also need room for the larger, uniformly scaled drill. */
+@container portrait (height < 700px) or ((height < 800px) and (aspect-ratio > 11/20)) {
+  .controls { padding-bottom: 10px }
+  .strip { min-height: 30px; padding: 4px; margin-bottom: 6px }
+  .dig { height: clamp(46px,9cqh,62px); font-size: clamp(26px,5cqh,34px) }
+  .sync { margin-top: 13px }
+}
+@container portrait (height < 520px) {
+  .hud h2,.layer { font-size: 11px }
+  .hud strong { font-size: 24px }
+}
+@media(max-width:1279px) and (max-height:820px),
+      (max-width:1279px) and (orientation:portrait) and (min-aspect-ratio:1/2) {
   .sync { position: absolute; width: 100%; top: 100% }
   .info { padding-top: 90px }
 }
@@ -289,10 +311,14 @@ nav [aria-current] { background: linear-gradient(#ffdc37,#ffa900); color: #160e2
   .layer { font-size: 11px }
   .controls { width: 24%; margin-left: 73%; padding-bottom: 10px; padding-right: env(safe-area-inset-right) }
   .strip,.sync { position:absolute; width: 100%; top: auto; padding: 5px; font-size: 12px }
-  .strip { bottom: 58px }
+  .strip { bottom: 58px; width: calc(100% - env(safe-area-inset-right)) }
   .sync { right: 304%; bottom: 0; padding-left: max(5px,env(safe-area-inset-left)) }
   .dig { font-size: 24px; height: 48px; gap: 4px }
   .dig small { display: none }
+}
+@media(max-width:900px) and (orientation:landscape) {
+  .strip b { display: block }
+  .sync > div { flex-direction: column; align-items: stretch; gap: 4px; text-align: center }
 }
 @media(min-width:1280px) {
   .hud { padding-top: 0 }
