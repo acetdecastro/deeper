@@ -7,6 +7,7 @@ export async function verifyCommitVisibility(context, origin) {
   const next = await context.newPage();
   for (const page of [owner, next]) await page.route('**/api/dig', (r) => r.abort());
   await owner.goto(origin);
+  await owner.getByRole('button', { name: 'START DIGGING' }).click();
   await owner.locator('.dig:enabled').waitFor();
   const snapshot = await owner.evaluate(() =>
     Object.fromEntries(
