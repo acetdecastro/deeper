@@ -26,7 +26,6 @@ export function machine(
   pilot: Pilot,
   frame: number,
   reduced: boolean,
-  recoil: number,
 ) {
   c.save();
   c.translate(origin.x, origin.y);
@@ -42,7 +41,7 @@ export function machine(
           64,
           64,
           layer.x - clip.pivot.x,
-          layer.y - clip.pivot.y + recoil,
+          layer.y - clip.pivot.y,
           64,
           64,
         );
@@ -51,17 +50,7 @@ export function machine(
     const image = art.get(layer.id);
     if (!image) continue;
     const { x, y, w, h } = layer;
-    c.drawImage(
-      image,
-      layer.id === 'rig.bit' ? frame * w : 0,
-      0,
-      w,
-      h,
-      x / 2,
-      y / 2 + (layer.recoil ? recoil : 0),
-      w / 2,
-      h / 2,
-    );
+    c.drawImage(image, layer.id === 'rig.bit' ? frame * w : 0, 0, w, h, x / 2, y / 2, w / 2, h / 2);
   }
   c.restore();
 }

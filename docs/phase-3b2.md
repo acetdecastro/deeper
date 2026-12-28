@@ -27,6 +27,12 @@ or landscape template. The native center is floored before doubling. Composite a
 2× and present once with nearest sampling into the DPR-limited canvas. The 390 × 844
 camera uses 335 × 724 at 7/6. Camera selection ignores HUD visibility.
 
+For intermediate views, one uniform scale covers both dimensions within the art
+limits (384 × 800 portrait, 944 × 560 panoramic). Center the crop with at least
+one extra output pixel above and below for the downward impact shake. Near-square
+splits use the panorama once the aspect ratio fits its 480 × 560 minimum-width
+framing. The nine registered cameras retain the supplied scales and crops.
+
 The static excavation plane includes the bed, foundation, supports and both shadows.
 Insert the actors at the view's externalCastBeforeZ, before the two foreground contact
 rocks and scree. Keep the original masks. The absolute top-left is (−96, −136.5).
@@ -35,22 +41,25 @@ tip reaches 115 and impact effects start at 110. The same presentation offset mo
 everything together on impact.
 
 The one external Batch 01C pilot registers at (96, 93) between controls and sill.
-Only the upper recoil group and pilot move by one source pixel. The tracks, rear
-frame and hydraulic exports stay fixed. Final hydraulic articulation, tread movement
-and larger travel depend on separate review of C–F and moving contact masks.
+Phase 3B.2.1 temporarily locks the chassis, pilot registration and tracks together.
+The A/B assets lack mechanical backing at source row 228. Lifting the chassis one
+source pixel exposes both joints. Keep independent recoil disabled pending review
+of the corrected Batch 02B.2.1 backing. Pilot animation, drill spin and whole-scene
+shake continue. Hydraulic and tread animation await separate approval.
 Accepted pilot contacts sustain 16 fps spin. The bit coasts to frame zero or
 returns to 6 fps with a drone. Reduced motion forces the resting cell.
 
 The environment loads per camera. An incomplete environment, Mantle or Core selects
 the procedural cave. A development-only `?unlit` query skips all group 07 imagery,
-sparks, recoil and shake. Combine it with reduced motion to inspect static contact.
+sparks and shake. Combine it with reduced motion to inspect static contact.
 
 ## Verification
 
 Follow the README for local isolation. Run npm test, npm run typecheck, npm run build
 and npm run test:e2e in sequence. E2E exercises Crust before advancing the database
 fixture into Mantle. The browser hashes the actual machine draw at 2× without the
-pilot, checks the hand targets against the control alpha, samples below the rounded
+pilot, checks the 57 left and 56 right joint pixels on all 12 drill frames and
+compares the contact pose with rest. It checks both hand targets, samples below the rounded
 treads without shadows, and measures foreground cover down the bore. Review the
 ignored screenshots as well. Browser frame samples include scheduling and
 compositing and do not predict performance or safe-area handling on physical Safari.

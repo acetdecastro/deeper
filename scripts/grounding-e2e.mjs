@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 export async function verifyGrounding(page) {
   const proof = await page.evaluate(async () => {
     const { machine, origin } = await import('/src/rendering/machine.ts');
-    const { camera } = await import('/src/rendering/viewport.ts');
+    const { camera, viewport } = await import('/src/rendering/viewport.ts');
+    const { createScene } = await import('/src/rendering/scene.ts');
     const { rig, clips } = await import('/src/rendering/assets.ts');
     const { Pilot } = await import('/src/rendering/characterAnimations.ts');
     const { placements, split } = camera(390, 844);
@@ -27,12 +28,40 @@ export async function verifyGrounding(page) {
     const c = canvas.getContext('2d', { willReadFrequently: true });
     c.imageSmoothingEnabled = false;
     c.setTransform(2, 0, 0, 2, -2 * origin.x, -2 * origin.y);
-    machine(c, art, new Pilot(), 0, false, 0);
+    const pilot = new Pilot();
+    machine(c, art, pilot, 0, false);
     const pixels = () => c.getImageData(0, 0, 384, 512).data;
     const digest = await crypto.subtle.digest('SHA-256', pixels());
     const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(
       '',
     );
+    // The sole supported A/B chassis pose must cover both joints independently
+    // of the cavern. Clear between frames so a previous pose cannot fill a gap.
+    const joints = [
+      [35, 57],
+      [292, 56],
+    ];
+    const seam = () => joints.flatMap(([x, w]) => Array.from(c.getImageData(x, 228, w, 1).data));
+    const resting = seam();
+    for (let frame = 0; frame < 12; frame++) {
+      c.clearRect(origin.x, origin.y, 192, 256);
+      machine(c, art, pilot, frame, false);
+      for (const [left, width] of joints) {
+        const row = c.getImageData(left, 228, width, 1).data;
+        for (let x = 0; x < width; x++) {
+          if (row[x * 4 + 3] !== 255)
+            throw Error(`Exposed joint at ${left + x},228 in frame ${frame}`);
+        }
+      }
+    }
+    // Also exercise the live contact clock. Compare RGBA since the background
+    // behind a displaced chassis would otherwise hide the missing alpha.
+    const scene = createScene(c, Object.assign(art, { miners() {} }));
+    scene.resize({ ...viewport(384, 512, 1, 192, 256), scale: 2, x: 192, y: 503 });
+    scene.feedback('impact', false, 1);
+    scene.draw(40, 0, false, false);
+    if (seam().some((v, i) => v !== resting[i])) throw Error('Joint changed at dig contact');
+    c.setTransform(2, 0, 0, 2, -2 * origin.x, -2 * origin.y);
     function mask(parts) {
       c.clearRect(origin.x, origin.y, 192, 256);
       for (const p of parts) {
@@ -78,5 +107,6 @@ export async function verifyGrounding(page) {
   assert.equal(proof.hash, '90eff08289a52a4a0943946dc4660feb9fc33d0a81546a7281384b53cef5f63b');
   assert.deepEqual(proof.support, [99, 98]);
   assert.equal(proof.buried, 13);
+  console.log('113 opaque joint pixels on all 12 drill frames and unchanged contact RGBA passed');
   console.log('Approved machine reconstruction, 197 tread columns and 13 buried tip rows passed');
 }

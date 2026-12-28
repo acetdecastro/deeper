@@ -201,7 +201,6 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
         sparks(0, 110);
       }
       const impact = !reduced && !unlit && sinceImpact < 220;
-      const recoil = impact && sinceImpact < 80 ? -0.5 : 0;
       const frame = auger.advance(ms, sinceImpact, drones > 0, reduced);
       c = world?.stage ?? output;
       if (world) world.behind(age, reduced);
@@ -221,7 +220,8 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
         bit(frame * 2);
         c.restore();
       }
-      machine(c, art, pilot, frame, reduced, recoil);
+      // A/B lacks backing above the tracks. Keep the rig together through camera shake.
+      machine(c, art, pilot, frame, reduced);
       if (world) world.front(age, reduced, impact);
       else if (!unlit) glow(c, 0, tip.y, impact ? 51 : 24, '#ffca23ec');
       c.lineWidth = 4;

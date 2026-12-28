@@ -56,7 +56,7 @@ it.each(Object.entries(crust.views))(
   },
 );
 
-it('registers exactly one pilot behind the sill and keeps both tracks stationary during recoil', () => {
+it('registers one pilot behind the sill and keeps chassis and tracks fixed throughout rotation', () => {
   const art = Object.assign(new Map(), { miners: vi.fn(), environment: vi.fn() }) as Art;
   for (const id of [...rig.layers.map((l) => l.id), ...clips.keys()])
     art.set(id, id as unknown as HTMLImageElement);
@@ -70,18 +70,19 @@ it('registers exactly one pilot behind the sill and keeps both tracks stationary
   const pilot = new Pilot();
   for (const id of ['pilot.idle', 'pilot.blink', 'pilot.dig', 'pilot.celebrate']) {
     pilot.clip = clips.get(id)!;
-    for (const recoil of [0, -0.5]) {
+    for (let frame = 0; frame < 12; frame++) {
       drawImage.mockClear();
-      machine(c, art, pilot, 3, false, recoil);
+      machine(c, art, pilot, frame, false);
       const calls = drawImage.mock.calls;
       expect(calls.filter(([key]) => key.startsWith('pilot.'))).toEqual([
-        [id, 0, 0, 64, 64, 64, 35 + recoil, 64, 64],
+        [id, 0, 0, 64, 64, 64, 35, 64, 64],
       ]);
       const order = calls.map((a) => a[0]);
       expect(order.indexOf(id)).toBeGreaterThan(order.indexOf('rig.controls'));
       expect(order.indexOf(id)).toBeLessThan(order.indexOf('rig.cockpit.frame'));
-      for (const track of calls.filter(([key]) => key.startsWith('rig.track')))
-        expect(track[6]).toBe(114.5);
+      expect(calls[order.indexOf('rig.bit')][1]).toBe(frame * 155);
+      for (const part of rig.layers)
+        expect(calls[order.indexOf(part.id)].slice(5, 7)).toEqual([part.x / 2, part.y / 2]);
     }
   }
 });

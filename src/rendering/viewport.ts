@@ -60,10 +60,14 @@ function roundEven(n: number) {
 }
 
 export function camera(width: number, height: number) {
-  const portrait = width < height;
+  // Near-square splits can fit the full panoramic stage. Using the narrower
+  // vault there would zoom the roof and impact point under the HUD.
+  const minPanoramaWidth = 480;
+  const maxPanoramaHeight = 560;
+  const ratio = width / height;
+  const portrait = ratio < minPanoramaWidth / maxPanoramaHeight;
   const key = width + 'x' + height;
   const exact = manifest.views[key as keyof typeof manifest.views];
-  const ratio = width / height;
   const base =
     exact ??
     (portrait
@@ -74,12 +78,17 @@ export function camera(width: number, height: number) {
   let [w, h] = base.native;
   let { scale, cropLeft, cropTop } = base;
   if (!exact) {
-    // Leave room for both ledges. Extreme aspect ratios use centered overscan.
-    scale = portrait
-      ? Math.max(width / 384, Math.min(width / 335, height / 512))
-      : Math.max(width / 944, Math.min(width / 640, height / 360));
-    w = Math.max(portrait ? 335 : 480, Math.ceil(width / scale));
-    h = Math.max(360, Math.min(portrait ? 800 : 560, Math.ceil(height / scale)));
+    // Fit both axes inside the exported art, including bleed for the 1px
+    // downward impact shake. Capping h after choosing scale could leave gaps.
+    const maxWidth = portrait ? 384 : 944;
+    const maxHeight = portrait ? 800 : maxPanoramaHeight;
+    const overscanHeight = height + 2;
+    const preferred = portrait
+      ? Math.min(width / 335, height / 512)
+      : Math.min(width / 640, height / 360);
+    scale = Math.max(preferred, width / maxWidth, overscanHeight / maxHeight);
+    w = Math.min(maxWidth, Math.max(portrait ? 335 : minPanoramaWidth, Math.ceil(width / scale)));
+    h = Math.min(maxHeight, Math.max(360, Math.ceil(overscanHeight / scale)));
     cropLeft = Math.floor((roundEven(w * scale) - width) / 2);
     cropTop = Math.floor((roundEven(h * scale) - height) / 2);
   }
