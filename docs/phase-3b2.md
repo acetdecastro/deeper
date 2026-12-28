@@ -1,5 +1,7 @@
 # Crust V03 and Batch 02B.2 A/B
 
+> Historical handoff. For the current importer, recoil and grounding checks, see [Phase 3B.3](phase-3b3.md).
+
 This handoff supersedes the provisional cave and rig coordinates in the Phase 3A guide.
 The game uses local PNGs only. No art service, Python installation or source archive is
 needed for normal builds.

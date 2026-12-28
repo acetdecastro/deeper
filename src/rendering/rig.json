@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "canvas": {
     "width": 192,
     "height": 256
@@ -9,11 +9,23 @@
       "id": "rig.chassis.rear",
       "file": "chassis.rear.png",
       "z": 10,
+      "x": 35,
+      "y": 223,
+      "w": 313,
+      "h": 145,
+      "frames": 1,
+      "group": "GROUNDED"
+    },
+    {
+      "id": "rig.chassis.cowling",
+      "file": "chassis.cowling.png",
+      "z": 12,
       "x": 52,
       "y": 20,
       "w": 278,
-      "h": 348,
-      "recoil": false
+      "h": 118,
+      "frames": 1,
+      "group": "RECOILING"
     },
     {
       "id": "rig.track.left",
@@ -23,7 +35,8 @@
       "y": 229,
       "w": 104,
       "h": 164,
-      "recoil": false
+      "frames": 4,
+      "group": "GROUNDED"
     },
     {
       "id": "rig.track.right",
@@ -33,7 +46,8 @@
       "y": 229,
       "w": 103,
       "h": 164,
-      "recoil": false
+      "frames": 4,
+      "group": "GROUNDED"
     },
     {
       "id": "rig.hydraulic.left",
@@ -43,7 +57,8 @@
       "y": 268,
       "w": 24,
       "h": 72,
-      "recoil": false
+      "frames": 5,
+      "group": "ARTICULATED"
     },
     {
       "id": "rig.hydraulic.right",
@@ -53,7 +68,8 @@
       "y": 268,
       "w": 24,
       "h": 72,
-      "recoil": false
+      "frames": 5,
+      "group": "ARTICULATED"
     },
     {
       "id": "rig.bit",
@@ -63,7 +79,8 @@
       "y": 264,
       "w": 155,
       "h": 240,
-      "recoil": false
+      "frames": 12,
+      "group": "ROTATING"
     },
     {
       "id": "rig.drill.mount",
@@ -73,7 +90,8 @@
       "y": 251,
       "w": 162,
       "h": 55,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING"
     },
     {
       "id": "rig.chassis.main",
@@ -83,7 +101,8 @@
       "y": 138,
       "w": 331,
       "h": 130,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING"
     },
     {
       "id": "rig.cockpit.interior",
@@ -93,7 +112,8 @@
       "y": 53,
       "w": 166,
       "h": 132,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING"
     },
     {
       "id": "rig.controls",
@@ -103,17 +123,19 @@
       "y": 140,
       "w": 75,
       "h": 44,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING"
     },
     {
-      "id": "rig.cockpit.frame",
-      "file": "cockpit.frame.png",
+      "id": "rig.cockpit.foreground",
+      "file": "cockpit.foreground.png",
       "z": 90,
       "x": 88,
       "y": 33,
       "w": 208,
       "h": 165,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING"
     },
     {
       "id": "rig.hazard.plate",
@@ -123,37 +145,83 @@
       "y": 236,
       "w": 190,
       "h": 52,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING"
     },
     {
-      "id": "rig.light.roof",
-      "file": "light.roof.png",
+      "id": "rig.lamp.roof",
+      "file": "lamp.roof.png",
       "z": 100,
       "x": 164,
       "y": 8,
       "w": 56,
       "h": 39,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING",
+      "lamp": "roof"
     },
     {
-      "id": "rig.light.headlight.left",
-      "file": "light.headlight.left.png",
+      "id": "rig.lamp.headlight.left",
+      "file": "lamp.headlight.left.png",
       "z": 101,
       "x": 42,
       "y": 148,
       "w": 39,
       "h": 40,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING",
+      "lamp": "left"
     },
     {
-      "id": "rig.light.headlight.right",
-      "file": "light.headlight.right.png",
+      "id": "rig.lamp.headlight.right",
+      "file": "lamp.headlight.right.png",
       "z": 102,
       "x": 302,
       "y": 148,
       "w": 39,
       "h": 40,
-      "recoil": true
+      "frames": 1,
+      "group": "RECOILING",
+      "lamp": "right"
+    },
+    {
+      "id": "rig.lamp.roof.glow",
+      "file": "lamp.roof.glow.png",
+      "z": 110,
+      "x": 148,
+      "y": -8,
+      "w": 88,
+      "h": 71,
+      "frames": 1,
+      "group": "RECOILING",
+      "lamp": "roof",
+      "glow": true
+    },
+    {
+      "id": "rig.lamp.headlight.left.glow",
+      "file": "lamp.headlight.left.glow.png",
+      "z": 111,
+      "x": 26,
+      "y": 132,
+      "w": 71,
+      "h": 72,
+      "frames": 1,
+      "group": "RECOILING",
+      "lamp": "left",
+      "glow": true
+    },
+    {
+      "id": "rig.lamp.headlight.right.glow",
+      "file": "lamp.headlight.right.glow.png",
+      "z": 112,
+      "x": 286,
+      "y": 132,
+      "w": 71,
+      "h": 72,
+      "frames": 1,
+      "group": "RECOILING",
+      "lamp": "right",
+      "glow": true
     }
   ],
   "anchors": {
@@ -162,5 +230,158 @@
       "y": 93.0,
       "z": 70
     }
+  },
+  "poses": [
+    0,
+    2,
+    4,
+    6,
+    -2
+  ],
+  "manual": {
+    "durationMs": 167,
+    "maxAcceptedDigsPerSec": 6,
+    "contactEventMs": 33,
+    "drillFps": 18,
+    "preserveDrillPhase": true,
+    "recoilKeyframes": [
+      {
+        "tMs": 0,
+        "dySource": 2,
+        "hydraulicFrame": 1,
+        "trackFrame": 1,
+        "glowAlpha": 0.22
+      },
+      {
+        "tMs": 33,
+        "dySource": 6,
+        "hydraulicFrame": 3,
+        "trackFrame": 2,
+        "glowAlpha": 0.32,
+        "event": "dig_impact_contact"
+      },
+      {
+        "tMs": 83,
+        "dySource": 4,
+        "hydraulicFrame": 2,
+        "trackFrame": 2,
+        "glowAlpha": 0.24
+      },
+      {
+        "tMs": 125,
+        "dySource": -2,
+        "hydraulicFrame": 4,
+        "trackFrame": 3,
+        "glowAlpha": 0.14
+      },
+      {
+        "tMs": 167,
+        "dySource": 0,
+        "hydraulicFrame": 0,
+        "trackFrame": 0,
+        "glowAlpha": 0.0
+      }
+    ],
+    "lampState": "lit",
+    "pilotState": "dig (5 frames, 167 ms)"
+  },
+  "hold": {
+    "drillFps": 16,
+    "drillFpsRange": [
+      16,
+      20
+    ],
+    "preserveDrillPhase": true,
+    "phaseResetRule": "NEVER reset drill rotation phase on repeated accepted digs.",
+    "recoilCycleMs": 167,
+    "recoilKeyframes": [
+      {
+        "tMs": 0,
+        "dySource": 2,
+        "hydraulicFrame": 1,
+        "trackFrame": 1,
+        "glowAlpha": 0.22
+      },
+      {
+        "tMs": 33,
+        "dySource": 6,
+        "hydraulicFrame": 3,
+        "trackFrame": 2,
+        "glowAlpha": 0.3,
+        "event": "dig_impact_contact"
+      },
+      {
+        "tMs": 95,
+        "dySource": 4,
+        "hydraulicFrame": 2,
+        "trackFrame": 2,
+        "glowAlpha": 0.22
+      },
+      {
+        "tMs": 140,
+        "dySource": 2,
+        "hydraulicFrame": 1,
+        "trackFrame": 3,
+        "glowAlpha": 0.18
+      }
+    ],
+    "lampState": "lit",
+    "pilotState": "dig (looped)"
+  },
+  "passive": {
+    "drillFps": 6,
+    "preserveDrillPhase": true,
+    "recoilCycle": {
+      "sequenceDySource": [
+        0,
+        2,
+        0
+      ],
+      "hydraulicFrames": [
+        0,
+        1,
+        0
+      ],
+      "periodMs": 600
+    },
+    "trackSettleFrame": 0,
+    "lampState": "lit",
+    "glowAlpha": 0.12,
+    "pilotState": "idle"
+  },
+  "release": {
+    "durationMs": 400,
+    "durationRangeMs": [
+      350,
+      450
+    ],
+    "drillDecelerationFpsSteps": [
+      16,
+      10,
+      6,
+      3,
+      0
+    ],
+    "preserveDrillPhase": true,
+    "recoilRecovery": [
+      {
+        "tMs": 0,
+        "dySource": 2,
+        "hydraulicFrame": 1
+      },
+      {
+        "tMs": 80,
+        "dySource": -2,
+        "hydraulicFrame": 4
+      },
+      {
+        "tMs": 160,
+        "dySource": 0,
+        "hydraulicFrame": 0
+      }
+    ],
+    "trackSettleFrame": 0,
+    "lampState": "lit",
+    "glowAlphaFadeTo": 0.0
   }
 }

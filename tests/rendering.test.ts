@@ -80,7 +80,7 @@ it('tolerates failed decodes and caches each URL across remounts', async () => {
   art.miners(32);
   loadArt(invalidate).miners(32);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(decode).toHaveBeenCalledTimes(rig.layers.length + 8);
+  expect(decode).toHaveBeenCalledTimes(rig.layers.length + 6 + 8 + 1);
   expect(art.size).toBe(0);
   expect(invalidate).not.toHaveBeenCalled();
 });

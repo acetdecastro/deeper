@@ -1,9 +1,10 @@
-import { Pilot, Miner, ledgeNames, mirrorX } from './characterAnimations';
+import { Miner, ledgeNames, mirrorX } from './characterAnimations';
 import type { ActivityEvent } from '../services/community';
 import { cavern, glow } from './cavern';
 import { clips, textures, type Art } from './assets';
 import { crust } from './crust';
-import { machine, tip, Auger } from './machine';
+import { RigMotion } from './rigMotion';
+import { machine, tip } from './machine';
 import { camera, type Viewport } from './viewport';
 
 type Brush = CanvasRenderingContext2D;
@@ -58,7 +59,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
   let framing: ReturnType<typeof camera>;
   let world: ReturnType<typeof crust> | undefined;
   let requested = false;
-  const auger = new Auger();
+  const motion = new RigMotion();
   const particles = Array.from({ length: 64 }, () => ({
     x: 0,
     y: 0,
@@ -67,7 +68,6 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
     life: 0,
     label: '',
   }));
-  const pilot = new Pilot();
   const offset = Math.random() * 880;
   const miners = [new Miner(offset, 0.95), new Miner((offset + 440) % 880, 1.06)];
   let names: ReturnType<typeof ledgeNames> = [];
@@ -172,7 +172,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
     hasEffects: () => !!notice || particles.some((p) => p.life > 0),
     feedback(kind: Feedback, reduced: boolean, ore = 0) {
       if (kind !== 'impact') {
-        if (kind !== 'sync') pilot.celebrate();
+        if (kind !== 'sync') motion.pilot.celebrate();
         // A duplicate cannot restart the animation or extend its lifetime.
         const next = notices[kind];
         if (!notice || next.priority > notice.priority) {
@@ -182,7 +182,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
         return;
       }
 
-      pilot.accept();
+      if (!reduced) motion.accept();
       const p = particles[cursor++ % particles.length];
       p.label = '+' + ore;
       p.x = 110 * labelSide;
@@ -196,12 +196,15 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
       const dt = ms / 1000;
       age += ms;
       sinceImpact += ms;
-      if (pilot.advance(ms) && !reduced) {
+      const contact = motion.advance(ms, drones > 0, reduced);
+      if (reduced) sinceImpact = Infinity;
+      if (contact === 'passive') sparks(0, 110, true);
+      if (contact === 'manual') {
         sinceImpact = 0;
         sparks(0, 110);
       }
       const impact = !reduced && !unlit && sinceImpact < 220;
-      const frame = auger.advance(ms, sinceImpact, drones > 0, reduced);
+      if (unlit) motion.glow = 0;
       c = world?.stage ?? output;
       if (world) world.behind(age, reduced);
       else {
@@ -214,14 +217,12 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
       }
       drawMiner(0, ms, reduced, cinematic);
       drawMiner(1, ms, reduced, cinematic);
-      if (!art.has('rig.bit')) {
+      if (!machine(c, art, motion.pilot, motion)) {
         c.save();
         c.translate(0, tip.y);
-        bit(frame * 2);
+        bit(motion.bit * 2);
         c.restore();
       }
-      // A/B lacks backing above the tracks. Keep the rig together through camera shake.
-      machine(c, art, pilot, frame, reduced);
       if (world) world.front(age, reduced, impact);
       else if (!unlit) glow(c, 0, tip.y, impact ? 51 : 24, '#ffca23ec');
       c.lineWidth = 4;

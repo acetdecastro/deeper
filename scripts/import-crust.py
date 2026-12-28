@@ -1,8 +1,8 @@
-"""Run with Python 3 and Pillow, passing V03, checkpoint A/B and static master in order."""
+"""Verify and import the approved Crust V03 and/or V02 rig (Python 3 + Pillow)."""
+import argparse
 import hashlib
 import io
 import json
-import sys
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
@@ -22,16 +22,12 @@ def verified(path, expected):
 
 def archive(path, expected):
     source = ZipFile(verified(path, expected))
+    if len(set(source.namelist())) != len(source.namelist()):
+        raise ValueError("Duplicate file")
     for name in source.namelist():
-        if name.startswith("/") or "\\" in name or ".." in PurePosixPath(name).parts:
+        if ":" in name or name.startswith("/") or "\\" in name or ".." in PurePosixPath(name).parts:
             raise ValueError(name)
     return source
-
-
-env = archive(sys.argv[1], "e9490c5dee471d95ac45f0839286fac551282ae8cf94acbcf4ba8a6aa52c4d29")
-rig = archive(sys.argv[2], "5bb033568feec17f7e991e8e344ab9dde8eb0069b82c42fb639d650519e4a957")
-master = Image.open(verified(sys.argv[3], "9298eec5aebb9f3822c70f7c4e50abd37b9cc32121fdcbb8cb2250b244adf88f"))
-output = {}
 
 
 def png(data, size):
@@ -41,78 +37,195 @@ def png(data, size):
     return image.convert("RGBA")
 
 
-manifest = json.loads(env.read("08 - Runtime Metadata/deeper-crust-manifest-v03.json"))
-assets = {}
-for key, asset in manifest["assets"].items():
-    data = env.read(asset["path"])
-    png(data, asset["native"])
-    if digest(data) != asset["sha256"]:
-        raise ValueError(key)
-    width, height = asset["native"]
-    frames = asset.get("frames", 1)
-    if width != frames * asset.get("frameWidth", width):
-        raise ValueError(key)
-    output[f"environments/crust/{key}.png"] = data
-    assets[key] = dict(width=width // frames, height=height, frames=frames,
-                       effects=asset["path"].startswith("07 "))
+def environment(path):
+    env = archive(path, "e9490c5dee471d95ac45f0839286fac551282ae8cf94acbcf4ba8a6aa52c4d29")
+    output = {}
+    manifest = json.loads(env.read("08 - Runtime Metadata/deeper-crust-manifest-v03.json"))
+    assets = {}
+    for key, asset in manifest["assets"].items():
+        data = env.read(asset["path"])
+        png(data, asset["native"])
+        if digest(data) != asset["sha256"]:
+            raise ValueError(key)
+        width, height = asset["native"]
+        frames = asset.get("frames", 1)
+        if width != frames * asset.get("frameWidth", width):
+            raise ValueError(key)
+        output[f"environments/crust/{key}.png"] = data
+        assets[key] = dict(width=width // frames, height=height, frames=frames,
+                           effects=asset["path"].startswith("07 "))
 
-# Store shared placements once, with exact per-camera overrides by z.
-views, templates = {}, {}
-for key, view in manifest["views"].items():
-    layers = view.pop("layers")
-    template = "portrait" if view["native"][0] < view["native"][1] else "landscape"
-    base = templates.setdefault(template, layers)
-    if len(base) != len(layers):
-        raise ValueError(key)
-    overrides = []
-    for z, layer in enumerate(layers):
-        asset = assets[layer["asset"]]
-        if layer["z"] != z or layer.get("frame", 0) >= asset["frames"]:
-            raise ValueError(layer)
-        if layer != base[z]:
-            overrides.append(layer)
-    views[key] = dict(view, template=template, overrides=overrides)
+    # Store shared placements once, with exact per-camera overrides by z.
+    views, templates = {}, {}
+    for key, view in manifest["views"].items():
+        layers = view.pop("layers")
+        template = "portrait" if view["native"][0] < view["native"][1] else "landscape"
+        base = templates.setdefault(template, layers)
+        if len(base) != len(layers):
+            raise ValueError(key)
+        overrides = []
+        for z, layer in enumerate(layers):
+            asset = assets[layer["asset"]]
+            if layer["z"] != z or layer.get("frame", 0) >= asset["frames"]:
+                raise ValueError(layer)
+            if layer != base[z]:
+                overrides.append(layer)
+        views[key] = dict(view, template=template, overrides=overrides)
 
-assembly = json.loads(rig.read("working/checkpoint-assembly-v01.json"))
-machine = Image.new("RGBA", (384, 512))
-parts = []
-for layer in assembly["components"]:
-    rect = layer["sourceRect"]
-    data = rig.read(layer["file"])
-    size = rect["w"], rect["h"]
-    part = png(data, size)
-    if layer["id"] == "rig.bit":
-        data = rig.read(layer["file"].replace("frame0", "spin"))
-        first = png(data, (1860, 240)).crop((0, 0, *size))
-        if first.tobytes() != part.tobytes():
-            raise ValueError("Drill frame 0 mismatch")
-    name = layer["id"][4:] + ".png"
-    output["rig/" + name] = data
-    parts.append(dict(id=layer["id"], file=name, z=layer["z"], **rect,
-                      recoil=layer["recoilGroup"] == "RECOILING"))
-    machine.alpha_composite(part, (rect["x"], rect["y"]))
+    # Dust positions, frame and alpha are generated by the guide's time function.
+    # Collapse the contiguous run while retaining its exact insertion index and count.
+    for layers in templates.values():
+        dust = [item for item in layers if item["asset"] == "dust"]
+        start = dust[0]["z"]
+        if layers[start:start + len(dust)] != dust:
+            raise ValueError("Unexpected dust order")
+        layers[start:start + len(dust)] = [dict(dust[0], count=len(dust))]
+    return output, dict(assets=assets, views=views, templates=templates)
 
-if machine.tobytes() != master.convert("RGBA").tobytes():
-    raise ValueError("Resting assembly differs from approved master")
-if (len(parts), len(assets), len(views)) != (15, 37, 9):
-    raise ValueError("Incomplete export")
-slot = assembly["externalPilotSlot"]
-x, y = slot["pilotRegistrationLogical"]
-registration = dict(schemaVersion=1, canvas=dict(width=192, height=256),
-                    layers=parts, anchors=dict(pilot=dict(x=x, y=y, z=slot["z"])))
-# Dust positions, frame and alpha are generated by the guide's time function.
-# Collapse the contiguous run while retaining its exact insertion index and count.
-for layers in templates.values():
-    dust = [item for item in layers if item["asset"] == "dust"]
-    start = dust[0]["z"]
-    if layers[start:start + len(dust)] != dust:
-        raise ValueError("Unexpected dust order")
-    layers[start:start + len(dust)] = [dict(dust[0], count=len(dust))]
-hashes = {path: digest(data) for path, data in output.items()}
-Path("tests/crust-checksums.json").write_text(json.dumps(hashes, indent=2) + "\n")
-for file, data in output.items():
-    target = Path("public/assets/deeper") / file
-    target.parent.mkdir(exist_ok=True, parents=True)
-    target.write_bytes(data)
-for name, obj in [("crust", dict(assets=assets, views=views, templates=templates)), ("rig", registration)]:
-    Path(f"src/rendering/{name}.json").write_text(json.dumps(obj, indent=2) + "\n")
+
+ROOT = Path("public/assets/deeper")
+MASTER = "9298eec5aebb9f3822c70f7c4e50abd37b9cc32121fdcbb8cb2250b244adf88f"
+PILOTED = "6cbb5a9de120e2e6d126665ee515d210b548b8201168f25177e7759464d8c114"
+DRILL = "515bfd8db64917dc97a0d0bfc872ff6380cbdaeb81869ad5f31b334af60b75f3"
+ORDER = {
+    "chassis.rear": 10, "chassis.cowling": 12, "track.left": 20, "track.right": 21,
+    "hydraulic.left": 30, "hydraulic.right": 31, "bit": 40, "drill.mount": 45,
+    "chassis.main": 50, "cockpit.interior": 60, "controls": 65, "pilot": 70,
+    "cockpit.foreground": 90, "hazard.plate": 95,
+    "lamp.roof": 100, "lamp.headlight.left": 101, "lamp.headlight.right": 102,
+    "lamp.roof.glow": 110, "lamp.headlight.left.glow": 111, "lamp.headlight.right.glow": 112,
+}
+
+
+def machine(path, bare, piloted):
+    package = archive(path, "23c1d7945d4fdc00f0dce6d9ba8fd1e6edec8fb84ddc90387d4351f3d41fc882")
+    master = png(verified(bare, MASTER).read(), (384, 512))
+    fallback = verified(piloted, PILOTED).read()
+    seated = png(fallback, master.size)
+    assembly = json.loads(package.read("manifests/deeper-rig-assembly-v02.json"))
+    motion = json.loads(package.read("manifests/deeper-rig-animations-v02.json"))
+    for data in (assembly, motion):
+        if data["assetId"] != "deeper-rig-02b2-modular-v02" or data["schemaVersion"] != "2.0.0":
+            raise ValueError("Unknown rig")
+    if assembly["canonicalSource"]["sha256"] != MASTER or assembly["textureScale"] != 2:
+        raise ValueError("Incorrect master or scale")
+    components = assembly["components"]
+    if [(c["id"], c["z"]) for c in components] != [("rig." + k, z) for k, z in ORDER.items()]:
+        raise ValueError("Unexpected component order")
+    contract = motion["recoilContract"]
+    groups = {key: group for group in assembly["recoilGroups"]
+              for key in contract[group.lower() + "Components"]}
+    clips = {c["componentId"]: c for c in motion["clips"].values() if "componentId" in c}
+    poses = [0, 2, 4, 6, -2]
+    if contract["hydraulicPoseMap"] != {str(dy): i for i, dy in enumerate(poses)}:
+        raise ValueError("Incorrect pose map")
+    slot = assembly["anchors"]["externalPilotSlot"]
+    anchor = slot["localLogicalRegistration"]
+    if anchor != dict(x=96, y=93) or slot["sourceOrigin"] != dict(x=128, y=70):
+        raise ValueError("Pilot registration")
+    output = {}
+    sources = set()
+    parts = []
+    unoccupied = Image.new("RGBA", master.size)
+    occupied = unoccupied.copy()
+
+    def texture(ref, name, size):
+        if not ref.startswith("sprites/") or ref in sources:
+            raise ValueError(ref)
+        sources.add(ref)
+        raw = package.read(ref)
+        image = png(raw, size)
+        output["rig/" + name + ".png"] = raw
+        return image
+
+    for layer in components:
+        key = layer["id"]
+        name = key[4:]
+        group = layer["recoilGroup"]
+        if groups[key] != group or layer.get("defaultFrame", 0) != 0:
+            raise ValueError(key)
+        rect = layer["sourceRect"]
+        w, h = rect["w"], rect["h"]
+        position = rect["x"], rect["y"]
+        if name == "pilot":
+            if not layer["externallySupplied"] or position != (128, 70) or (w, h) != (128, 128):
+                raise ValueError(key)
+            idle = png((ROOT / "characters/pilot/deeper-pilot-idle.png").read_bytes(), (256, 64))
+            cell = idle.crop((0, 0, 64, 64))
+            occupied.alpha_composite(cell.resize((w, h), Image.Resampling.NEAREST), position)
+            continue
+        frames = layer.get("frameCount", 1)
+        if frames > 1:
+            clip = clips.pop(key)
+            if (clip["path"], clip["frameWidth"], clip["frameHeight"], clip["frameCount"]) != (
+                    layer["path"], w, h, frames) or clip["reducedMotionFrame"] != 0:
+                raise ValueError(key)
+            if any(e["frame"] not in range(frames) for e in clip["events"]):
+                raise ValueError(key)
+            if group == "ARTICULATED" and clip["poseDySource"] != poses:
+                raise ValueError(key)
+        image = texture(layer["path"], name, (w * frames, h))
+        glow = key.endswith(".glow")
+        if layer["blendMode"] != ("lighter" if glow else "source-over"):
+            raise ValueError(key)
+        part = dict(id=key, file=name + ".png", z=layer["z"], **rect, frames=frames, group=group)
+        if name.startswith("lamp."):
+            part["lamp"] = name.removesuffix(".glow").split(".")[-1]
+            if glow:
+                part["glow"] = True
+            else:
+                if layer["states"]["lit"] != layer["path"]:
+                    raise ValueError(key)
+                for state in ("dim", "unlit"):
+                    texture(layer["states"][state], name + "." + state, (w, h))
+        parts.append(part)
+        if not glow:
+            cell = image.crop((0, 0, w, h))
+            for rendered in (unoccupied, occupied):
+                rendered.alpha_composite(cell, position)
+    if clips or len(sources) != 25 or sources != {p for p in package.namelist() if p.endswith(".png")}:
+        raise ValueError("Incomplete rig export")
+    if digest(output["rig/bit.png"]) != DRILL:
+        raise ValueError("Unexpected drill strip")
+    for actual, expected in [(unoccupied, master), (occupied, seated)]:
+        if actual.tobytes() != expected.tobytes():
+            raise ValueError("Resting assembly differs from approved master")
+    output["rig/piloted.png"] = fallback
+    states = motion["states"]
+    return output, dict(schemaVersion=2, canvas=assembly["logicalDimensions"], layers=parts,
+                        anchors=dict(pilot=dict(**anchor, z=ORDER["pilot"])), poses=poses,
+                        manual=states["MANUAL_DIG"], hold=states["HOLD_TO_DIG"],
+                        passive=states["PASSIVE_AUTO_RIG"], release=states["RELEASE"])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("rig", nargs=3, metavar="RIG_ZIP_MASTER_PILOTED")
+    parser.add_argument("--environment", metavar="V03_ZIP")
+    args = parser.parse_args()
+    output, registration = machine(*args.rig)
+    manifests = {"rig": registration}
+    checksums = Path("tests/crust-checksums.json")
+    if args.environment:
+        textures, manifests["crust"] = environment(args.environment)
+        if len(textures) != 37 or len(manifests["crust"]["views"]) != 9:
+            raise ValueError("Incomplete environment")
+        output = {**textures, **output}
+        hashes = {}
+    else:
+        hashes = {k: v for k, v in json.loads(checksums.read_text()).items()
+                  if k.startswith("environments/crust/")}
+        if len(hashes) != 37 or any(digest((ROOT / k).read_bytes()) != v for k, v in hashes.items()):
+            raise ValueError("Unexpected Crust textures")
+    for file, data in output.items():
+        hashes[file] = digest(data)
+        target = ROOT / file
+        target.parent.mkdir(exist_ok=True, parents=True)
+        target.write_bytes(data)
+    checksums.write_text(json.dumps(hashes, indent=2) + "\n")
+    for name, obj in manifests.items():
+        Path(f"src/rendering/{name}.json").write_text(json.dumps(obj, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()
