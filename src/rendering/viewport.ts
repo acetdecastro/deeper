@@ -1,3 +1,4 @@
+import manifest from './crust.json';
 // Frame the rig between the HUD and control strip. Only the sides expand.
 export function viewport(
   width: number,
@@ -19,13 +20,19 @@ export function viewport(
   const visible = Math.round(visibleWidth * density);
   // Desktop draws behind both HUD and controls, even when those overlays are hidden.
   const panoramic = width >= 1280;
-  const ground = panoramic ? Math.min(height * 0.78, height - 218) / height : 0.9;
-  const available = panoramic ? Math.max(0.15, ground - 0.19) : 0.82;
+  const ground = panoramic
+    ? Math.min(height * 0.78, height - 218) / height
+    : width < height
+      ? 0.66
+      : 0.82;
+  const available = panoramic ? Math.max(0.15, ground - 0.19) : ground - 0.18;
   const scale = Math.min((visible * 0.59) / rigWidth, (h * available) / rigHeight);
   return {
     w,
     h,
     visible,
+    width,
+    height,
     scale,
     density,
     labels: width >= 768 && visible / 2 - 100 * scale > 108 * density,
@@ -34,3 +41,98 @@ export function viewport(
   };
 }
 export type Viewport = ReturnType<typeof viewport>;
+
+export interface Placement {
+  asset: string;
+  x: number;
+  y: number;
+  z: number;
+  opacity: number;
+  frame?: number;
+  count?: number;
+  repeatY?: number;
+  stepY?: number;
+  when?: string;
+}
+
+function roundEven(n: number) {
+  return n % 2 === 0.5 ? Math.floor(n) : Math.round(n);
+}
+
+export function camera(width: number, height: number) {
+  const portrait = width < height;
+  const key = width + 'x' + height;
+  const exact = manifest.views[key as keyof typeof manifest.views];
+  const ratio = width / height;
+  const base =
+    exact ??
+    (portrait
+      ? ratio > 0.66
+        ? manifest.views['768x1024']
+        : manifest.views['390x844']
+      : manifest.views['1440x900']);
+  let [w, h] = base.native;
+  let { scale, cropLeft, cropTop } = base;
+  if (!exact) {
+    // Leave room for both ledges. Extreme aspect ratios use centered overscan.
+    scale = portrait
+      ? Math.max(width / 384, Math.min(width / 335, height / 512))
+      : Math.max(width / 944, Math.min(width / 640, height / 360));
+    w = Math.max(portrait ? 335 : 480, Math.ceil(width / scale));
+    h = Math.max(360, Math.min(portrait ? 800 : 560, Math.ceil(height / scale)));
+    cropLeft = Math.floor((roundEven(w * scale) - width) / 2);
+    cropTop = Math.floor((roundEven(h * scale) - height) / 2);
+  }
+  const cx = Math.floor(w / 2),
+    cy = Math.floor(h / 2);
+  const placements: Placement[] = [
+    ...manifest.templates[base.template as keyof typeof manifest.templates],
+  ];
+  const dust = placements.find((p) => p.asset === 'dust')!;
+  placements.splice(
+    dust.z,
+    1,
+    ...Array.from({ length: dust.count! }, (_, i) => ({ ...dust, z: dust.z + i })),
+  );
+  for (const item of base.overrides) placements[item.z] = item;
+  if (!exact) {
+    const left = Math.max(365, cx + 8),
+      right = Math.max(394, left);
+    for (let i = 0; i < placements.length; i++) {
+      const p = { ...placements[i] };
+      placements[i] = p;
+      if (p.asset === 'upper-vault') p.y = -Math.max(335, cy);
+      if (p.asset === 'midground') p.y = -Math.max(211, cy);
+      if (!portrait) {
+        if (
+          p.asset === 'wall-left' ||
+          (p.x < -300 && ['aura', 'glint'].includes(p.asset)) ||
+          (p.asset === 'chain' && p.x < -150)
+        )
+          p.x += 368 - left;
+        if (p.asset === 'wall-right' || (p.x > 300 && ['aura', 'glint'].includes(p.asset)))
+          p.x += right - 394;
+      }
+      if (p.asset === 'chain' && p.stepY && p.repeatY) {
+        const bottom = p.y + p.repeatY * p.stepY;
+        p.repeatY = Math.max(1, Math.ceil((bottom + cy) / p.stepY));
+        p.y = bottom - p.repeatY * p.stepY;
+      }
+    }
+  }
+  return {
+    w,
+    h,
+    cx,
+    cy,
+    placements,
+    scale,
+    cropLeft,
+    cropTop,
+    displayWidth: roundEven(w * scale),
+    displayHeight: roundEven(h * scale),
+    feet: base.minerFeet,
+    split: base.externalCastBeforeZ,
+  };
+}
+export type Camera = ReturnType<typeof camera>;

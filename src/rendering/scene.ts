@@ -1,8 +1,10 @@
 import { Pilot, Miner, ledgeNames, mirrorX } from './characterAnimations';
 import type { ActivityEvent } from '../services/community';
 import { cavern, glow } from './cavern';
-import { clips, layers, rig, type Art } from './assets';
-import type { Viewport } from './viewport';
+import { clips, textures, type Art } from './assets';
+import { crust } from './crust';
+import { machine, tip, Auger } from './machine';
+import { camera, type Viewport } from './viewport';
 
 type Brush = CanvasRenderingContext2D;
 export type Feedback = 'impact' | 'upgrade' | 'sync' | 'breakthrough';
@@ -13,48 +15,6 @@ const notices = {
   breakthrough: { priority: 3, text: 'New layer' },
 };
 const noticeMs = 610;
-
-function drawPilot(
-  c: Brush,
-  art: Art,
-  pilot: Pilot,
-  x: number,
-  y: number,
-  reduced: boolean,
-  view: Viewport,
-  recoil: number,
-) {
-  const clip = art.has(pilot.clip.id) ? pilot.clip : clips.get('pilot.idle')!;
-  const image = art.get(clip.id);
-  if (!image) return;
-  const { frameWidth: w, frameHeight: h, pivot } = clip;
-  const frame = clip.frame(pilot.elapsed, reduced);
-  // Snap the destination rectangle while keeping the pilot on the rig's scale.
-  const left = x - pivot.x,
-    top = y - pivot.y;
-  const { scale } = view;
-  c.save();
-  c.resetTransform();
-  c.drawImage(
-    image,
-    frame * w,
-    0,
-    w,
-    h,
-    Math.round(view.x + (left - rig.canvas.width / 2) * scale),
-    Math.round(view.y + (top - rig.canvas.height + recoil) * scale),
-    Math.round(w * scale),
-    Math.round(h * scale),
-  );
-  c.restore();
-  const hands = clip.attachments?.[frame];
-  if (hands && clip.id !== 'pilot.celebrate') {
-    c.fillStyle = '#221a32';
-    const { leftHand, rightHand } = hands;
-    if (leftHand) c.fillRect(left + leftHand[0] - 2, top + leftHand[1], 4, 3);
-    if (rightHand) c.fillRect(left + rightHand[0] - 2, top + rightHand[1], 4, 3);
-  }
-}
 
 function makeBit(c: Brush) {
   const steel = c.createLinearGradient(-42, 0, 42, 0);
@@ -93,7 +53,12 @@ const bands = [
   [3, '#fff1da'],
 ] as const;
 
-export function createScene(c: Brush, art: Art) {
+export function createScene(output: Brush, art: Art, isCrust = () => false, unlit = false) {
+  let c = output;
+  let framing: ReturnType<typeof camera>;
+  let world: ReturnType<typeof crust> | undefined;
+  let requested = false;
+  const auger = new Auger();
   const particles = Array.from({ length: 64 }, () => ({
     x: 0,
     y: 0,
@@ -107,18 +72,19 @@ export function createScene(c: Brush, art: Art) {
   const miners = [new Miner(offset, 0.95), new Miner((offset + 440) % 880, 1.06)];
   let names: ReturnType<typeof ledgeNames> = [];
   let view: Viewport;
-  let zoom = 1;
+
   let cursor = 0;
   let labelSide = 1;
   let age = 0;
   let notice: (typeof notices)[keyof typeof notices] | undefined;
   let noticeUntil = 0;
-  let phase = 0;
+
   let sinceImpact = Infinity;
-  let scenery: ReturnType<typeof cavern>;
+  let scenery: ReturnType<typeof cavern> | undefined;
   let bit: ReturnType<typeof makeBit>;
   function sparks(x: number, y: number, small = false) {
-    for (let i = 0; i < (small ? 3 : 9); i++) {
+    if (unlit) return;
+    for (let i = 0; i < (small ? 3 : 14); i++) {
       const p = particles[cursor++ % particles.length];
       p.label = '';
       p.x = x;
@@ -139,58 +105,69 @@ export function createScene(c: Brush, art: Art) {
     const image = art.get(clip.id);
     if (!image) return;
     const { frameWidth: w, frameHeight: h, pivot } = clip;
-    const anchor = Math.round(side * scenery.ledge * view.scale);
-    const feet = Math.round(-148 * view.scale);
-    const left = anchor - mirrorX(pivot.x, w, flip) * zoom;
+    const anchor = world ? framing.feet[index][0] : side * scenery!.ledge;
+    const feet = world ? framing.feet[index][1] : -148 + tip.y;
+    const left = anchor - mirrorX(pivot.x, w, flip);
     if (clip === miner.clip && hit && hit.x !== undefined && hit.y !== undefined) {
-      sparks(
-        (left + mirrorX(hit.x, w, flip) * zoom) / view.scale,
-        (feet + (hit.y - pivot.y) * zoom) / view.scale,
-        true,
-      );
+      sparks(left + mirrorX(hit.x, w, flip), feet + (hit.y - pivot.y), true);
     }
     c.save();
-    c.setTransform(
-      flip ? -zoom : zoom,
-      0,
-      0,
-      zoom,
-      view.x + left + (flip ? w * zoom : 0),
-      view.y + feet - pivot.y * zoom,
-    );
+    c.translate(left + (flip ? w : 0), feet - pivot.y);
+    c.scale(flip ? -1 : 1, 1);
     c.drawImage(image, clip.frame(miner.elapsed, reduced) * w, 0, w, h, 0, 0, w, h);
+    c.restore();
     const name = names[index]?.displayName;
-    if (name && !cinematic && view.labels) {
-      const margin = 100 * view.scale;
-      const space = view.visible / 2 - margin;
-      c.setTransform(1, 0, 0, 1, view.x + side * Math.round(margin + space / 2), view.y + feet);
-      c.font = 'bold ' + Math.round(12 * view.density) + 'px Arial';
+    if (name && !cinematic && view.width >= 768 && framing.cx - Math.abs(anchor) >= 32) {
+      // Keep labels inside the center column even with both panels expanded.
+      const half = view.visible / (2 * (world ? framing.scale * view.density : view.scale));
+      if (half < 166) return;
+      const labelX = side * Math.min(Math.abs(anchor), Math.floor(half) - 35);
+      c.font = 'bold 10px Arial';
       c.textAlign = 'center';
       c.fillStyle = '#0a102ae8';
-      const width = Math.floor(space - 8);
-      c.fillRect(-width / 2, 6 * view.density, width, 22 * view.density);
+      c.fillRect(labelX - 32, feet + 4, 64, 14);
       c.fillStyle = '#ffdd76';
-      c.fillText(name, 0, 21 * view.density, width - 6);
+      c.fillText(name, labelX, feet + 15, 60);
     }
-    c.restore();
+  }
+  function prepare() {
+    if (!isCrust()) {
+      world = undefined;
+      requested = false;
+    } else if (!world) {
+      if (!requested) {
+        for (const p of framing.placements)
+          if (!unlit || !textures[p.asset].effects) art.environment(p.asset);
+        requested = true;
+      }
+      if (
+        framing.placements.every((p) => art.has(p.asset) || (unlit && textures[p.asset].effects))
+      ) {
+        world = crust(framing, view, art, unlit);
+        bit = makeBit(world.stage);
+        scenery = undefined;
+      }
+    }
+    if (!world && !scenery) {
+      scenery = cavern(view);
+    }
   }
   return {
+    prepare,
     activity(recent: ActivityEvent[]) {
       names = ledgeNames(names, recent);
     },
     resize(next: Viewport) {
       view = next;
-      scenery = cavern(view);
-      const target = Math.min(40 * view.scale, (scenery.ledge - 97) * view.scale);
-      const small = Math.max(1, Math.floor(target / 32));
-      const large = Math.floor(target / 48);
-      const size = large * 48 >= small * 32 ? 48 : 32;
-      zoom = size === 32 ? small : large;
-      art.miners(size);
-      for (const miner of miners) miner.resize(size);
-      c.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
-      c.imageSmoothingEnabled = false;
-      bit = makeBit(c);
+      world = undefined;
+      scenery = undefined;
+      requested = false;
+      framing = camera(view.width, view.height);
+
+      art.miners(32);
+      output.imageSmoothingEnabled = false;
+      bit = makeBit(output);
+      prepare();
     },
     hasEffects: () => !!notice || particles.some((p) => p.life > 0),
     feedback(kind: Feedback, reduced: boolean, ore = 0) {
@@ -208,8 +185,8 @@ export function createScene(c: Brush, art: Art) {
       pilot.accept();
       const p = particles[cursor++ % particles.length];
       p.label = '+' + ore;
-      p.x = 68 * labelSide;
-      p.y = -38;
+      p.x = 110 * labelSide;
+      p.y = 65;
       p.vx = 0;
       p.vy = reduced ? 0 : -82;
       p.life = 0.61;
@@ -221,51 +198,32 @@ export function createScene(c: Brush, art: Art) {
       sinceImpact += ms;
       if (pilot.advance(ms) && !reduced) {
         sinceImpact = 0;
-        sparks(0, -4);
+        sparks(0, 110);
       }
-      const impact = !reduced && sinceImpact < 200;
-      const recoil = impact ? Math.round(5 * Math.sin(sinceImpact * 0.024)) : 0;
-      if (!reduced) phase += dt * (impact ? 148 : drones ? 30 + Math.min(70, drones * 3) : 3);
-      const { far, near, width, top } = scenery;
-      c.drawImage(far, -width + (reduced ? 0 : Math.round(Math.sin(age / 3700) * 5)), -top);
-      c.drawImage(near, -width, -top);
+      const impact = !reduced && !unlit && sinceImpact < 220;
+      const recoil = impact && sinceImpact < 80 ? -0.5 : 0;
+      const frame = auger.advance(ms, sinceImpact, drones > 0, reduced);
+      c = world?.stage ?? output;
+      if (world) world.behind(age, reduced);
+      else {
+        const { far, near, width, top } = scenery!;
+        c.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
+        c.drawImage(far, -width + (reduced ? 0 : Math.round(Math.sin(age / 3700) * 5)), -top);
+        c.drawImage(near, -width, -top);
+
+        c.translate(0, -tip.y);
+      }
       drawMiner(0, ms, reduced, cinematic);
       drawMiner(1, ms, reduced, cinematic);
-      c.save();
-      c.translate(0, recoil);
-      if (!art.has('rig.bit')) bit(phase);
-      c.translate(-rig.canvas.width / 2, -rig.canvas.height);
-      for (const layer of layers) {
-        if (!('id' in layer)) {
-          drawPilot(c, art, pilot, layer.x, layer.y, reduced, view, recoil);
-          continue;
-        }
-        const image = art.get(layer.id);
-        const strip = clips.get(layer.id);
-        if (image && strip) {
-          const { frameWidth: w, frameHeight: h, pivot } = strip;
-          const time = layer.id === 'rig.bit' ? phase * 20 : age;
-          c.drawImage(
-            image,
-            strip.frame(time, reduced) * w,
-            0,
-            w,
-            h,
-            layer.x - pivot.x,
-            layer.y - pivot.y,
-            w,
-            h,
-          );
-        } else if (image) c.drawImage(image, layer.x, layer.y);
-        else if (layer.id === 'rig.chassis.rear') {
-          c.fillStyle = '#f9a812';
-          c.fillRect(28, 25, 136, 116);
-          c.fillStyle = '#14213b';
-          c.fillRect(56, 30, 80, 62);
-        }
+      if (!art.has('rig.bit')) {
+        c.save();
+        c.translate(0, tip.y);
+        bit(frame * 2);
+        c.restore();
       }
-      c.restore();
-      glow(c, 0, 0, impact ? 51 : 24, '#ffca23ec');
+      machine(c, art, pilot, frame, reduced, recoil);
+      if (world) world.front(age, reduced, impact);
+      else if (!unlit) glow(c, 0, tip.y, impact ? 51 : 24, '#ffca23ec');
       c.lineWidth = 4;
       c.strokeStyle = '#0a0b20';
       c.textAlign = 'center';
@@ -273,7 +231,7 @@ export function createScene(c: Brush, art: Art) {
       if (notice && !cinematic) {
         // Keep the entire label left of the cockpit, above the miners.
         const rise = reduced ? 0 : 16 * (1 - (noticeUntil - age) / noticeMs);
-        const y = Math.round(-221 - rise);
+        const y = Math.round(-116 - rise);
         c.font = 'bold 17px monospace';
         c.fillStyle = '#ffdf50';
         c.strokeText(notice.text, -105, y, 94);
@@ -295,6 +253,7 @@ export function createScene(c: Brush, art: Art) {
           c.fillRect(Math.round(p.x), Math.round(p.y), 3, 3);
         }
       }
+      world?.present(output, impact && sinceImpact < 45 ? 1 : 0);
     },
   };
 }

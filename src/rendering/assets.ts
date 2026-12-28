@@ -1,4 +1,5 @@
 import animations from './clips.json';
+import crust from './crust.json';
 import assembly from './rig.json';
 import { assetPath, registerClip, type Clip, type Point } from './animation';
 
@@ -6,6 +7,9 @@ interface Layer extends Point {
   id: string;
   file: string;
   z: number;
+  w: number;
+  h: number;
+  recoil: boolean;
 }
 interface Rig {
   schemaVersion: number;
@@ -49,10 +53,29 @@ export function characterImage(clip: Clip, folder = 'characters') {
   );
 }
 
-export type Art = Map<string, HTMLImageElement> & { miners(size: number): void };
+export const textures: Record<
+  string,
+  { width: number; height: number; frames: number; effects: boolean }
+> = crust.assets;
+export type Art = Map<string, HTMLImageElement> & {
+  miners(size: number): void;
+  environment(id: string): void;
+};
 export function loadArt(invalidate: () => void): Art {
   const requested = new Set<number>();
+  const started = new Set<string>();
   const art = Object.assign(new Map<string, HTMLImageElement>(), {
+    environment(id: string) {
+      if (started.has(id)) return;
+      started.add(id);
+      const { width, height, frames } = textures[id];
+      load('environments/crust', id + '.png').then((image) => {
+        if (!image || image.naturalWidth !== width * frames || image.naturalHeight !== height)
+          return;
+        art.set(id, image);
+        invalidate();
+      });
+    },
     miners(size: number) {
       if (requested.has(size)) return;
       requested.add(size);
@@ -66,6 +89,12 @@ export function loadArt(invalidate: () => void): Art {
       'frameCount' in asset ? characterImage(asset, folder) : load(folder, asset.file);
     pending.then((image) => {
       if (!image) return;
+      if (
+        'w' in asset &&
+        (image.naturalWidth !== asset.w * (asset.id === 'rig.bit' ? 12 : 1) ||
+          image.naturalHeight !== asset.h)
+      )
+        return;
       art.set(asset.id, image);
       invalidate();
     });
