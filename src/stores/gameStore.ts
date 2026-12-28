@@ -34,7 +34,7 @@ import {
   type LeaderboardEntry,
   type MinerProfile,
 } from '../services/community';
-import { loadGameSave, writeGameSave } from '../services/persistence';
+import { createSaveVisibility } from '../services/saveVisibility';
 import { submitDigBatch, type FetchLike } from '../services/sync';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'offline';
@@ -128,7 +128,8 @@ export interface GameStoreState extends PlayerProgressState {
   communityError: string | null;
 
   // Actions
-  hydrateGame: (nowMs?: number, storage?: Storage | null) => boolean;
+  saveVisibility: ReturnType<typeof createSaveVisibility>;
+  hydrateGame: (nowMs?: number, storage?: Storage | null, confirmedLegacy?: boolean) => boolean;
   dig: () => number;
   purchaseUpgrade: (upgradeId: UpgradeId, storage?: Storage | null) => boolean;
   tick: (elapsedSeconds: number, nowMs?: number) => void;
@@ -222,6 +223,13 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const saveVisibility = createSaveVisibility(() => {
+  useGameStore.setState({
+    dirty: true,
+    saveError: 'Cannot confirm the latest save. Keep this tab open and check browser storage.',
+  });
+});
+const writeGameSave = saveVisibility.write;
 const takeManualDig = createDigLimiter();
 let activeSync: AbortController | null = null;
 
@@ -264,8 +272,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   activityLoading: false,
   communityError: null,
 
-  hydrateGame: (nowMs = Date.now(), storage) => {
-    const loaded = loadGameSave(storage);
+  saveVisibility,
+  hydrateGame: (nowMs = Date.now(), storage, confirmedLegacy) => {
+    const loaded = saveVisibility.load(storage, confirmedLegacy);
     let baseState: PlayerProgressState;
     let saveError: string | null = null;
     let corruptedSaveDetected = false;

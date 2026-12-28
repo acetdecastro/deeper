@@ -1,7 +1,5 @@
 import type { useGameStore } from '../stores/gameStore';
 import { watchLegacyOwnership } from './legacyOwnership';
-import { createSaveVisibility } from './saveVisibility';
-import { writeGameSave } from './persistence';
 
 const lockName = 'deeper:game';
 const wakeKey = 'deeper:handoff';
@@ -29,7 +27,7 @@ export function createActiveTabController(
   let disposed = false;
   let saving = false;
 
-  const visibility = createSaveVisibility();
+  const visibility = state().saveVisibility;
   let recovery: Recovery | undefined;
   const legacy = watchLegacyOwnership(
     () => {
@@ -59,49 +57,58 @@ export function createActiveTabController(
 
   function relinquish() {
     recovery = undefined;
+    visibility.close();
     release?.();
     release = undefined;
   }
 
-  function activate() {
-    if (!state().hydrateGame()) {
+  function activate(confirmedLegacy = false) {
+    if (!state().hydrateGame(Date.now(), undefined, confirmedLegacy)) {
       report('unreadable');
       relinquish();
       return;
     }
+    // Keep the legacy marker until a revision-bearing save exists. If the
+    // migration failed, another grant must still offer explicit recovery.
+    if (confirmedLegacy && state().saveError && !state().corruptedSaveDetected) {
+      report('failed');
+      return;
+    }
+    if (confirmedLegacy && !confirmLegacy(true)) return;
+    recovery = undefined;
     state().setSecondaryTab(false);
     onAcquired();
     // Another claimant may have signalled while the last owner was saving.
     void checkQueue();
   }
 
-  function confirmRecovery() {
-    if (!recovery || saving) return;
+  function confirmLegacy(clear: boolean) {
     try {
-      if (!legacy.confirm()) {
-        pauseForLegacy(recovery);
-        return;
-      }
+      if (legacy.confirm(clear)) return true;
+      if (recovery) pauseForLegacy(recovery);
     } catch {
       store.setState({ saveError: 'Cannot access local storage. Enable it before continuing.' });
-      return;
     }
+    return false;
+  }
+
+  function confirmRecovery() {
+    if (!recovery || saving || !confirmLegacy(false)) return;
     // On a legacy reclaim the older tab may already have read stale data.
     // Only replace that branch after the user explicitly chooses this one.
     if (recovery === 'conflict') {
-      if (!persist()) return;
+      if (!persist() || !confirmLegacy(true)) return;
       recovery = undefined;
       state().setSecondaryTab(false);
       state().reconcileOfflineProgress();
       void checkQueue();
       return;
     }
-    recovery = undefined;
-    activate();
+    activate(true);
   }
 
   function persist() {
-    const result = writeGameSave(state());
+    const result = visibility.write(state());
     if (!result.ok) {
       store.setState({ saveError: `Could not save progress (${result.error}).` });
       report('failed');
@@ -144,29 +151,24 @@ export function createActiveTabController(
       saving = false;
       return;
     }
-    const finish = () => {
-      saving = false;
-      // An older client can still claim while the receipt is being published.
-      if (disposed) visibility.cleanup();
-      if (recovery && !disposed) {
-        visibility.cleanup();
-        report(recovery);
-        return;
-      }
-      report('secondary');
-      relinquish();
-    };
-    if (disposed) {
-      finish();
-      return;
-    }
-    void visibility.publish(finish).catch(() => {
+    try {
+      // Even cleanup must finish the commit before returning the Web Lock.
+      await visibility.publish();
+    } catch {
       saving = false;
       store.setState({
         saveError: 'Cannot confirm the save in another tab. Check local storage.',
       });
       report('failed');
-    });
+      return;
+    }
+    saving = false;
+    if (recovery && !disposed) {
+      report(recovery);
+      return;
+    }
+    report('secondary');
+    relinquish();
   }
 
   // Notifications are hints only. Check the live browser queue and the same
@@ -223,11 +225,12 @@ export function createActiveTabController(
         granted = true;
         let found;
         try {
-          await visibility.observe(claim.signal);
+          await visibility.observe(claim.signal, legacy.present);
           if (disposed || request !== claim) return;
           found = legacy.present();
         } catch (error) {
           if (request !== claim) return;
+          visibility.close();
           request = undefined;
           store.setState({
             saveError: `Cannot verify the latest save (${String(error)}). Check storage and retry.`,
@@ -280,7 +283,6 @@ export function createActiveTabController(
     cleanup() {
       disposed = true;
       cancel();
-      visibility.cleanup();
       legacy.cleanup();
       channel?.close();
       window.removeEventListener('pagehide', pageHide);

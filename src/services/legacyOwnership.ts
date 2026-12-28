@@ -53,11 +53,11 @@ export function watchLegacyOwnership(onClaim: () => void, onWrite: () => void) {
       }
       channel?.postMessage({ type: 'claim', tabId });
     },
-    confirm() {
+    confirm(clear = true) {
       // Never clear another legacy claim that raced the confirmation.
       const latest = localStorage.getItem(key);
       if (latest && latest !== record) return false;
-      if (latest) localStorage.removeItem(key);
+      if (clear && latest) localStorage.removeItem(key);
       return true;
     },
     cleanup() {

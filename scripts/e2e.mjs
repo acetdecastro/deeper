@@ -1,3 +1,4 @@
+import { verifyCommitVisibility } from './visibility-e2e.mjs';
 import { verifyRollout } from './rollout-e2e.mjs';
 import { verifyNotices, verifyUnsavedTransfer } from './notices-e2e.mjs';
 import { verifyGrounding, verifyRigRecovery } from './grounding-e2e.mjs';
@@ -220,6 +221,10 @@ try {
   const hud = await miner(false);
   await verifyHud(hud.page);
   await hud.page.context().close();
+  const visibility = await isolatedContext();
+  visibility.on('page', page => page.on('pageerror', e => errors.push(e.message)));
+  await verifyCommitVisibility(visibility, origin);
+  await visibility.close();
   const isolated = await isolatedContext();
   isolated.on('page', page => page.on('pageerror', e => errors.push(e.message)));
   await verifyRollout(isolated, origin);

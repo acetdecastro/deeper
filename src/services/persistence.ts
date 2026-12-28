@@ -1,3 +1,4 @@
+import { isRevision, type Revision } from './commitLedger';
 import {
   EARTH_TOTAL_DEPTH_METERS,
   MAX_LEGACY_SYNC_METERS,
@@ -20,6 +21,7 @@ export const SAVE_SCHEMA_VERSION = 2 as const;
 export const LEGACY_SAVE_SCHEMA_VERSION_V1 = 1 as const;
 
 export interface SavePayloadV2 {
+  revision?: Revision;
   version: typeof SAVE_SCHEMA_VERSION;
   ore: number;
   pendingRawPower: number;
@@ -39,6 +41,7 @@ export type LoadSaveResult =
       status: 'ok';
       state: PlayerProgressState;
       migratedFromV1: boolean;
+      revision?: Revision;
       migrationNote?: string;
     }
   | { status: 'invalid'; reason: string; raw: string }
@@ -245,7 +248,10 @@ export function parseAndValidateSaveV2(raw: string): LoadSaveResult {
     playerUid: typeof obj.playerUid === 'string' ? obj.playerUid : null,
   };
 
-  return { status: 'ok', state, migratedFromV1: false };
+  if (obj.revision !== undefined && !isRevision(obj.revision)) {
+    return { status: 'storage_error', reason: 'Invalid save revision' };
+  }
+  return { status: 'ok', state, migratedFromV1: false, revision: obj.revision };
 }
 
 /**
@@ -404,6 +410,7 @@ export function isForeignSave(raw: string) {
 export function writeGameSave(
   state: PlayerProgressState,
   storage?: Storage | null,
+  revision?: Revision,
 ): SaveWriteResult {
   const target = storage === undefined ? getDefaultStorage() : storage;
   if (!target) {
@@ -411,7 +418,7 @@ export function writeGameSave(
   }
 
   try {
-    const payload = JSON.stringify(serializeSave(state));
+    const payload = JSON.stringify({ ...serializeSave(state), revision });
     target.setItem(SAVE_STORAGE_KEY, payload);
     lastWrite = payload;
     return { ok: true };

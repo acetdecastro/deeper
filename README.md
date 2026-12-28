@@ -105,11 +105,39 @@ unresolved submission ID before releasing. Aborting a request cannot undo
 a server commit. The next sync retries the same ID. Failed saving keeps
 the lock for **Retry save**. Browser suspension can delay timers.
 
-A temporary numbered lock advertises the required `deeper:commit` storage
-marker written after the save. The incoming renderer must observe that
-marker before reading progress. A visibility timeout blocks loading and
-offers retry. A frozen owner must resume or close. A killed tab can lose
-any progress that never reached storage.
+### Commit visibility across document closure
+
+A Web Lock serializes writers, but the next renderer can still see an old
+localStorage snapshot. A temporary receipt vanishes when its document
+closes. Waiting longer or sending messages provides no proof of freshness.
+Moving the entire save to IndexedDB would also require changing synchronous
+upgrade, page-exit and submission writes and migrating legacy readers.
+
+The V2 save stays in localStorage with a revision embedded in the
+same serialized value. A single browser-local IndexedDB
+record tracks the highest committed revision in this storage partition.
+It contains no gameplay or identity data. Each grant reserves a fresh writer
+number in that record. Each save increments a sequence number and starts a
+transaction. Comparing writer numbers first prevents an interrupted writer
+and its successor from generating the same revision.
+
+The owner releases the game lock only after storing the payload and
+completing the revision transaction. The next holder reads the committed
+minimum under the lock and checks the actual save bytes before hydration.
+It rechecks delayed reads for up to five seconds, then blocks and offers
+retry. Events only accelerate rechecks. The separate five-second sync grace
+still applies. A frozen owner must resume or close.
+
+These two storage APIs cannot commit atomically together. Local writes
+can run ahead of the durable minimum, so a newer valid revision is allowed.
+An ordinary save or page-exit write interrupted before its local transaction
+completes lacks the completed-handoff guarantee. First use without a recorded
+revision relies on the existing local save. An old build can strip metadata,
+so loading its branch still requires explicit confirmation. Approving an
+untagged legacy save can replace newer progress. Unavailable IndexedDB
+blocks play. Clearing or evicting site data, competing legacy writers and
+browser or device failure can still lose progress. The revision checks
+freshness. It cannot restore a lost save or prevent tampering.
 
 ## Phase 2C fair play
 

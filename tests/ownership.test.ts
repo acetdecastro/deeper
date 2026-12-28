@@ -1,6 +1,29 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createActiveTabController, HANDOFF_SYNC_GRACE_MS } from '../src/services/ownership';
+import type { Revision } from '../src/services/commitLedger';
 import { SAVE_STORAGE_KEY } from '../src/services/persistence';
+
+// Node has native Web Locks but no IndexedDB. Keep the committed revision
+// independent of both the storage snapshot and the lifetime of a tab.
+const ledger = vi.hoisted(() => ({
+  writer: 0,
+  minimum: null as Revision | null,
+  fail: false,
+  barrier: null as Promise<void> | null,
+}));
+vi.mock('../src/services/commitLedger', async (original) => ({
+  ...(await original<typeof import('../src/services/commitLedger')>()),
+  openCommitLedger: async () => ({
+    writer: ++ledger.writer,
+    minimum: ledger.minimum,
+    async advance(revision: Revision) {
+      if (ledger.barrier) await ledger.barrier;
+      if (ledger.fail) throw Error('aborted');
+      ledger.minimum = revision;
+    },
+    close() {},
+  }),
+}));
 
 if (!globalThis.navigator?.locks?.request || !globalThis.navigator.locks.query) {
   throw new Error(
@@ -18,6 +41,7 @@ const wake = () =>
 const drain = () => new Promise((resolve) => setImmediate(resolve));
 beforeEach(() => {
   data.clear();
+  Object.assign(ledger, { writer: 0, minimum: null, fail: false, barrier: null });
   const storage = {
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => data.set(k, v),
@@ -408,4 +432,245 @@ it('retires a stalled owner that unmounts during a legacy dispute', async () => 
     pendingRawPower: 1,
     unresolvedSubmission: { submissionId: 'unmount' },
   });
+});
+
+it('preserves a committed save when the owner exits before the incoming lock query', async () => {
+  const a = await owner(),
+    b = await tab();
+  const stale = data.get(SAVE_STORAGE_KEY)!;
+  for (let i = 0; i < 3; i++) a.state().dig();
+  const reads = vi.spyOn(localStorage, 'getItem').mockImplementation((key) => {
+    if (key === 'deeper:commit') return null;
+    return key === SAVE_STORAGE_KEY ? stale : (data.get(key) ?? null);
+  });
+  const query = navigator.locks.query.bind(navigator.locks);
+  let closed = false;
+  vi.spyOn(navigator.locks, 'query').mockImplementation(async () => {
+    if (data.has('deeper:commit') && !closed) {
+      closed = true;
+      expect(saved()).toMatchObject({ ore: 3, pendingRawPower: 3 });
+      a.close();
+      await drain();
+      const snapshot = await query();
+      expect(snapshot.held?.some((l) => l.name?.startsWith('deeper:commit:'))).toBe(false);
+      return snapshot;
+    }
+    return query();
+  });
+  b.claim();
+  wake();
+  await drain();
+  await drain();
+  expect(closed).toBe(true);
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(b.state().hydrated).toBe(false);
+  expect(b.state().saveGame()).toBe(false);
+  expect(reads).toHaveBeenCalledWith(SAVE_STORAGE_KEY);
+  expect(saved()).toMatchObject({ ore: 3, pendingRawPower: 3 });
+  reads.mockRestore();
+  deliver('deeper:commit');
+  await drain();
+  expect(b.state()).toMatchObject({ isSecondaryTab: false, ore: 3, pendingRawPower: 3 });
+});
+
+it('initializes a fresh partition without a previous owner or receipt', async () => {
+  const a = await owner();
+  expect(a.acquired).toHaveBeenCalledTimes(1);
+  expect(saved()).toMatchObject({
+    ore: 0,
+    pendingRawPower: 0,
+    lastAccountedAt: 100000,
+    unresolvedSubmission: null,
+  });
+  expect(ledger.minimum).toEqual(saved().revision);
+  expect(data.has('deeper:commit')).toBe(false);
+});
+
+it('checks the actual hydration bytes even when a new marker and an earlier read are current', async () => {
+  const a = await owner(),
+    b = await tab();
+  const stale = data.get(SAVE_STORAGE_KEY)!;
+  a.state().dig();
+  let reads = 0;
+  const storage = vi.spyOn(localStorage, 'getItem').mockImplementation((key) => {
+    if (key === SAVE_STORAGE_KEY && ++reads === 2) return stale;
+    return data.get(key) ?? null;
+  });
+  b.claim();
+  wake();
+  await drain();
+  expect(data.has('deeper:commit')).toBe(true);
+  expect(b.status).toHaveBeenLastCalledWith('unreadable');
+  expect(b.state().hydrated).toBe(false);
+  expect(saved()).toMatchObject({ ore: 1, pendingRawPower: 1 });
+  storage.mockRestore();
+  b.claim();
+  await drain();
+  expect(b.state()).toMatchObject({ ore: 1, pendingRawPower: 1, isSecondaryTab: false });
+});
+
+it('times out paused on a persistently stale save and accepts a fresh retry', async () => {
+  const a = await owner(),
+    b = await tab();
+  const stale = data.get(SAVE_STORAGE_KEY)!;
+  a.state().dig();
+  const reads = vi
+    .spyOn(localStorage, 'getItem')
+    .mockImplementation((key) => (key === SAVE_STORAGE_KEY ? stale : (data.get(key) ?? null)));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  try {
+    b.claim();
+    wake();
+    await drain();
+    a.close();
+    deliver('deeper:commit');
+    await vi.advanceTimersByTimeAsync(5000);
+    await drain();
+    expect(b.status).toHaveBeenLastCalledWith('unreadable');
+    expect(b.acquired).not.toHaveBeenCalled();
+    expect(saved()).toMatchObject({ ore: 1, pendingRawPower: 1 });
+    reads.mockRestore();
+    b.claim();
+    await drain();
+    expect(b.state()).toMatchObject({ ore: 1, pendingRawPower: 1, isSecondaryTab: false });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('holds the lock through a failed revision commit and a retry', async () => {
+  const a = await owner(),
+    b = await tab();
+  a.state().dig();
+  ledger.fail = true;
+  b.claim();
+  wake();
+  await drain();
+  expect(a.status).toHaveBeenLastCalledWith('failed');
+  expect(a.state().dig()).toBe(0);
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(data.has('deeper:commit')).toBe(false);
+  expect(saved().revision).not.toEqual(ledger.minimum);
+  ledger.fail = false;
+  a.claim();
+  await drain();
+  expect(b.state()).toMatchObject({ ore: 1, pendingRawPower: 1, isSecondaryTab: false });
+  expect(ledger.minimum).toEqual(saved().revision);
+});
+
+it('waits for the transaction even when both previous owners exit during a three-tab transfer', async () => {
+  const a = await owner(),
+    b = await tab(),
+    c = await tab();
+  const gate = Promise.withResolvers<void>();
+  ledger.barrier = gate.promise;
+  a.state().dig();
+  b.acquired.mockImplementationOnce(() => {
+    b.state().dig();
+    b.close();
+  });
+  b.claim();
+  c.claim();
+  a.close();
+  await drain();
+  expect(saved()).toMatchObject({ ore: 1, pendingRawPower: 1 });
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(c.acquired).not.toHaveBeenCalled();
+  gate.resolve();
+  await drain();
+  expect([a, b, c].map((t) => t.state().isSecondaryTab)).toEqual([true, true, false]);
+  expect([b, c].map((t) => t.acquired.mock.calls.length)).toEqual([1, 1]);
+  expect(c.state()).toMatchObject({ ore: 2, pendingRawPower: 2 });
+  expect(saved()).toMatchObject({ ore: 2, pendingRawPower: 2 });
+});
+
+it('restores upgrades, the simulation cursor and an unresolved submission once after an immediate reload', async () => {
+  const a = await owner();
+  a.store.setState({
+    ore: 40,
+    pendingRawPower: 12,
+    drillLevel: 2,
+    droneLevel: 1,
+    capacitorLevel: 1,
+  });
+  await a.state().syncContributions(async () => miner, {
+    generateId: () => 'lost',
+    fetchImpl: async () => {
+      throw Error('response lost');
+    },
+  });
+  const unresolvedSubmission = saved().unresolvedSubmission;
+  expect(unresolvedSubmission).toMatchObject({
+    submissionId: 'lost',
+    amount: 12,
+    playerUid: 'miner',
+  });
+  a.state().tick(2, 102000);
+  expect(a.state().saveGame()).toBe(true);
+  expect(saved()).toMatchObject({ ore: 42, pendingRawPower: 14, lastAccountedAt: 102000 });
+  a.close();
+  vi.mocked(Date.now).mockReturnValue(105000);
+  const reloaded = await owner();
+  const progress = {
+    ore: 45,
+    pendingRawPower: 17,
+    drillLevel: 2,
+    droneLevel: 1,
+    capacitorLevel: 1,
+    lastAccountedAt: 105000,
+    unresolvedSubmission,
+  };
+  expect(reloaded.state()).toMatchObject(progress);
+  expect(saved()).toMatchObject(progress);
+  reloaded.close();
+  expect((await owner()).state()).toMatchObject(progress);
+});
+
+it('keeps unversioned legacy recovery explicit and retryable after a failed migration write', async () => {
+  const a = await owner();
+  a.close();
+  await drain();
+  const legacy = saved();
+  delete legacy.revision;
+  data.set(oldKey, 'old-owner');
+  data.set(SAVE_STORAGE_KEY, JSON.stringify({ ...legacy, ore: 21, pendingRawPower: 21 }));
+  const b = await tab();
+  b.claim();
+  await drain();
+  expect(b.status).toHaveBeenLastCalledWith('legacy');
+  const writes = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key === SAVE_STORAGE_KEY) throw Error('quota');
+    data.set(key, value);
+  });
+  b.claim();
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(data.has(oldKey)).toBe(true);
+  expect(saved().revision).toBeUndefined();
+  b.close();
+  writes.mockRestore();
+  const c = await tab();
+  c.claim();
+  await drain();
+  expect(c.status).toHaveBeenLastCalledWith('legacy');
+  c.claim();
+  await drain();
+  expect(c.state()).toMatchObject({ ore: 21, pendingRawPower: 21, isSecondaryTab: false });
+  expect(data.has(oldKey)).toBe(false);
+  expect(saved().revision).toEqual(ledger.minimum);
+});
+
+it('warns and retries ordinary saves when the revision transaction fails', async () => {
+  const a = await owner();
+  a.state().dig();
+  ledger.fail = true;
+  a.state().saveGame();
+  await drain();
+  expect(saved().ore).toBe(1);
+  expect(a.state().saveError).toContain('Cannot confirm');
+  expect(a.state().dirty).toBe(true);
+  ledger.fail = false;
+  expect(a.state().saveGame()).toBe(true);
+  await drain();
+  expect(a.state().saveError).toBeNull();
+  expect(ledger.minimum).toEqual(saved().revision);
 });
