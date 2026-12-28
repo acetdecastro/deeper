@@ -22,7 +22,7 @@ async function verifySafeAreas(page) {
     });
   try {
     for (const [width, height, top = 0, bottom = 0, side = 0] of [
-      [667, 375], [740, 360], [640, 320], [640, 511],
+      [667, 375], [740, 360], [640, 320], [640, 511], [1000, 530],
       [844, 390, 0, 21], [812, 375, 0, 21], [812, 375, 0, 21, 44],
       [390, 844, 47, 34], [393, 852, 59, 34], [402, 874, 62, 34],
       [402, 874, 0, 34], [375, 600], [375, 600, 44, 34], [320, 568],
@@ -33,7 +33,7 @@ async function verifySafeAreas(page) {
       // At 768px wide the panoramic camera ends at 896px, then portrait starts.
       [768, 896, 24, 20], [768, 897, 24, 20], [768, 960, 24, 20],
       [820, 960, 24, 20], [834, 980, 24, 20],
-      [430, 642, 59, 34], [430, 680, 59, 34], [440, 656, 62, 34],
+      [430, 642, 59, 34], [430, 680, 59, 34], [440, 656, 62, 34], [440, 642, 62, 34],
       // The 720px media query uses viewport height.
       ...[719, 720, 721].map((h) => [414, h, 44, 34]),
       // Stage height excludes the mast (58+47) and navigation (69+34).
@@ -75,8 +75,11 @@ async function verifySafeAreas(page) {
           check(portrait === (innerHeight === 897), 'unexpected camera at tablet boundary');
         }
         const y = (world) => canvas.top + (c.cy + world) * c.displayHeight / c.h - c.cropTop;
-        const frame = rig.layers.find((p) => p.id === 'rig.cockpit.frame');
-        check(rect('.hud').bottom <= y(origin.y + frame.y / 2), 'HUD covers cockpit');
+        const frame = rig.layers.find((p) => p.id === 'rig.cockpit.foreground');
+        check(rect('.hud').bottom <= y(origin.y + (frame.y - 2) / 2), 'HUD covers cockpit');
+        // Highest possible edges, even at full rebound. Shake only moves down.
+        const roof = rig.layers.find((p) => p.id === 'rig.lamp.roof');
+        check(rect('.hud').bottom <= y(origin.y + (roof.y - 2) / 2), 'HUD covers roof light');
         check(y(110) + 1 < nav.top, 'navigation covers impact');
         if (landscape) {
           const center = canvas.left + c.cx * c.displayWidth / c.w - c.cropLeft;
@@ -84,8 +87,6 @@ async function verifySafeAreas(page) {
           check(rect('.sync').right < center - halfRig, 'Sync covers rig');
           check(Math.min(strip.left, rect('.dig').left) > center + halfRig, 'controls cover rig');
         } else {
-          const roof = rig.layers.find((p) => p.id === 'rig.light.roof');
-          check(rect('.hud').bottom <= y(origin.y + roof.y / 2), 'HUD covers roof light');
           check(y(110) + 1 < strip.top, 'status covers impact');
         }
         function target(button, limit) {
@@ -129,6 +130,17 @@ export async function verifyLayouts(page, dig) {
       return Math.abs(c.width / c.height - c.clientWidth / c.clientHeight) < 0.05;
     });
     assert.equal(await page.locator('canvas').count(), 1);
+    await page.evaluate(async () => {
+      const { camera } = await import('/src/rendering/viewport.ts');
+      const rect = (s) => document.querySelector(s).getBoundingClientRect();
+      const box = rect('canvas');
+      const c = camera(box.width, box.height);
+      const y = (world) => box.top + (c.cy + world) * c.displayHeight / c.h - c.cropTop;
+      if (rect('.hud').bottom > y(-133.5)) throw Error('Rebounding roof behind HUD at ' + innerWidth);
+      const strip = rect('.strip');
+      if (strip.left < innerWidth / 2 && strip.top <= y(110) + 1)
+        throw Error('Impact behind strip at ' + innerWidth);
+    });
     assert((await page.getByRole('progressbar').boundingBox()).width > 100);
     const box = await dig(page).boundingBox();
     const bottom = wide ? height : (await page.locator('nav').boundingBox()).y;

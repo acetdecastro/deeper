@@ -14,7 +14,21 @@ export class Pilot {
   private pending = false;
   private celebrating = false;
 
-  accept() {
+  reset() {
+    this.pending = this.celebrating = false;
+    this.enter(idle);
+  }
+
+  get digging() {
+    return this.clip === dig;
+  }
+
+  accept(interruptCelebration = false) {
+    if (interruptCelebration && this.clip === celebrate) {
+      this.celebrating = true;
+      this.enter(dig);
+      return;
+    }
     if (this.clip === dig || this.clip === celebrate) this.pending = true;
     else this.enter(dig);
   }
@@ -49,14 +63,14 @@ export class Pilot {
       this.clip === dig && dig.crossed(contact.frame, from, Math.min(this.elapsed, dig.length));
     if (this.elapsed < this.clip.length) return hit;
     const remainder = this.elapsed - this.clip.length;
-    if (this.celebrating) {
+    if (this.celebrating && !this.pending) {
       this.celebrating = false;
       this.enter(celebrate, remainder);
     } else if (this.pending) {
       this.pending = false;
       this.enter(dig, remainder);
       return hit || dig.crossed(contact.frame, -1, remainder);
-    } else this.enter(idle);
+    } else this.enter(idle, remainder);
     return hit;
   }
 }

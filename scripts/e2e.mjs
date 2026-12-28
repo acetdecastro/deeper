@@ -1,4 +1,4 @@
-import { verifyGrounding } from './grounding-e2e.mjs';
+import { verifyGrounding, verifyRigRecovery } from './grounding-e2e.mjs';
 import { verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -207,6 +207,7 @@ try {
   const live = await miner(false);
   await sampleFrames(live.page);
   await verifyGrounding(live.page);
+  await verifyRigRecovery(live.page);
   await live.page.context().close();
   assert.deepEqual(errors, []);
 

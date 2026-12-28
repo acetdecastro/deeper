@@ -9,7 +9,10 @@ interface Layer extends Point {
   z: number;
   w: number;
   h: number;
-  recoil: boolean;
+  group: string;
+  frames: number;
+  lamp?: string;
+  glow?: boolean;
 }
 interface Rig {
   schemaVersion: number;
@@ -20,7 +23,7 @@ interface Rig {
 
 export const rig: Rig = assembly;
 const manifest: { schemaVersion: number; clips: Clip[] } = animations;
-if (manifest.schemaVersion !== 1 || rig.schemaVersion !== 1) throw Error('Unknown art schema');
+if (manifest.schemaVersion !== 1 || rig.schemaVersion !== 2) throw Error('Unknown art schema');
 export const clips = new Map(manifest.clips.map((c) => [c.id, registerClip(c)]));
 export const pilotAnchor = rig.anchors.pilot ?? { x: rig.canvas.width / 2, y: 90, z: 1 };
 export const layers: (Layer | typeof pilotAnchor)[] = [...rig.layers, pilotAnchor].sort(
@@ -61,6 +64,8 @@ export type Art = Map<string, HTMLImageElement> & {
   miners(size: number): void;
   environment(id: string): void;
 };
+type Texture = Pick<Layer, 'id' | 'file' | 'w' | 'h' | 'frames'>;
+const fallback = { id: 'rig.piloted', file: 'piloted.png', w: 384, h: 512, frames: 1 };
 export function loadArt(invalidate: () => void): Art {
   const requested = new Set<number>();
   const started = new Set<string>();
@@ -84,27 +89,36 @@ export function loadArt(invalidate: () => void): Art {
       }
     },
   });
-  function add(folder: string, asset: Layer | Clip) {
+  function add(folder: string, asset: Texture | Clip, critical = false) {
     const pending =
       'frameCount' in asset ? characterImage(asset, folder) : load(folder, asset.file);
     pending.then((image) => {
-      if (!image) return;
       if (
-        'w' in asset &&
-        (image.naturalWidth !== asset.w * (asset.id === 'rig.bit' ? 12 : 1) ||
-          image.naturalHeight !== asset.h)
-      )
+        !image ||
+        ('w' in asset &&
+          (image.naturalWidth !== asset.w * asset.frames || image.naturalHeight !== asset.h))
+      ) {
+        if (critical && !started.has(fallback.id)) {
+          started.add(fallback.id);
+          add('rig', fallback);
+        }
         return;
+      }
       art.set(asset.id, image);
       invalidate();
     });
   }
   for (const layer of rig.layers) {
-    const strip = clips.get(layer.id);
-    add('rig', strip ?? layer);
+    add('rig', layer, !layer.glow);
+    if (layer.lamp && !layer.glow) {
+      for (const state of ['dim', 'unlit']) {
+        const id = layer.id + '.' + state;
+        add('rig', { ...layer, id, file: id.slice(4) + '.png' });
+      }
+    }
   }
   for (const clip of clips.values()) {
-    if (clip.id.startsWith('pilot.')) add('characters', clip);
+    if (clip.id.startsWith('pilot.')) add('characters', clip, true);
   }
   return art;
 }
