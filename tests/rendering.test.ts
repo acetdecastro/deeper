@@ -60,6 +60,7 @@ it.each([
 
 const scene = vi.hoisted(() => ({
   resize: vi.fn(),
+  prepare: vi.fn(),
   draw: vi.fn(),
   hasEffects: () => false,
 }));

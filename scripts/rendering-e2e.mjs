@@ -32,7 +32,16 @@ export async function verifyLayouts(page, dig) {
     const box = await dig(page).boundingBox();
     const bottom = wide ? height : (await page.locator('nav').boundingBox()).y;
     assert(box.y >= 0 && box.y + box.height <= bottom, 'DIG above navigation at ' + width);
-    assert(Math.abs(box.x + box.width / 2 - width / 2) < 2, 'centered controls at ' + width);
+    if (!wide && width > height) {
+      const edge = width === 844 ? 232 : width * 0.26;
+      const sync = await page.locator('.sync').boundingBox();
+      const strip = await page.locator('.strip').boundingBox();
+      assert(sync.x >= 0 && sync.x + sync.width <= edge, 'left of landscape drill');
+      for (const control of [box, strip])
+        assert(control.x >= width - edge && control.x + control.width <= width, 'right of landscape drill');
+    } else {
+      assert(Math.abs(box.x + box.width / 2 - width / 2) < 2, 'centered controls at ' + width);
+    }
     if (wide) {
       await verifyWorkshop(page);
       const left = await page.locator('.workshop').boundingBox();
@@ -180,8 +189,9 @@ export async function verifyShortcuts(page, dig) {
   // Force real decode failures without making a request outside the local origin.
   const failures = [];
   next.on('pageerror', (error) => failures.push(error.message));
-  await next.route('**/assets/deeper/**/*.svg', (route) => route.abort());
+  await next.route('**/assets/deeper/rig/*.png', (route) => route.abort());
   await next.route('**/assets/deeper/characters/**/*.png', (route) => route.abort());
+  await next.route('**/assets/deeper/environments/crust/*.png', route => route.abort());
   await next.goto(page.url());
   await next.clock.runFor(200);
   assert(

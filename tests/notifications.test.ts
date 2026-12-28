@@ -17,7 +17,7 @@ function setup() {
     lineTo: noop, closePath: noop, clip: noop, fill: noop, stroke: noop,
     createLinearGradient: () => ({ addColorStop: noop }),
   };
-  const art: Art = Object.assign(new Map(), { miners: noop });
+  const art: Art = Object.assign(new Map(), { miners: noop, environment: noop });
   const scene = createScene(context as unknown as CanvasRenderingContext2D, art);
   scene.resize(viewport(375, 263, 1, 192, 256));
   function frame(ms: number, reduced = false, cinematic = false) {

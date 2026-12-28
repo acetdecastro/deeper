@@ -1,5 +1,7 @@
 # Phase 3A rendering and art handoff
 
+For current Crust cameras, the modular machine and grounding checks, see [Phase 3B.2](phase-3b2.md). The provisional Batch 02B instructions below are historical.
+
 ## One simulation, one scene
 
 App owns the same save, authentication, leadership, polling and settlement
