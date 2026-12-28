@@ -1,5 +1,5 @@
 import { PersonalStats } from './PersonalStats';
-import { useCallback, useRef } from 'react';
+import { useCallback, type RefObject } from 'react';
 import { GameCanvas, type Renderer } from './GameCanvas';
 import { EARTH_TOTAL_DEPTH_METERS, MAX_SYNC_RAW_POWER } from '../game/config';
 import { countryCodeToFlag } from '../game/countries';
@@ -13,6 +13,7 @@ import { ActivityTicker } from './ActivityTicker';
 import { DigButton } from './DigButton';
 
 interface DigTabProps {
+  renderer: RefObject<Renderer>;
   cinematic: boolean;
   profile: MinerProfile | null;
   layer: LayerStatus;
@@ -55,6 +56,7 @@ function getConnectionShortLabel(status: ConnectionStatus): string {
 }
 
 export function DigTab({
+  renderer,
   cinematic,
   profile,
   layer,
@@ -104,11 +106,10 @@ export function DigTab({
   const flag = countryCodeToFlag(profile?.countryCode);
   const callsignLabel = profile ? `${flag ? `${flag} ` : ''}${profile.displayName}` : 'New Miner';
 
-  const renderer = useRef<Renderer>(undefined);
   const dig = useCallback(() => {
     const earned = onDig();
     if (earned > 0) renderer.current?.feedback('impact', earned);
-  }, [onDig]);
+  }, [onDig, renderer]);
 
   return (
     <div className="play">

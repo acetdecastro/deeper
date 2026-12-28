@@ -257,6 +257,20 @@ describe('Group D — Persistence & v1 -> v2 migration', () => {
     });
   });
 
+  it('persists offline earnings before the sleeper wakes and never credits dismissal again', () => {
+    const storage = createMemoryStorage();
+    writeGameSave({ ...createInitialPlayerState(1000), droneLevel: 1 }, storage);
+    const { hydrateGame, dismissOfflineSummary } = useGameStore.getState();
+    hydrateGame(91000, storage);
+    expect(useGameStore.getState().offlineSummary?.oreEarned).toBe(90);
+    const persisted = storage.getItem(SAVE_STORAGE_KEY);
+    dismissOfflineSummary();
+    dismissOfflineSummary();
+    expect(storage.getItem(SAVE_STORAGE_KEY)).toBe(persisted);
+    hydrateGame(91000, storage);
+    expect(useGameStore.getState()).toMatchObject({ ore: 90, pendingRawPower: 90, offlineSummary: null });
+  });
+
   it('migrates Phase 1 Crust save to v2 preserving ore, equipment, fractional power, and unresolved submission', () => {
     const storage = createMemoryStorage();
     const v1Save = {

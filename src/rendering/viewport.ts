@@ -22,6 +22,15 @@ export function viewport(
   const ground = panoramic ? Math.min(height * 0.78, height - 218) / height : 0.9;
   const available = panoramic ? Math.max(0.15, ground - 0.19) : 0.82;
   const scale = Math.min((visible * 0.59) / rigWidth, (h * available) / rigHeight);
-  return { w, h, visible, scale, x: Math.round(w / 2), y: Math.round(h * ground) };
+  return {
+    w,
+    h,
+    visible,
+    scale,
+    density,
+    labels: width >= 768 && visible / 2 - 100 * scale > 108 * density,
+    x: Math.round(w / 2),
+    y: Math.round(h * ground),
+  };
 }
 export type Viewport = ReturnType<typeof viewport>;

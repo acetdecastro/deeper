@@ -15,6 +15,9 @@ const sizes = [
 
 export async function verifyLayouts(page, dig) {
   await page.getByRole('button', { name: 'Dismiss' }).click();
+  await page.locator('img[src$="deeper-sleeper-wake.png"]').waitFor();
+  assert.equal(await page.getByText('Welcome back!', { exact: true }).count(), 0);
+  await page.locator('img[src$="deeper-sleeper-wake.png"]').waitFor({state:'detached'});
   await page.evaluate(() => window.scrollTo(0, 0));
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
@@ -178,6 +181,7 @@ export async function verifyShortcuts(page, dig) {
   const failures = [];
   next.on('pageerror', (error) => failures.push(error.message));
   await next.route('**/assets/deeper/**/*.svg', (route) => route.abort());
+  await next.route('**/assets/deeper/characters/**/*.png', (route) => route.abort());
   await next.goto(page.url());
   await next.clock.runFor(200);
   assert(
@@ -218,6 +222,7 @@ export async function sampleFrames(page) {
       const c = document.querySelector('canvas');
       return {
         fps: Math.round(90000 / (times[90] - times[0])),
+        averageMs: +((times[90]-times[0])/90).toFixed(2),
         medianMs: +gaps[45].toFixed(1),
         p95Ms: +gaps[85].toFixed(1),
         maxMs: +gaps[89].toFixed(1),
