@@ -1,0 +1,99 @@
+/* Batch 03B.2 V01c chrome.css slices, scoped to the gameplay shell. */
+.shell .dig::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-dig-primary-default-v01.png') 19 23 24 26 fill /
+    19px 23px 24px 26px / 0 stretch;
+}
+.shell .dig:is(.pressed, :active)::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-dig-primary-pressed-v01.png') 19 23 24 26 fill /
+    19px 23px 24px 26px / 0 stretch;
+}
+.shell .dig.holding::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-dig-primary-hold-v01.png') 19 23 24 26 fill / 19px
+    23px 24px 26px / 0 stretch;
+}
+.shell .gold::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-action-gold-v01.png') 14 14 14 14 fill / 14px 14px
+    14px 14px / 0 stretch;
+}
+.shell .gold:is(.pressed, :active)::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-action-gold-pressed-v01.png') 14 14 14 14 fill /
+    14px 14px 14px 14px / 0 stretch;
+}
+.shell .steel::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-action-steel-v01.png') 14 14 14 14 fill / 14px 14px
+    14px 14px / 0 stretch;
+}
+.shell .steel:is(.pressed, :active)::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-action-steel-pressed-v01.png') 14 14 14 14 fill /
+    14px 14px 14px 14px / 0 stretch;
+}
+.shell .nav-key::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-nav-idle-v01.png') 16 17 17 17 fill / 16px 17px
+    17px 17px / 0 stretch;
+}
+.shell .nav-key:is(.pressed, :active)::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-nav-idle-pressed-v01.png') 16 17 17 17 fill / 16px
+    17px 17px 17px / 0 stretch;
+}
+.shell .ore::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-ore-counter-v01.png') 12 14 12 14 fill / 12px 14px
+    12px 14px / 0 stretch;
+}
+.shell .strip::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-contribution-strip-v01.png') 11 13 11 13 fill /
+    11px 13px 11px 13px / 0 stretch;
+}
+.shell .layer::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-depth-readout-v01.png') 7 8 7 8 fill / 7px 8px 7px
+    8px / 0 stretch;
+}
+.shell .gauge::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-progress-frame-v01.png') 5 7 5 7 fill / 5px 7px 5px
+    7px / 0 stretch;
+}
+.shell .card::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-workshop-card-v01.png') 11 12 11 12 fill / 11px
+    12px 11px 12px / 0 stretch;
+}
+.shell .score-row::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-community-row-v01.png') 9 9 9 9 fill / 9px 9px 9px
+    9px / 0 stretch;
+}
+.shell .score-row:is(.current-player, [aria-current='true'])::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-community-current-v01.png') 9 9 9 9 fill / 9px 9px
+    9px 9px / 0 stretch;
+}
+.shell .card:is(.current-player, [aria-current='true'])::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-profile-current-v01.png') 11 12 11 12 fill / 11px
+    12px 11px 12px / 0 stretch;
+}
+.shell .modal::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-modal-frame-v01.png') 24 24 24 24 fill / 24px 24px
+    24px 24px / 0 stretch;
+}
+.shell .panel::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-panel-metal-nine-slice-v01.png') 23 23 23 23 fill /
+    23px 23px 23px 23px / 0 stretch;
+}
+.shell .panel-title::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-panel-header-v01.png') 13 14 13 14 fill / 13px 14px
+    13px 14px / 0 stretch;
+}
+.shell .dig:is(:disabled, [aria-disabled='true'])::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-dig-primary-disabled-v01.png') 19 23 24 26 fill /
+    19px 23px 24px 26px / 0 stretch;
+}
+.shell .gold:is(:disabled, [aria-disabled='true'])::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-action-gold-disabled-v01.png') 14 14 14 14 fill /
+    14px 14px 14px 14px / 0 stretch;
+}
+.shell .steel:is(:disabled, [aria-disabled='true'])::before {
+  border-image: url('/assets/deeper/ui/deeper-ui-action-steel-disabled-v01.png') 14 14 14 14 fill /
+    14px 14px 14px 14px / 0 stretch;
+}
+.shell .nav-key[aria-current]::before {
+  border-image-source: url('/assets/deeper/ui/deeper-ui-nav-selected-v01.png');
+}
+.shell .nav-key[aria-current]:active::before {
+  border-image-source: url('/assets/deeper/ui/deeper-ui-nav-selected-pressed-v01.png');
+}

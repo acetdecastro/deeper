@@ -1,3 +1,4 @@
+import { isRevision, type Revision } from './commitLedger';
 import {
   EARTH_TOTAL_DEPTH_METERS,
   MAX_LEGACY_SYNC_METERS,
@@ -20,6 +21,7 @@ export const SAVE_SCHEMA_VERSION = 2 as const;
 export const LEGACY_SAVE_SCHEMA_VERSION_V1 = 1 as const;
 
 export interface SavePayloadV2 {
+  revision?: Revision;
   version: typeof SAVE_SCHEMA_VERSION;
   ore: number;
   pendingRawPower: number;
@@ -39,6 +41,7 @@ export type LoadSaveResult =
       status: 'ok';
       state: PlayerProgressState;
       migratedFromV1: boolean;
+      revision?: Revision;
       migrationNote?: string;
     }
   | { status: 'invalid'; reason: string; raw: string }
@@ -245,7 +248,10 @@ export function parseAndValidateSaveV2(raw: string): LoadSaveResult {
     playerUid: typeof obj.playerUid === 'string' ? obj.playerUid : null,
   };
 
-  return { status: 'ok', state, migratedFromV1: false };
+  if (obj.revision !== undefined && !isRevision(obj.revision)) {
+    return { status: 'storage_error', reason: 'Invalid save revision' };
+  }
+  return { status: 'ok', state, migratedFromV1: false, revision: obj.revision };
 }
 
 /**
@@ -394,9 +400,17 @@ export function loadGameSave(storage?: Storage | null): LoadSaveResult {
   }
 }
 
+// Temporary legacy bridge. Storage events from a prior Web Lock holder
+// can arrive after hydration. Compare the actual committed bytes.
+let lastWrite: string | undefined;
+export function isForeignSave(raw: string) {
+  return raw !== lastWrite;
+}
+
 export function writeGameSave(
   state: PlayerProgressState,
   storage?: Storage | null,
+  revision?: Revision,
 ): SaveWriteResult {
   const target = storage === undefined ? getDefaultStorage() : storage;
   if (!target) {
@@ -404,85 +418,13 @@ export function writeGameSave(
   }
 
   try {
-    const payload = serializeSave(state);
-    target.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+    const payload = JSON.stringify({ ...serializeSave(state), revision });
+    target.setItem(SAVE_STORAGE_KEY, payload);
+    lastWrite = payload;
     return { ok: true };
   } catch (err) {
     const error =
       err instanceof Error ? err.message : 'Unable to write to localStorage';
     return { ok: false, error };
   }
-}
-
-/**
- * Simple browser-native single-active-tab coordinator to prevent multiple open
- * tabs from duplicating passive earnings or submitting the same pending balance.
- */
-const ACTIVE_TAB_KEY = 'deeper:active_tab';
-const TAB_CHANNEL_NAME = 'deeper:tab_lock';
-
-export interface ActiveTabController {
-  claimLeadership: () => void;
-  cleanup: () => void;
-}
-
-export function createActiveTabController(
-  onLeadershipLost: () => void,
-): ActiveTabController {
-  const tabId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `tab-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-  let channel: BroadcastChannel | null = null;
-  if (typeof BroadcastChannel !== 'undefined') {
-    try {
-      channel = new BroadcastChannel(TAB_CHANNEL_NAME);
-      channel.onmessage = (
-        event: MessageEvent<{ type?: string; tabId?: string }>,
-      ) => {
-        if (event.data?.type === 'claim' && event.data.tabId !== tabId) {
-          onLeadershipLost();
-        }
-      };
-    } catch {
-      channel = null;
-    }
-  }
-
-  const handleStorage = (event: StorageEvent) => {
-    if (event.key === ACTIVE_TAB_KEY && event.newValue && event.newValue !== tabId) {
-      onLeadershipLost();
-    }
-  };
-
-  if (typeof window !== 'undefined') {
-    window.addEventListener('storage', handleStorage);
-  }
-
-  const claimLeadership = () => {
-    try {
-      window.localStorage?.setItem(ACTIVE_TAB_KEY, tabId);
-    } catch {
-      // Ignore storage access errors
-    }
-    try {
-      channel?.postMessage({ type: 'claim', tabId });
-    } catch {
-      // Ignore channel errors
-    }
-  };
-
-  const cleanup = () => {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('storage', handleStorage);
-    }
-    try {
-      channel?.close();
-    } catch {
-      // Ignore close errors
-    }
-  };
-
-  return { claimLeadership, cleanup };
 }

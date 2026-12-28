@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 const sizes = [
   [375, 667],
   [390, 844],
+  [393, 852], [402, 874], [440, 956], [1024, 960], [1024, 1024],
   [430, 932],
   [844, 390],
   [768, 1024],
   [1100, 620],
+  [1180, 650],
   [1280, 720],
   [1440, 900],
   [1920, 1080],
@@ -61,12 +63,24 @@ async function verifySafeAreas(page) {
         const canvas = rect('canvas');
         const strip = rect('.strip');
         const landscape = innerWidth > innerHeight;
+        const sideKeys = landscape && innerHeight <= 600;
+        const limit = sideKeys ? innerHeight - bottom : nav.top;
         check(!scrollY && !canvas.x && !canvas.y && canvas.width === innerWidth &&
           canvas.height === innerHeight, 'initial framing');
         check(document.documentElement.scrollWidth === innerWidth, 'horizontal overflow');
         const style = (selector) => getComputedStyle(document.querySelector(selector));
         check(parseFloat(style('.mast').paddingTop) === top &&
-          parseFloat(style('nav').paddingBottom) === bottom, 'safe insets missing');
+          nav.bottom === innerHeight - bottom - 4, 'safe insets missing');
+        for (const node of ['nav', 'nav>div']) {
+          const wrapper = style(node);
+          check(wrapper.padding === '0px' && wrapper.borderWidth === '0px' &&
+            wrapper.backgroundColor === 'rgba(0, 0, 0, 0)' && wrapper.backgroundImage === 'none' &&
+            wrapper.boxShadow === 'none', 'navigation must float over the cavern');
+        }
+        const keys = [...document.querySelectorAll('nav button')].map(b => b.getBoundingClientRect());
+        check(keys.length === 3 && keys.every(k => Math.abs(k.width - keys[0].width) < 1), 'key widths');
+        for (const [i, k] of keys.slice(1).entries())
+          check((sideKeys ? k.top - keys[i].bottom : k.left - keys[i].right) === 7, 'key gap');
 
         // Match crust.present's rounded destination and include the 1px impact shake.
         const c = camera(canvas.width, canvas.height);
@@ -80,12 +94,18 @@ async function verifySafeAreas(page) {
         // Highest possible edges, even at full rebound. Shake only moves down.
         const roof = rig.layers.find((p) => p.id === 'rig.lamp.roof');
         check(rect('.hud').bottom <= y(origin.y + (roof.y - 2) / 2), 'HUD covers roof light');
-        check(y(110) + 1 < nav.top, 'navigation covers impact');
+        if (!sideKeys) check(y(110) + 1 < nav.top, 'navigation covers impact');
         if (landscape) {
           const center = canvas.left + c.cx * c.displayWidth / c.w - c.cropLeft;
           const halfRig = rig.canvas.width / 2 * c.displayWidth / c.w;
           check(rect('.sync').right < center - halfRig, 'Sync covers rig');
-          check(Math.min(strip.left, rect('.dig').left) > center + halfRig, 'controls cover rig');
+          if (sideKeys) {
+            check(nav.left > center + halfRig, 'side navigation covers rig');
+            check(Math.max(strip.right, rect('.dig').right) < center - halfRig, 'controls cover rig');
+            check(rect('.sync').bottom <= strip.top, 'sync covers status');
+          } else {
+            check(Math.min(strip.left, rect('.dig').left) > center + halfRig, 'controls cover rig');
+          }
         } else {
           check(y(110) + 1 < strip.top, 'status covers impact');
         }
@@ -97,13 +117,13 @@ async function verifySafeAreas(page) {
             check(button.contains(document.elementFromPoint(b.left + b.width / 2, sample)),
               button.textContent + ' obstructed');
         }
-        target(document.querySelector('.dig'), nav.top);
+        target(document.querySelector('.dig'), limit);
         for (const tab of document.querySelectorAll('nav button')) target(tab, innerHeight - bottom);
         const sync = document.querySelector('.sync button');
         // Secondary details may sit below the fold on short portrait screens.
         if (!landscape && sync.getBoundingClientRect().top >= nav.top)
           sync.scrollIntoView({ block: 'center' });
-        target(sync, nav.top);
+        target(sync, limit);
         window.scrollTo(0, 0);
       }, { top, bottom, side });
     }
@@ -115,15 +135,44 @@ async function verifySafeAreas(page) {
 }
 
 export async function verifyLayouts(page, dig) {
+  const balance = async () => Number((await page.locator('.ore').textContent()).replaceAll(',', ''));
+  const initialOre = await balance();
+  const start = await page.evaluate(() => performance.now());
+  assert(await page.locator('dialog:modal').isVisible());
   await page.getByRole('button', { name: 'Dismiss' }).click();
+  // This returning miner has one drone. Dismissal may only accrue elapsed passive ore.
+  assert((await balance()) - initialOre <= 1 + (await page.evaluate(() => performance.now()) - start) / 1000);
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    for (const family of ['Jersey 10', 'Jersey 25']) {
+      if (![...document.fonts].some(f => f.family.includes(family) && f.status === 'loaded'))
+        throw Error('Missing ' + family);
+    }
+  });
   await page.locator('img[src$="deeper-sleeper-wake.png"]').waitFor();
   assert.equal(await page.getByText('Welcome back!', { exact: true }).count(), 0);
   await page.locator('img[src$="deeper-sleeper-wake.png"]').waitFor({state:'detached'});
   await page.evaluate(() => window.scrollTo(0, 0));
   await verifySafeAreas(page);
+  const selected = page.locator('nav [aria-current]');
+  const surface = (el) => el.evaluate(e => getComputedStyle(e, '::before').borderImageSource);
+  assert.match(await surface(selected), /nav-selected-v01/);
+  await selected.hover();
+  await page.mouse.down();
+  assert.match(await surface(selected), /nav-selected-pressed/);
+  await page.mouse.up();
+  assert(await page.locator('nav [aria-current] img:visible').evaluate(img =>
+    img.src.includes('selected') && img.naturalWidth === img.width));
+  await dig(page).hover();
+  await page.mouse.down();
+  assert.match(await surface(dig(page)), /dig-primary-(pressed|hold)/);
+  await page.clock.runFor(350);
+  await page.waitForSelector('.dig.holding');
+  assert.match(await surface(dig(page)), /dig-primary-hold/);
+  await page.mouse.up();
   for (const [width, height] of sizes) {
     await page.setViewportSize({ width, height });
-    const wide = width >= 1280;
+    const wide = width >= 1180 && height >= 650;
     await page.locator(wide ? '.world .self' : 'nav').waitFor();
     await page.waitForFunction(() => {
       const c = document.querySelector('canvas');
@@ -138,12 +187,13 @@ export async function verifyLayouts(page, dig) {
       const y = (world) => box.top + (c.cy + world) * c.displayHeight / c.h - c.cropTop;
       if (rect('.hud').bottom > y(-133.5)) throw Error('Rebounding roof behind HUD at ' + innerWidth);
       const strip = rect('.strip');
-      if (strip.left < innerWidth / 2 && strip.top <= y(110) + 1)
+      if (strip.left < innerWidth / 2 && strip.right > innerWidth / 2 && strip.top <= y(110) + 1)
         throw Error('Impact behind strip at ' + innerWidth);
     });
     assert((await page.getByRole('progressbar').boundingBox()).width > 100);
     const box = await dig(page).boundingBox();
-    const bottom = wide ? height : (await page.locator('nav').boundingBox()).y;
+    const sideKeys = !wide && width > height && height <= 600;
+    const bottom = wide || sideKeys ? height : (await page.locator('nav').boundingBox()).y;
     assert(box.y >= 0 && box.y + box.height <= bottom, 'DIG above navigation at ' + width);
     if (!wide && width > height) {
       const edge = width === 844 ? 232 : width * 0.26;
@@ -151,7 +201,9 @@ export async function verifyLayouts(page, dig) {
       const strip = await page.locator('.strip').boundingBox();
       assert(sync.x >= 0 && sync.x + sync.width <= edge, 'left of landscape drill');
       for (const control of [box, strip])
-        assert(control.x >= width - edge && control.x + control.width <= width, 'right of landscape drill');
+        assert(sideKeys ? control.x >= 0 && control.x + control.width <= edge :
+          control.x >= width - edge && control.x + control.width <= width, 'outside landscape drill');
+      if (sideKeys) assert((await page.locator('nav').boundingBox()).x >= width - edge);
     } else {
       assert(Math.abs(box.x + box.width / 2 - width / 2) < 2, 'centered controls at ' + width);
     }
@@ -302,6 +354,7 @@ export async function verifyShortcuts(page, dig) {
   // Force real decode failures without making a request outside the local origin.
   const failures = [];
   next.on('pageerror', (error) => failures.push(error.message));
+  await next.route('**/assets/deeper/ui/*', (route) => route.abort());
   await next.route('**/assets/deeper/rig/*.png', (route) => route.abort());
   await next.route('**/assets/deeper/characters/**/*.png', (route) => route.abort());
   await next.route('**/assets/deeper/environments/crust/*.png', route => route.abort());
@@ -313,11 +366,13 @@ export async function verifyShortcuts(page, dig) {
       return ctx.getImageData(c.width / 2, c.height / 2, 1, 1).data[3] > 0;
     }),
   );
+  assert(await dig(next).isVisible());
+  assert(await next.locator('.dig img').evaluate(i => !i.naturalWidth));
   await dig(next).click();
   await next.clock.runFor(200);
   assert.deepEqual(failures, []);
   await page.getByText('Active in another tab').waitFor();
-  assert(await dig(page).isDisabled());
+  assert(await page.locator('.dig').isDisabled());
   await page.keyboard.press('Space');
   assert.equal(await ore(), before + 7);
   await next.close();
@@ -357,4 +412,26 @@ export async function sampleFrames(page) {
     await page.keyboard.up('Space');
     console.log('Chromium hold', width, JSON.stringify(metrics));
   }
+}
+
+// Boundary fixtures live in a disposable emulator tab after the network assertions.
+export async function verifyHud(page) {
+  await page.setViewportSize({width: 320, height: 568});
+  await page.evaluate(async () => {
+    const { useGameStore } = await import('/src/stores/gameStore.ts');
+    useGameStore.setState({ ore: 1234567890123, drillLevel: 99, droneLevel: 100, capacitorLevel: 5 });
+  });
+  const canvas = await page.locator('canvas').elementHandle();
+  await page.getByRole('navigation').getByText('WORKSHOP').click();
+  await page.locator('.maximum').first().waitFor();
+  assert.equal(await page.locator('.maximum:disabled').count(), 2);
+  assert(await page.locator('.price').first().isEnabled());
+  assert(await page.locator('.ore').evaluate(e => e.scrollWidth <= e.clientWidth));
+  assert(await page.locator('.upgrade-row').evaluateAll(rows => rows.every(e => e.scrollWidth <= e.clientWidth)));
+  await page.getByRole('navigation').getByText('WORLD').click();
+  await page.locator('.score-row').first().waitFor();
+  assert(await page.locator('.score-row').evaluateAll(rows => rows.every(e =>
+    e.scrollWidth <= e.clientWidth && e.querySelector('.avatar') && e.querySelector('.player-name').clientWidth > 40)));
+  await page.getByRole('navigation').getByText('DIG', {exact:true}).click();
+  assert(await canvas.evaluate(c => c.isConnected));
 }

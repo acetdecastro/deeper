@@ -120,5 +120,6 @@ export function loadArt(invalidate: () => void): Art {
   for (const clip of clips.values()) {
     if (clip.id.startsWith('pilot.')) add('characters', clip, true);
   }
+  add('ui', { id: 'toast', file: 'deeper-ui-notification-v01.png', w: 34, h: 26, frames: 1 });
   return art;
 }

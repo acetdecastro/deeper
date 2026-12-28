@@ -1,9 +1,10 @@
+import { SaveWarning, TabNotice } from './components/TabNotice';
 import type { Renderer } from './components/GameCanvas';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { BottomNav, type AppTab } from './components/BottomNav';
 import { Icon } from './components/Icon';
-import { DigTab } from './components/DigTab';
+import { DigTab, SyncPanel } from './components/DigTab';
 import { WelcomeBackBanner } from './components/WelcomeBackBanner';
 import { Workshop } from './components/Workshop';
 import { WorldTab } from './components/WorldTab';
@@ -18,16 +19,21 @@ import { getDerivedStats } from './game/economy/upgrades';
 import { calculateSyncBatchRawPower } from './game/engine/simulation';
 import { formatOre } from './game/format';
 import { getLayerForDepth } from './game/progression/layers';
-import { createActiveTabController, type ActiveTabController } from './services/persistence';
+import {
+  createActiveTabController,
+  type ActiveTabController,
+  type TabStatus,
+} from './services/ownership';
 import { fetchWorldFromServer } from './services/sync';
 import { useGameStore, type AuthContext, type SyncTrigger } from './stores/gameStore';
 
 const ACTIVITY_POLL_INTERVAL_MS = 60_000;
 
+const desktopQuery = '(min-width: 1180px) and (min-height: 650px)';
 const viewPreference = 'deeper:ui:cinematic';
 
 export default function App() {
-  const [wide, setWide] = useState(() => matchMedia('(min-width: 1280px)').matches);
+  const [wide, setWide] = useState(() => matchMedia(desktopQuery).matches);
   const [cinematic, setCinematic] = useState(() => {
     try {
       return localStorage.getItem(viewPreference) === 'true';
@@ -36,7 +42,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    const media = matchMedia('(min-width: 1280px)');
+    const media = matchMedia(desktopQuery);
     const resize = () => setWide(media.matches);
     media.addEventListener('change', resize);
     return () => media.removeEventListener('change', resize);
@@ -73,6 +79,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('dig');
   const [uiNowMs, setUiNowMs] = useState<number>(() => Date.now());
   const signingInRef = useRef(false);
+  const [tabStatus, setTabStatus] = useState<TabStatus | null>(null);
   const tabControllerRef = useRef<ActiveTabController | null>(null);
   const firstEligibleAtRef = useRef<number | null>(null);
   const offlineReturnSyncPendingRef = useRef(false);
@@ -92,7 +99,7 @@ export default function App() {
   const saveError = useGameStore((s) => s.saveError);
   const offlineSummary = useGameStore((s) => s.offlineSummary);
   const isSyncing = useGameStore((s) => s.isSyncing);
-  const isSecondaryTab = useGameStore((s) => s.isSecondaryTab);
+  const isSecondaryTab = useGameStore((s) => !s.hydrated || s.isSecondaryTab);
   const hydrated = useGameStore((s) => s.hydrated);
   const firstSessionSyncDone = useGameStore((s) => s.firstSessionSyncDone);
   const nextAutoSyncAt = useGameStore((s) => s.nextAutoSyncAt);
@@ -122,16 +129,20 @@ export default function App() {
   const loadActivity = useGameStore((s) => s.loadActivity);
   const loadCommunity = useGameStore((s) => s.loadCommunity);
 
-  const getAuthContext = useCallback(async (forceRefresh = false): Promise<AuthContext> => {
-    let currentUser = auth.currentUser;
-    if (!currentUser) {
-      const cred = await signInAnonymously(auth);
-      currentUser = cred.user;
-      useGameStore.getState().setPlayerUid(currentUser.uid);
-    }
-    const idToken = await currentUser.getIdToken(forceRefresh);
-    return { uid: currentUser.uid, idToken };
-  }, []);
+  const getAuthContext = useCallback(
+    async (forceRefresh = false, signal?: AbortSignal): Promise<AuthContext> => {
+      let currentUser = auth.currentUser;
+      if (!currentUser) {
+        const cred = await signInAnonymously(auth);
+        signal?.throwIfAborted();
+        currentUser = cred.user;
+        useGameStore.getState().setPlayerUid(currentUser.uid);
+      }
+      const idToken = await currentUser.getIdToken(forceRefresh);
+      return { uid: currentUser.uid, idToken };
+    },
+    [],
+  );
 
   const triggerSync = useCallback(
     (trigger: SyncTrigger) => {
@@ -140,37 +151,31 @@ export default function App() {
     [getAuthContext, syncContributions],
   );
 
-  // 1. Hydrate local save + claim single-active-tab lock (independent of activeTab)
+  // Initial acquisition and explicit takeover share the same commit barrier.
   useEffect(() => {
-    const store = useGameStore.getState();
-    if (!store.hydrated) {
-      store.hydrateGame(Date.now());
-      const afterHydrate = useGameStore.getState();
+    let firstLoad = true;
+    const controller = createActiveTabController(useGameStore, setTabStatus, () => {
+      if (auth.currentUser) useGameStore.getState().setPlayerUid(auth.currentUser.uid);
+      if (!firstLoad) return;
+      firstLoad = false;
+      const loaded = useGameStore.getState();
       if (
-        afterHydrate.offlineSummary ||
-        afterHydrate.unresolvedSubmission ||
-        calculateSyncBatchRawPower(
-          afterHydrate.pendingRawPower,
-          afterHydrate.confirmedGlobalDepthMeters,
-        ) >= 1
+        loaded.offlineSummary ||
+        loaded.unresolvedSubmission ||
+        calculateSyncBatchRawPower(loaded.pendingRawPower, loaded.confirmedGlobalDepthMeters) >= 1
       ) {
-        offlineReturnSyncPendingRef.current = true;
+        if (auth.currentUser && !document.hidden) triggerSync('offline_return');
+        else offlineReturnSyncPendingRef.current = true;
       }
-    }
-
-    const controller = createActiveTabController(() => {
-      const current = useGameStore.getState();
-      current.saveGame();
-      current.setSecondaryTab(true);
     });
     tabControllerRef.current = controller;
-    controller.claimLeadership();
+    queueMicrotask(controller.claimLeadership);
 
     return () => {
       controller.cleanup();
       tabControllerRef.current = null;
     };
-  }, []);
+  }, [triggerSync]);
 
   // 2. Automatic Firebase Anonymous Auth + per-UID profile fetch
   useEffect(() => {
@@ -459,9 +464,6 @@ export default function App() {
 
   const handleTakeOverTab = useCallback(() => {
     tabControllerRef.current?.claimLeadership();
-    const store = useGameStore.getState();
-    store.setSecondaryTab(false);
-    store.hydrateGame(Date.now());
   }, []);
 
   const levels = { drillLevel, droneLevel, capacitorLevel };
@@ -474,82 +476,81 @@ export default function App() {
       : null
     : nextAutoSyncAt;
 
+  const syncProps = {
+    layer,
+    connectionStatus,
+    pendingRawPower,
+    unresolvedSubmission,
+    syncState,
+    syncMessage,
+    isSyncing,
+    isSecondaryTab,
+    nowMs: uiNowMs,
+    nextScheduledSyncAt,
+    manualCooldownUntil,
+    nextRetryAt,
+    onSyncNow: () => triggerSync('manual'),
+  };
   return (
     <main className={immersive ? 'shell cinematic' : 'shell'}>
       <header className="mast">
-        <h1>DEEPER</h1>
-        <div className="ore" aria-label="Available ore">
+        {saveError && !isSecondaryTab && !(showDig && offlineSummary) ? (
+          <SaveWarning message={saveError} />
+        ) : (
+          <h1>
+            <img src="/assets/deeper/ui/logo.png" width="145" height="38" alt="DEEPER" />
+          </h1>
+        )}
+        <div className="ore" aria-label={`Available ore: ${formatOre(ore)}`} title={formatOre(ore)}>
           <Icon name="ore" />
-          {formatOre(ore)}
+          {ore >= 1000000
+            ? ore.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 2 })
+            : formatOre(ore)}
         </div>
         {wide && (
-          <button type="button" aria-pressed={cinematic} onClick={() => setMode(!cinematic)}>
-            {cinematic ? 'Show HUD' : 'Cinematic mode'}
+          <button
+            type="button"
+            className="steel"
+            aria-label={cinematic ? 'Show HUD' : 'Cinematic mode'}
+            aria-pressed={cinematic}
+            onClick={() => setMode(!cinematic)}
+          >
+            <Icon name={cinematic ? 'show-hud' : 'cinematic-hide-hud'} />
+            {cinematic ? 'Show HUD' : 'Cinematic'}
           </button>
         )}
       </header>
 
-      <div className="notices">
-        {isSecondaryTab && (
-          <section
-            role="alert"
-            className="border-2 border-amber-500 bg-amber-50 p-3 text-xs space-y-2"
-          >
-            <div className="font-bold text-amber-900">Active in another tab</div>
-            <p className="text-amber-800">
-              Simulation and saving are paused in this tab to prevent duplicate earnings or
-              contributions.
-            </p>
-            <button
-              type="button"
-              onClick={handleTakeOverTab}
-              className="px-3 py-1.5 bg-neutral-900 text-white font-bold uppercase tracking-wider text-xs cursor-pointer"
-            >
-              Take Over Here
-            </button>
-          </section>
-        )}
+      {isSecondaryTab
+        ? tabStatus && (
+            <TabNotice status={tabStatus} saveError={saveError} onTakeOver={handleTakeOverTab} />
+          )
+        : showDig && (
+            <WelcomeBackBanner
+              summary={offlineSummary}
+              onDismiss={dismissOfflineSummary}
+              saveError={saveError}
+            />
+          )}
 
-        {saveError && (
-          <section
-            role="alert"
-            className="border border-amber-400 bg-amber-50 p-3 text-xs text-amber-900"
-          >
-            {saveError}
-          </section>
-        )}
-
-        {showDig && (
-          <WelcomeBackBanner summary={offlineSummary} onDismiss={dismissOfflineSummary} />
-        )}
-      </div>
-
-      <div className="layout">
-        {showDig && (
-          <DigTab
-            renderer={renderer}
-            cinematic={immersive}
-            profile={profile}
-            layer={layer}
-            connectionStatus={connectionStatus}
-            ore={ore}
-            pendingRawPower={pendingRawPower}
-            totalContributedMeters={totalContributedMeters}
-            stats={stats}
-            unresolvedSubmission={unresolvedSubmission}
-            syncState={syncState}
-            syncMessage={syncMessage}
-            isSyncing={isSyncing}
-            isSecondaryTab={isSecondaryTab}
-            nowMs={uiNowMs}
-            nextScheduledSyncAt={nextScheduledSyncAt}
-            manualCooldownUntil={manualCooldownUntil}
-            nextRetryAt={nextRetryAt}
-            recentActivity={recentActivity}
-            onDig={dig}
-            onSyncNow={() => triggerSync('manual')}
-          />
-        )}
+      <div className={showDig ? 'layout' : 'layout browsing'}>
+        <DigTab
+          active={showDig}
+          layer={layer}
+          nowMs={uiNowMs}
+          pendingRawPower={pendingRawPower}
+          connectionStatus={connectionStatus}
+          isSecondaryTab={isSecondaryTab}
+          sync={<SyncPanel {...syncProps} />}
+          renderer={renderer}
+          cinematic={immersive}
+          profile={profile}
+          ore={ore}
+          totalContributedMeters={totalContributedMeters}
+          stats={stats}
+          recentActivity={recentActivity}
+          onDig={dig}
+        />
 
         {showWorkshop && (
           <aside className="workshop panel" aria-label="Workshop">
@@ -566,6 +567,7 @@ export default function App() {
 
         {showWorld && (
           <WorldTab
+            sync={!wide && <SyncPanel {...syncProps} />}
             layer={layer}
             totalUniqueDiggers={totalUniqueDiggers}
             totalContributedMeters={totalContributedMeters}
