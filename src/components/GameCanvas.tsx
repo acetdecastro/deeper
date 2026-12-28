@@ -17,7 +17,9 @@ export function GameCanvas({
     const scene = mountRenderer(canvas.current!, () => useGameStore.getState().droneLevel);
     if (!scene) return;
     renderer.current = scene;
+    scene.activity(useGameStore.getState().recentActivity);
     const unsubscribe = useGameStore.subscribe((state, prev) => {
+      if (state.recentActivity !== prev.recentActivity) scene.activity(state.recentActivity);
       if (!prev.hydrated || state.isSecondaryTab) return;
       if (state.lastAcceptedSummary !== prev.lastAcceptedSummary) scene.feedback('sync');
       if (
@@ -27,6 +29,7 @@ export function GameCanvas({
       )
         scene.feedback('upgrade');
       if (
+        (prev.worldUpdatedAt !== null || state.lastAcceptedSummary !== prev.lastAcceptedSummary) &&
         state.confirmedGlobalDepthMeters !== prev.confirmedGlobalDepthMeters &&
         getLayerForDepth(state.confirmedGlobalDepthMeters).id !==
           getLayerForDepth(prev.confirmedGlobalDepthMeters).id

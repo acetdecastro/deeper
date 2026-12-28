@@ -66,6 +66,7 @@ export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
   document.addEventListener('visibilitychange', visibility);
   schedule();
   return {
+    activity: scene.activity,
     setCinematic(enabled: boolean) {
       cinematic = enabled;
       schedule();

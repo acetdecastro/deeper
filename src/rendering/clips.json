@@ -1,11 +1,1839 @@
 {
   "schemaVersion": 1,
+  "batch": "01C",
+  "version": "v01",
+  "status": "pending-approval",
+  "pathBase": "public/assets/deeper/characters",
+  "coordinates": "Top left, +y down. Bounds exclusive at right and bottom. Tool strikes land on the ground edge.",
   "clips": [
     {
-      "id": "pilot.idle", "file": "pilot.svg",
-      "frameWidth": 64, "frameHeight": 64, "frameCount": 4,
-      "frameDurationMs": [2200, 90, 130, 950], "loop": true,
-      "pivot": { "x": 32, "y": 58 }, "events": []
+      "id": "pilot.idle",
+      "file": "pilot/deeper-pilot-idle.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 4,
+      "frameDurationMs": [
+        160,
+        140,
+        160,
+        140
+      ],
+      "loop": true,
+      "pivot": {
+        "x": 32,
+        "y": 58
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ]
+      ]
+    },
+    {
+      "id": "pilot.blink",
+      "file": "pilot/deeper-pilot-blink.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 4,
+      "frameDurationMs": [
+        40,
+        60,
+        40,
+        30
+      ],
+      "loop": false,
+      "pivot": {
+        "x": 32,
+        "y": 58
+      },
+      "events": [],
+      "reducedMotionFrame": 3,
+      "attachments": [
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ]
+      ]
+    },
+    {
+      "id": "pilot.dig",
+      "file": "pilot/deeper-pilot-dig.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 5,
+      "frameDurationMs": [
+        33,
+        34,
+        33,
+        33,
+        34
+      ],
+      "loop": true,
+      "pivot": {
+        "x": 32,
+        "y": 58
+      },
+      "events": [
+        {
+          "frame": 1,
+          "name": "dig-contact"
+        }
+      ],
+      "reducedMotionFrame": 4,
+      "attachments": [
+        {
+          "leftHand": [
+            20,
+            49
+          ],
+          "rightHand": [
+            44,
+            49
+          ],
+          "headlamp": [
+            32,
+            13
+          ]
+        },
+        {
+          "leftHand": [
+            21,
+            51
+          ],
+          "rightHand": [
+            43,
+            51
+          ],
+          "headlamp": [
+            32,
+            14
+          ]
+        },
+        {
+          "leftHand": [
+            21,
+            50
+          ],
+          "rightHand": [
+            43,
+            50
+          ],
+          "headlamp": [
+            32,
+            14
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            13
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          9,
+          6,
+          55,
+          58
+        ],
+        [
+          9,
+          7,
+          55,
+          58
+        ],
+        [
+          9,
+          7,
+          55,
+          58
+        ],
+        [
+          9,
+          6,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ]
+      ]
+    },
+    {
+      "id": "pilot.celebrate",
+      "file": "pilot/deeper-pilot-celebrate.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 8,
+      "frameDurationMs": [
+        80,
+        110,
+        60,
+        200,
+        80,
+        160,
+        70,
+        140
+      ],
+      "loop": false,
+      "pivot": {
+        "x": 32,
+        "y": 58
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            21,
+            50
+          ],
+          "rightHand": [
+            43,
+            50
+          ],
+          "headlamp": [
+            32,
+            14
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            49
+          ],
+          "rightHand": [
+            44,
+            49
+          ],
+          "headlamp": [
+            32,
+            13
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            13
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            49
+          ],
+          "rightHand": [
+            44,
+            49
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            13
+          ]
+        },
+        {
+          "leftHand": [
+            20,
+            48
+          ],
+          "rightHand": [
+            44,
+            48
+          ],
+          "headlamp": [
+            32,
+            12
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          7,
+          55,
+          58
+        ],
+        [
+          9,
+          6,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          6,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ],
+        [
+          9,
+          6,
+          55,
+          58
+        ],
+        [
+          9,
+          5,
+          55,
+          58
+        ]
+      ]
+    },
+    {
+      "id": "miner.idle.32",
+      "file": "miners/deeper-miner-idle-32.png",
+      "frameWidth": 56,
+      "frameHeight": 48,
+      "frameCount": 6,
+      "frameDurationMs": [
+        450,
+        270,
+        220,
+        240,
+        110,
+        250
+      ],
+      "loop": true,
+      "pivot": {
+        "x": 34,
+        "y": 42
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "visibleBounds": [
+        [
+          23,
+          10,
+          45,
+          42
+        ],
+        [
+          23,
+          9,
+          45,
+          42
+        ],
+        [
+          24,
+          9,
+          46,
+          42
+        ],
+        [
+          24,
+          10,
+          46,
+          42
+        ],
+        [
+          23,
+          10,
+          45,
+          42
+        ],
+        [
+          23,
+          10,
+          45,
+          42
+        ]
+      ]
+    },
+    {
+      "id": "miner.mine.32",
+      "file": "miners/deeper-miner-mine-32.png",
+      "frameWidth": 56,
+      "frameHeight": 48,
+      "frameCount": 9,
+      "frameDurationMs": [
+        120,
+        110,
+        110,
+        100,
+        60,
+        60,
+        110,
+        90,
+        120
+      ],
+      "loop": true,
+      "pivot": {
+        "x": 34,
+        "y": 42
+      },
+      "events": [
+        {
+          "frame": 6,
+          "name": "pickaxe-impact",
+          "x": 13,
+          "y": 42
+        }
+      ],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {
+          "pickTip": [
+            10,
+            27
+          ],
+          "grip": [
+            20,
+            31
+          ],
+          "leftHand": [
+            20,
+            31
+          ]
+        },
+        {
+          "pickTip": [
+            10,
+            20
+          ],
+          "grip": [
+            19,
+            26
+          ],
+          "leftHand": [
+            19,
+            26
+          ]
+        },
+        {
+          "pickTip": [
+            11,
+            13
+          ],
+          "grip": [
+            18,
+            22
+          ],
+          "leftHand": [
+            18,
+            22
+          ]
+        },
+        {
+          "pickTip": [
+            12,
+            12
+          ],
+          "grip": [
+            18,
+            21
+          ],
+          "leftHand": [
+            18,
+            21
+          ]
+        },
+        {
+          "pickTip": [
+            9,
+            22
+          ],
+          "grip": [
+            20,
+            24
+          ],
+          "leftHand": [
+            20,
+            24
+          ]
+        },
+        {
+          "pickTip": [
+            10,
+            37
+          ],
+          "grip": [
+            19,
+            31
+          ],
+          "leftHand": [
+            19,
+            31
+          ]
+        },
+        {
+          "pickTip": [
+            13,
+            42
+          ],
+          "grip": [
+            20,
+            33
+          ],
+          "leftHand": [
+            20,
+            33
+          ]
+        },
+        {
+          "pickTip": [
+            12,
+            39
+          ],
+          "grip": [
+            20,
+            32
+          ],
+          "leftHand": [
+            20,
+            32
+          ]
+        },
+        {
+          "pickTip": [
+            9,
+            34
+          ],
+          "grip": [
+            20,
+            32
+          ],
+          "leftHand": [
+            20,
+            32
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          9,
+          10,
+          45,
+          42
+        ],
+        [
+          9,
+          9,
+          46,
+          42
+        ],
+        [
+          10,
+          9,
+          47,
+          42
+        ],
+        [
+          11,
+          8,
+          47,
+          42
+        ],
+        [
+          8,
+          10,
+          45,
+          42
+        ],
+        [
+          6,
+          11,
+          43,
+          42
+        ],
+        [
+          7,
+          11,
+          43,
+          42
+        ],
+        [
+          7,
+          11,
+          44,
+          42
+        ],
+        [
+          7,
+          10,
+          45,
+          42
+        ]
+      ]
+    },
+    {
+      "id": "miner.rest.32",
+      "file": "miners/deeper-miner-rest-32.png",
+      "frameWidth": 56,
+      "frameHeight": 48,
+      "frameCount": 7,
+      "frameDurationMs": [
+        180,
+        140,
+        440,
+        400,
+        380,
+        150,
+        190
+      ],
+      "loop": false,
+      "pivot": {
+        "x": 34,
+        "y": 42
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "visibleBounds": [
+        [
+          23,
+          10,
+          45,
+          42
+        ],
+        [
+          23,
+          10,
+          45,
+          42
+        ],
+        [
+          22,
+          11,
+          44,
+          42
+        ],
+        [
+          23,
+          11,
+          45,
+          42
+        ],
+        [
+          23,
+          10,
+          45,
+          42
+        ],
+        [
+          23,
+          11,
+          45,
+          42
+        ],
+        [
+          23,
+          10,
+          45,
+          42
+        ]
+      ]
+    },
+    {
+      "id": "miner.wave.32",
+      "file": "miners/deeper-miner-wave-32.png",
+      "frameWidth": 56,
+      "frameHeight": 48,
+      "frameCount": 8,
+      "frameDurationMs": [
+        100,
+        100,
+        120,
+        140,
+        140,
+        130,
+        100,
+        130
+      ],
+      "loop": false,
+      "pivot": {
+        "x": 34,
+        "y": 42
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {},
+        {
+          "leftHand": [
+            21,
+            30
+          ]
+        },
+        {
+          "leftHand": [
+            19,
+            25
+          ]
+        },
+        {
+          "leftHand": [
+            23,
+            23
+          ]
+        },
+        {
+          "leftHand": [
+            19,
+            24
+          ]
+        },
+        {
+          "leftHand": [
+            22,
+            23
+          ]
+        },
+        {
+          "leftHand": [
+            21,
+            28
+          ]
+        },
+        {}
+      ],
+      "visibleBounds": [
+        [
+          23,
+          10,
+          45,
+          42
+        ],
+        [
+          19,
+          10,
+          45,
+          42
+        ],
+        [
+          17,
+          9,
+          45,
+          42
+        ],
+        [
+          21,
+          9,
+          46,
+          42
+        ],
+        [
+          17,
+          9,
+          46,
+          42
+        ],
+        [
+          20,
+          9,
+          45,
+          42
+        ],
+        [
+          19,
+          10,
+          45,
+          42
+        ],
+        [
+          23,
+          10,
+          45,
+          42
+        ]
+      ]
+    },
+    {
+      "id": "miner.idle.48",
+      "file": "miners/deeper-miner-idle-48.png",
+      "frameWidth": 84,
+      "frameHeight": 72,
+      "frameCount": 6,
+      "frameDurationMs": [
+        450,
+        270,
+        220,
+        240,
+        110,
+        250
+      ],
+      "loop": true,
+      "pivot": {
+        "x": 51,
+        "y": 63
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "visibleBounds": [
+        [
+          34,
+          15,
+          68,
+          63
+        ],
+        [
+          34,
+          14,
+          68,
+          63
+        ],
+        [
+          35,
+          14,
+          69,
+          63
+        ],
+        [
+          35,
+          15,
+          69,
+          63
+        ],
+        [
+          34,
+          15,
+          68,
+          63
+        ],
+        [
+          34,
+          15,
+          68,
+          63
+        ]
+      ]
+    },
+    {
+      "id": "miner.mine.48",
+      "file": "miners/deeper-miner-mine-48.png",
+      "frameWidth": 84,
+      "frameHeight": 72,
+      "frameCount": 9,
+      "frameDurationMs": [
+        120,
+        110,
+        110,
+        100,
+        60,
+        60,
+        110,
+        90,
+        120
+      ],
+      "loop": true,
+      "pivot": {
+        "x": 51,
+        "y": 63
+      },
+      "events": [
+        {
+          "frame": 6,
+          "name": "pickaxe-impact",
+          "x": 19,
+          "y": 63
+        }
+      ],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {
+          "pickTip": [
+            15,
+            40
+          ],
+          "grip": [
+            30,
+            46
+          ],
+          "leftHand": [
+            30,
+            46
+          ]
+        },
+        {
+          "pickTip": [
+            15,
+            29
+          ],
+          "grip": [
+            28,
+            39
+          ],
+          "leftHand": [
+            28,
+            39
+          ]
+        },
+        {
+          "pickTip": [
+            17,
+            20
+          ],
+          "grip": [
+            27,
+            33
+          ],
+          "leftHand": [
+            27,
+            33
+          ]
+        },
+        {
+          "pickTip": [
+            19,
+            18
+          ],
+          "grip": [
+            27,
+            32
+          ],
+          "leftHand": [
+            27,
+            32
+          ]
+        },
+        {
+          "pickTip": [
+            14,
+            33
+          ],
+          "grip": [
+            30,
+            36
+          ],
+          "leftHand": [
+            30,
+            36
+          ]
+        },
+        {
+          "pickTip": [
+            14,
+            55
+          ],
+          "grip": [
+            28,
+            46
+          ],
+          "leftHand": [
+            28,
+            46
+          ]
+        },
+        {
+          "pickTip": [
+            19,
+            63
+          ],
+          "grip": [
+            30,
+            50
+          ],
+          "leftHand": [
+            30,
+            50
+          ]
+        },
+        {
+          "pickTip": [
+            18,
+            59
+          ],
+          "grip": [
+            30,
+            48
+          ],
+          "leftHand": [
+            30,
+            48
+          ]
+        },
+        {
+          "pickTip": [
+            14,
+            51
+          ],
+          "grip": [
+            30,
+            48
+          ],
+          "leftHand": [
+            30,
+            48
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          13,
+          15,
+          68,
+          63
+        ],
+        [
+          13,
+          14,
+          69,
+          63
+        ],
+        [
+          16,
+          14,
+          70,
+          63
+        ],
+        [
+          18,
+          13,
+          70,
+          63
+        ],
+        [
+          12,
+          15,
+          68,
+          63
+        ],
+        [
+          8,
+          16,
+          66,
+          63
+        ],
+        [
+          10,
+          16,
+          66,
+          63
+        ],
+        [
+          10,
+          16,
+          67,
+          63
+        ],
+        [
+          10,
+          15,
+          68,
+          63
+        ]
+      ]
+    },
+    {
+      "id": "miner.rest.48",
+      "file": "miners/deeper-miner-rest-48.png",
+      "frameWidth": 84,
+      "frameHeight": 72,
+      "frameCount": 7,
+      "frameDurationMs": [
+        180,
+        140,
+        440,
+        400,
+        380,
+        150,
+        190
+      ],
+      "loop": false,
+      "pivot": {
+        "x": 51,
+        "y": 63
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {},
+        {},
+        {},
+        {},
+        {},
+        {},
+        {}
+      ],
+      "visibleBounds": [
+        [
+          34,
+          15,
+          68,
+          63
+        ],
+        [
+          34,
+          15,
+          68,
+          63
+        ],
+        [
+          33,
+          16,
+          67,
+          63
+        ],
+        [
+          34,
+          16,
+          68,
+          63
+        ],
+        [
+          34,
+          15,
+          68,
+          63
+        ],
+        [
+          34,
+          16,
+          68,
+          63
+        ],
+        [
+          34,
+          15,
+          68,
+          63
+        ]
+      ]
+    },
+    {
+      "id": "miner.wave.48",
+      "file": "miners/deeper-miner-wave-48.png",
+      "frameWidth": 84,
+      "frameHeight": 72,
+      "frameCount": 8,
+      "frameDurationMs": [
+        100,
+        100,
+        120,
+        140,
+        140,
+        130,
+        100,
+        130
+      ],
+      "loop": false,
+      "pivot": {
+        "x": 51,
+        "y": 63
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {},
+        {
+          "leftHand": [
+            32,
+            45
+          ]
+        },
+        {
+          "leftHand": [
+            28,
+            38
+          ]
+        },
+        {
+          "leftHand": [
+            34,
+            34
+          ]
+        },
+        {
+          "leftHand": [
+            28,
+            36
+          ]
+        },
+        {
+          "leftHand": [
+            33,
+            34
+          ]
+        },
+        {
+          "leftHand": [
+            32,
+            42
+          ]
+        },
+        {}
+      ],
+      "visibleBounds": [
+        [
+          34,
+          15,
+          68,
+          63
+        ],
+        [
+          29,
+          15,
+          68,
+          63
+        ],
+        [
+          25,
+          14,
+          68,
+          63
+        ],
+        [
+          31,
+          14,
+          69,
+          63
+        ],
+        [
+          25,
+          14,
+          69,
+          63
+        ],
+        [
+          30,
+          14,
+          68,
+          63
+        ],
+        [
+          29,
+          15,
+          68,
+          63
+        ],
+        [
+          34,
+          15,
+          68,
+          63
+        ]
+      ]
+    },
+    {
+      "id": "sleeper.breathe",
+      "file": "sleeper/deeper-sleeper-breathe.png",
+      "frameWidth": 104,
+      "frameHeight": 96,
+      "frameCount": 6,
+      "frameDurationMs": [
+        430,
+        310,
+        320,
+        380,
+        340,
+        300
+      ],
+      "loop": true,
+      "pivot": {
+        "x": 54,
+        "y": 89
+      },
+      "events": [],
+      "reducedMotionFrame": 0,
+      "attachments": [
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          12,
+          11,
+          87,
+          89
+        ],
+        [
+          12,
+          10,
+          87,
+          89
+        ],
+        [
+          12,
+          9,
+          87,
+          89
+        ],
+        [
+          12,
+          9,
+          87,
+          89
+        ],
+        [
+          12,
+          10,
+          87,
+          89
+        ],
+        [
+          12,
+          11,
+          87,
+          89
+        ]
+      ]
+    },
+    {
+      "id": "sleeper.wake",
+      "file": "sleeper/deeper-sleeper-wake.png",
+      "frameWidth": 104,
+      "frameHeight": 96,
+      "frameCount": 9,
+      "frameDurationMs": [
+        170,
+        130,
+        100,
+        90,
+        110,
+        90,
+        110,
+        90,
+        320
+      ],
+      "loop": false,
+      "pivot": {
+        "x": 54,
+        "y": 89
+      },
+      "events": [],
+      "reducedMotionFrame": 8,
+      "attachments": [
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        },
+        {
+          "leftSole": [
+            51,
+            89
+          ],
+          "rightSole": [
+            78,
+            87
+          ],
+          "seat": [
+            54,
+            86
+          ]
+        }
+      ],
+      "visibleBounds": [
+        [
+          12,
+          11,
+          87,
+          89
+        ],
+        [
+          12,
+          12,
+          87,
+          89
+        ],
+        [
+          12,
+          11,
+          87,
+          89
+        ],
+        [
+          13,
+          10,
+          87,
+          89
+        ],
+        [
+          15,
+          8,
+          87,
+          89
+        ],
+        [
+          18,
+          7,
+          87,
+          89
+        ],
+        [
+          20,
+          6,
+          87,
+          89
+        ],
+        [
+          19,
+          8,
+          87,
+          89
+        ],
+        [
+          19,
+          9,
+          87,
+          89
+        ]
+      ]
     }
   ]
 }

@@ -193,6 +193,7 @@ try {
   assert.equal(after.playerUid, a.localId);
   assert.equal(after.droneLevel, 1);
   assert(after.ore >= before.ore + 90);
+  await reopened.locator('img[src$="deeper-sleeper-breathe.png"]').waitFor();
   await shot(reopened, 'offline');
   assert.deepEqual(errors, []);
   console.log('Community, upgrades, passive progression, saved identity and offline earnings passed');

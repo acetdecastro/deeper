@@ -7,6 +7,7 @@ import { mountRenderer } from '../src/rendering/renderer';
 const pilot = clips.get('pilot.idle')!;
 const clip = {
   ...pilot,
+  attachments: undefined, visibleBounds: undefined,
   frameCount: 3,
   frameDurationMs: [50, 150, 100],
   events: [{ frame: 1, name: 'blink' }],
@@ -75,9 +76,10 @@ it('tolerates failed decodes and caches each URL across remounts', async () => {
   );
   const invalidate = vi.fn();
   const art = loadArt(invalidate);
-  loadArt(invalidate);
+  art.miners(32);
+  loadArt(invalidate).miners(32);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(decode).toHaveBeenCalledTimes(rig.layers.length + clips.size);
+  expect(decode).toHaveBeenCalledTimes(rig.layers.length + 8);
   expect(art.size).toBe(0);
   expect(invalidate).not.toHaveBeenCalled();
 });

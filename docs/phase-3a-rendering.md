@@ -75,42 +75,51 @@ Keep only optimized game exports in `public/assets/deeper/`. Use
 layers, `environments/` for cave planes, `ui/` for interface art and
 `effects/` for effect sheets as they arrive. Keep guides, sources, ZIPs
 and review images outside the game. The registry in `src/rendering/assets.ts`
-imports the two JSON manifests at build time. Use plain filenames.
-The loader caches decode promises per local URL. Bad or missing strips
-fall back to simple shapes. Missing optional layers are skipped.
+imports the two JSON manifests at build time. Paths are relative to the
+asset family. Only safe, nonempty segments are accepted. The loader encodes
+each segment and caches decode promises by local URL. Missing strips use
+the idle pose where available, otherwise that character is skipped.
 
-## Batch 01C
+## Batch 01C integration (Phase 3B.1)
 
-1. Copy the approved transparent horizontal strips into `characters/`.
-   Each frame includes the full untrimmed 64 × 64 rectangle. Do not bake
-   cockpit glass, lighting, controls or an alignment guide into the pilot.
-2. Replace the fixture entry in `src/rendering/clips.json`. Set file,
-   frame count and durations from the export. Add `pilot.dig` for the
-   effort pose. Include blink frames in idle if supplied as part of idle.
-   The idle strip is also the temporary companion. Keep the shared 32 × 32
-   leaderboard avatar independent of the sheets.
+The checked-in PNGs and manifest are sufficient to build the game.
+To reproduce the import, install unzip and run the following after npm ci.
 
-```json
-{
-  "schemaVersion": 1,
-  "clips": [{
-    "id": "pilot.idle", "file": "deeper-pilot-idle.png",
-    "frameWidth": 64, "frameHeight": 64, "frameCount": 4,
-    "frameDurationMs": [150, 150, 150, 150], "loop": true,
-    "pivot": { "x": 32, "y": 58 }, "events": []
-  }]
-}
+```sh
+node --import tsx scripts/import-characters.ts /path/to/deeper-batch-01c-character-animations-v01-runtime.zip
+npm test
 ```
 
-3. Supply one positive duration per frame. The player selects by elapsed
-   milliseconds. A one-shot holds its last frame and reports completion.
-   Reduced motion selects frame zero. Optional events use zero-based
-   `{ "frame": 1, "name": "blink" }`. Call eventsBetween(previous, now)
-   for presentation cues. It excludes the previous boundary and coalesces
-   missed cycles. Start at -1 to include frame zero. Never use a cue to dig.
-4. Confirm the image width equals frame width times frame count. Verify
-   idle, effort, sustained holds and reduced motion. Remove replaced fixtures
-   only when no manifest refers to them.
+The importer pins the v01 ZIP SHA-256, reads only the manifest and referenced
+strips, validates paths and dimensions, and writes unmodified PNG bytes.
+It normalizes the archive paths into pilot, miners and sleeper directories
+and retains the exported per-frame metadata in src/rendering/clips.json.
+For a later export, verify provenance and review schema and timing changes
+before changing the pin. Tests check all 14 strips (96 frames), the shared
+avatar, attachment data, event timing and reduced-motion frames.
+
+- The rig owns the cockpit anchor. Draw the external 64 × 64 pilot between
+  chassis and controls, keeping pivot (32, 58). Pilot idle takes 600 ms.
+  Blinks start on idle seams. Positive store results schedule one 167 ms
+  dig cycle plus at most one pending cycle. The 33 ms contact starts
+  recoil and sparks. An upgrade or layer transition queues a single
+  900 ms celebration after recovery. A successful mobile purchase defers
+  its celebration until Dig opens. Visual events cannot award ore.
+- Each ledge uses a dedicated 32 or 48 px miner at integer backing scale.
+  Both sizes share frame timing. Keep the feet on the ledge by anchoring
+  at (34, 42) or (51, 63). Reflect edge coordinates as width minus x.
+  The pick strike at 560 ms only emits particles. Rates and phases are
+  independent. Labels identify recent contributors from the existing
+  activity snapshot and make no online claim. Hide them when space is
+  tight or Cinematic Mode is active.
+- The banner loads the 104 × 96 sleeper on demand. Native stepped keyframes
+  show breathing and waking independently of the Canvas clock. Dismiss
+  clears the summary immediately. Wake finishes in a noninteractive overlay
+  and can be interrupted safely. Reduced motion selects each exported
+  reducedMotionFrame, including the final seated pose on dismissal.
+- The animation player samples cumulative durations. Events use the
+  half-open interval (previous, current] and coalesce skipped cycles.
+  The shared renderer retains actor state through HUD mode switches.
 
 ## Batch 02B
 
@@ -136,6 +145,10 @@ fall back to simple shapes. Missing optional layers are skipped.
    (64, 32). Keep the 46 × 53 visible silhouette clear. Check the glove
    targets (20, 48) and (44, 48) in idle, (21, 51) and (43, 51) in effort,
    relative to the pilot origin. Put glass, grips and sill in front.
+   The temporary controls follow these hand targets at rest and contact.
+   In the 710 × 934 study the illustrated sticks sit roughly 40 source
+   pixels too far outward per side at the proposed 3× placement. Adjust
+   the replacement grips and verify glass and sill clearance during 3B.2.
 3. Use layer ID `rig.bit` for the replacement spiral. A decoded bit
    suppresses the procedural fallback. For a horizontal animated part, add
    a matching `rig.*` clip ID and filename to clips.json. Use the same ID in

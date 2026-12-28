@@ -41,6 +41,7 @@ export function cavern(view: Viewport) {
   const { w, h, scale } = view;
   const span = Math.min(view.visible / scale / 2, 234);
   const ledge = Math.round(span * 0.82);
+  const edge = ledge - Math.ceil(Math.max(31,24/scale));
   let seed = 7;
   function random(n: number) {
     seed = (seed * 16807) % 2147483647;
@@ -194,7 +195,7 @@ export function cavern(view: Viewport) {
     polygon(
       near,
       '#11142e',
-      ledge - 21,
+      edge,
       -147,
       width,
       -147,
@@ -207,9 +208,9 @@ export function cavern(view: Viewport) {
       ledge - 9,
       -102,
     );
-    for (let x = ledge - 5; x < width; x += 17) rock(x, -134, 18);
+    for (let x = edge + 16; x < width; x += 17) rock(x, -134, 18);
     near.fillStyle = '#85719d';
-    near.fillRect(ledge - 21, -148, width, 3);
+    near.fillRect(edge, -148, width, 3);
     for (let x = 0; x < width + 25; x += 11) {
       const y = -Math.min(x, span) * 0.49;
       if (x === 110 || x === 154 || (x % 110 === 0 && x > 190))

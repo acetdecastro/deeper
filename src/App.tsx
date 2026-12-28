@@ -1,3 +1,4 @@
+import type { Renderer } from './components/GameCanvas';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { BottomNav, type AppTab } from './components/BottomNav';
@@ -438,6 +439,14 @@ export default function App() {
   }, [loadActivity]);
 
   const showDig = wide || activeTab === 'dig';
+  const renderer = useRef<Renderer>(undefined);
+  const celebrateOnReturn = useRef(false);
+  useEffect(() => {
+    if (showDig && celebrateOnReturn.current) {
+      renderer.current?.feedback('upgrade');
+      celebrateOnReturn.current = false;
+    }
+  }, [showDig]);
   const showWorld = wide || activeTab === 'world';
   const showWorkshop = wide || activeTab === 'workshop';
 
@@ -510,7 +519,7 @@ export default function App() {
           </section>
         )}
 
-        {showDig && offlineSummary && (
+        {showDig && (
           <WelcomeBackBanner summary={offlineSummary} onDismiss={dismissOfflineSummary} />
         )}
       </div>
@@ -518,6 +527,7 @@ export default function App() {
       <div className="layout">
         {showDig && (
           <DigTab
+            renderer={renderer}
             cinematic={immersive}
             profile={profile}
             layer={layer}
@@ -547,7 +557,9 @@ export default function App() {
               ore={ore}
               levels={levels}
               disabled={isSecondaryTab}
-              onPurchase={purchaseUpgrade}
+              onPurchase={(id) => {
+                if (purchaseUpgrade(id) && !showDig) celebrateOnReturn.current = true;
+              }}
             />
           </aside>
         )}
