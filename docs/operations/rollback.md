@@ -1,14 +1,19 @@
 # DEEPER — Production Rollback Runbook
 
-This runbook explains how to safely restore a previous healthy DEEPER release on **Google Cloud Starter Tier** without assuming unsupported Cloud Run features or performing destructive database actions.
+This runbook explains how to safely restore a previous healthy DEEPER release on **Google Cloud Starter Tier** without assuming unsupported Cloud Run features, overwriting existing environment variables, or performing destructive database actions.
 
 ---
 
-## 1. Identify the Previous Healthy Revision & Traffic Allocation
+## 1. Identify the Previous Healthy Revision, Traffic Allocation & Env Baseline
 
-Inspect the active service traffic and list recent Cloud Run revisions:
+Inspect the active service traffic, list recent Cloud Run revisions, and record existing environment variable **names** (never print values):
 
 ```bash
+CURRENT_REV="$(gcloud run services describe deeper \
+  --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
+  --region="asia-east1" \
+  --format="value(status.latestReadyRevisionName)" --quiet)"
+
 gcloud run services describe deeper \
   --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
   --region="asia-east1" \
@@ -19,6 +24,11 @@ gcloud run revisions list \
   --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
   --region="asia-east1" --limit=10 \
   --format="table(metadata.name,status.conditions[0].status,metadata.creationTimestamp)" --quiet
+
+gcloud run revisions describe "$CURRENT_REV" \
+  --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
+  --region="asia-east1" \
+  --format="json(spec.containers[0].env[].name)" --quiet
 ```
 
 ---
@@ -26,8 +36,8 @@ gcloud run revisions list \
 ## 2. Starter Tier Constraint on Cloud Run Traffic Splitting
 
 > [!IMPORTANT]
-> Google Cloud Starter Tier enforces `customConstraints/custom.disallowCloudRunTrafficSplitting`.
-> - Partial traffic splits (e.g., 90/10 canary rollouts), revision tags, and `--no-traffic` deployments are **not supported** on Starter Tier.
+> The project enforces `customConstraints/custom.disallowCloudRunTrafficSplitting`.
+> - Partial traffic splits (e.g., 90/10 canary rollouts), revision tags, and `--no-traffic` deployments are **not supported**.
 > - Do not attempt multi-revision percentage splits.
 
 ---
@@ -35,13 +45,19 @@ gcloud run revisions list \
 ## 3. Supported Rollback Procedures
 
 ### Option A — Redeploy the Previous Known-Good Git Commit (Recommended, Always Supported)
-Because Starter Tier enforces single-revision 100% traffic and `--no-build --run-upload` deploys complete in ~30 seconds, redeploying the previous verified Git commit SHA from a clean detached worktree is the most reliable Starter Tier rollback path:
+
+Because Starter Tier enforces single-revision 100% traffic and `--no-build --run-upload` deploys complete in ~30 seconds, redeploying the previous verified Git commit SHA from a unique detached worktree is the most reliable rollback path.
+
+> [!IMPORTANT]
+> **Omit `--set-env-vars`** during application rollbacks so Cloud Run preserves all existing production environment variables. Only use `--update-env-vars="KEY=VALUE"` if an explicit configuration change is also authorized.
 
 ```bash
-PREVIOUS_SHA="<PREVIOUS_GOOD_COMMIT_SHA>"
-WORKTREE="/tmp/deeper-rollback-${PREVIOUS_SHA:0:7}"
+PREVIOUS_SHA="<EXACT_PREVIOUS_GOOD_40_CHAR_SHA>"
+WORKTREE="$(mktemp -d "${TMPDIR:-/tmp}/deeper-rollback.XXXXXX")"
 git worktree add --detach "$WORKTREE" "$PREVIOUS_SHA"
 cp .env.local "$WORKTREE/.env.local"
+
+bash ops/release/preflight.sh --dir "$WORKTREE" --expected-commit "$PREVIOUS_SHA"
 npm --prefix "$WORKTREE" ci --no-audit --no-fund
 npm --prefix "$WORKTREE" run build
 rm -f "$WORKTREE/.env.local"
@@ -49,22 +65,25 @@ npm --prefix "$WORKTREE" prune --omit=dev
 bash ops/release/verify-package.sh --dir "$WORKTREE"
 
 (
-  cd "$WORKTREE"
+  cd "$WORKTREE" || exit 1
+  pwd
+  test -f dist/server/index.js && test -f dist/client/index.html || exit 1
   CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy deeper \
     --project="enhanced-coil-54flp" \
     --billing-project="enhanced-coil-54flp" \
     --source . --no-build --base-image=nodejs22 --run-upload \
     --region=asia-east1 --allow-unauthenticated \
     --max=1 --no-cpu-boost \
-    --set-env-vars="FIREBASE_PROJECT_ID=enhanced-coil-54flp,SQL_CONNECT_LOCATION=asia-southeast1,SQL_CONNECT_SERVICE_ID=deeper,MAX_DIG_RAW_POWER=1000000,MAX_DIG_BATCH_METERS=10000" \
     --labels=managed-by=antigravity --quiet
 )
 
 git worktree remove --force "$WORKTREE"
+rmdir "$WORKTREE" 2>/dev/null || true
 ```
 
 ### Option B — 100% Traffic Shift to Previous Healthy Revision (If Permitted)
-If you need to test routing 100% traffic directly back to a previously deployed revision `<PREV_REV>` (note: if Starter Tier's org policy rejects `update-traffic`, immediately fall back to Option A):
+
+If you need to route `100%` traffic directly back to a previously deployed healthy revision `<PREV_REV>` without re-uploading (if the project's org policy rejects `update-traffic`, immediately fall back to Option A):
 
 ```bash
 gcloud run services update-traffic deeper \
@@ -76,15 +95,40 @@ gcloud run services update-traffic deeper \
 ---
 
 ## 4. Validate Recovery
-1. Run the read-only smoke test:
+
+1. Verify active revision, `100%` traffic allocation, and preserved environment variable names:
+   ```bash
+   ACTIVE_REV="$(gcloud run services describe deeper \
+     --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
+     --region="asia-east1" \
+     --format="value(status.latestReadyRevisionName)" --quiet)"
+
+   gcloud run services describe deeper \
+     --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
+     --region="asia-east1" \
+     --format="json(status.latestReadyRevisionName,status.traffic,status.conditions)" --quiet
+
+   gcloud run revisions describe "$ACTIVE_REV" \
+     --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
+     --region="asia-east1" \
+     --format="json(spec.containers[0].env[].name)" --quiet
+   ```
+2. Run the read-only production smoke test:
    ```bash
    bash ops/release/smoke-test.sh https://deeper.cloud.run
    ```
-2. Verify `deeper.cloud.run` loads cleanly in a browser and check Cloud Run logs for `severity>=WARNING`.
+3. Inspect revision-scoped logs for errors or warnings:
+   ```bash
+   gcloud logging read \
+     "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"deeper\" AND resource.labels.revision_name=\"${ACTIVE_REV}\" AND severity>=WARNING" \
+     --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
+     --limit=20 --format="value(timestamp,severity,textPayload)" --quiet
+   ```
 
 ---
 
 ## 5. Application Rollback vs. Database Rollback
+
 - **Application code (Cloud Run)** is stateless and safely reversible via Option A or Option B.
 - **PostgreSQL migrations (`sql/migrations/`)** in Firebase SQL Connect are **immutable and forward-only**:
   - Never edit, rename, or delete applied migration files.

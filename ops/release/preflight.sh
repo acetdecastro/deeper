@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DEEPER — Read-Only Release Preflight Validation
+# DEEPER — Read-Only Release Preflight Validation (macOS & Linux portable)
 # Never enables billing, APIs, or services and never prints secret values.
 set -euo pipefail
 
@@ -18,10 +18,10 @@ Usage: ops/release/preflight.sh [options]
 Options:
   --dir <path>              Repository directory to inspect (default: .)
   --expected-commit <sha>   Required HEAD commit SHA (prefix or full 40-char)
-  --project <project-id>    Expected GCP project (default: enhanced-coil-54flp)
+  --project <project-id>    Expected GCP/Firebase project (default: enhanced-coil-54flp)
   --service <service-name>  Expected Cloud Run service (default: deeper)
   --region <region>         Expected Cloud Run region (default: asia-east1)
-  --skip-gcloud             Skip live gcloud project/service checks (offline fixture mode)
+  --skip-gcloud             Offline fixture mode: skip live gcloud project/service checks
   -h, --help                Show this help
 EOF
 }
@@ -42,12 +42,61 @@ done
 FAILURES=0
 pass() { printf '[PASS] %s\n' "$1"; }
 fail() { printf '[FAIL] %s\n' "$1" >&2; FAILURES=$((FAILURES + 1)); }
-warn() { printf '[WARN] %s\n' "$1"; }
+
+# Normalize GitHub remote URLs to "owner/repo" without ever echoing credentials.
+normalize_github_repo() {
+  local raw="$1"
+  local cleaned=""
+  case "$raw" in
+    git@github.com:*)
+      cleaned="${raw#git@github.com:}"
+      ;;
+    ssh://git@github.com/*)
+      cleaned="${raw#ssh://git@github.com/}"
+      ;;
+    https://*@github.com/*)
+      cleaned="${raw#*@github.com/}"
+      ;;
+    https://github.com/*)
+      cleaned="${raw#https://github.com/}"
+      ;;
+    http://*@github.com/*)
+      cleaned="${raw#*@github.com/}"
+      ;;
+    http://github.com/*)
+      cleaned="${raw#http://github.com/}"
+      ;;
+    *)
+      printf ''
+      return 0
+      ;;
+  esac
+  cleaned="${cleaned%.git}"
+  cleaned="${cleaned%/}"
+  printf '%s' "$cleaned"
+}
+
+read_env_key_from_file() {
+  local file="$1"
+  local key="$2"
+  if [[ ! -f "$file" ]]; then
+    return 0
+  fi
+  awk -F= -v k="$key" '
+    $0 ~ "^[[:space:]]*" k "=" {
+      sub("^[[:space:]]*" k "=", "", $0)
+      sub(/\r$/, "", $0)
+      gsub(/^["'\'']|["'\'']$/, "", $0)
+      val = $0
+    }
+    END { printf "%s", val }
+  ' "$file"
+}
 
 echo "=== DEEPER Release Preflight (read-only) ==="
 
 # 1. Required CLI tools
-for tool in git node npm curl jq tar; do
+for tool in git node npm curl jq tar awk; do
   if command -v "$tool" >/dev/null 2>&1; then
     pass "Tool available: $tool"
   else
@@ -63,15 +112,16 @@ if [[ "$SKIP_GCLOUD" -eq 0 ]]; then
   fi
 fi
 
-# 2. Git repository & clean working tree
+# 2. Git repository identity, clean working tree, and expected commit
 if [[ ! -d "$REPO_DIR" ]] || ! git -C "$REPO_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   fail "Not a Git repository: $REPO_DIR"
 else
-  REMOTE_URL="$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null || true)"
-  if [[ "$REMOTE_URL" == *"$EXPECTED_REPO"* ]]; then
-    pass "Git origin matches $EXPECTED_REPO"
+  REMOTE_RAW="$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null || true)"
+  NORMALIZED_REPO="$(normalize_github_repo "$REMOTE_RAW")"
+  if [[ "$NORMALIZED_REPO" == "$EXPECTED_REPO" ]]; then
+    pass "Git origin matches exact repository ($EXPECTED_REPO)"
   else
-    fail "Git origin ($REMOTE_URL) does not match expected $EXPECTED_REPO"
+    fail "Git origin does not match expected GitHub repository ($EXPECTED_REPO)"
   fi
 
   DIRTY="$(git -C "$REPO_DIR" status --porcelain)"
@@ -93,50 +143,87 @@ else
   fi
 fi
 
-# 3. Check for accidental emulator or local DB flags in environment or .env.local
+# 3. Check for accidental emulator or local DB flags in active shell environment
 FORBIDDEN_VARS=(
   "VITE_USE_FIREBASE_EMULATOR"
   "FIREBASE_AUTH_EMULATOR_HOST"
   "USE_LOCAL_DATABASE"
   "POSTGREST_URL"
 )
+ENV_FORBIDDEN_HIT=0
 for var in "${FORBIDDEN_VARS[@]}"; do
   val="${!var:-}"
   if [[ -n "$val" ]]; then
     fail "Forbidden local/emulator environment variable is set: $var"
+    ENV_FORBIDDEN_HIT=1
   fi
 done
-pass "No forbidden emulator/local DB flags in active shell environment"
-
-ENV_FILE="$REPO_DIR/.env.local"
-if [[ -f "$ENV_FILE" ]]; then
-  REQUIRED_VITE_KEYS=(
-    "VITE_FIREBASE_API_KEY"
-    "VITE_FIREBASE_AUTH_DOMAIN"
-    "VITE_FIREBASE_PROJECT_ID"
-    "VITE_FIREBASE_STORAGE_BUCKET"
-    "VITE_FIREBASE_MESSAGING_SENDER_ID"
-    "VITE_FIREBASE_APP_ID"
-  )
-  for key in "${REQUIRED_VITE_KEYS[@]}"; do
-    if grep -qE "^${key}=.+" "$ENV_FILE"; then
-      pass "Production web config key present in .env.local: $key"
-    else
-      fail "Missing or empty key in .env.local: $key"
-    fi
-  done
-
-  if grep -qE '^(VITE_USE_FIREBASE_EMULATOR|FIREBASE_AUTH_EMULATOR_HOST|USE_LOCAL_DATABASE|POSTGREST_URL)=' "$ENV_FILE"; then
-    fail ".env.local contains forbidden emulator/local DB keys"
-  fi
-  if grep -qE 'demo-deeper|127\.0\.0\.1:9099|localhost:9099' "$ENV_FILE"; then
-    fail ".env.local contains demo/emulator values"
-  fi
-else
-  warn ".env.local not present in $REPO_DIR (ensure VITE_FIREBASE_* are provided at Vite build time)"
+if [[ "$ENV_FORBIDDEN_HIT" -eq 0 ]]; then
+  pass "No forbidden emulator/local DB flags in active shell environment"
 fi
 
-# 4. Required workspace config files
+# 4. Require production Firebase web config (from .env.local or exported env)
+ENV_FILE="$REPO_DIR/.env.local"
+if [[ -f "$ENV_FILE" ]]; then
+  if grep -qE '^[[:space:]]*(VITE_USE_FIREBASE_EMULATOR|FIREBASE_AUTH_EMULATOR_HOST|USE_LOCAL_DATABASE|POSTGREST_URL)=' "$ENV_FILE"; then
+    fail ".env.local contains forbidden emulator/local DB keys"
+  fi
+  if grep -qE 'demo-|127\.0\.0\.1:9099|localhost:9099' "$ENV_FILE"; then
+    fail ".env.local contains demo/emulator values"
+  fi
+fi
+
+REQUIRED_VITE_KEYS=(
+  "VITE_FIREBASE_API_KEY"
+  "VITE_FIREBASE_AUTH_DOMAIN"
+  "VITE_FIREBASE_PROJECT_ID"
+  "VITE_FIREBASE_STORAGE_BUCKET"
+  "VITE_FIREBASE_MESSAGING_SENDER_ID"
+  "VITE_FIREBASE_APP_ID"
+)
+
+MISSING_CONFIG=0
+RESOLVED_FB_PROJECT=""
+for key in "${REQUIRED_VITE_KEYS[@]}"; do
+  val="${!key:-}"
+  if [[ -z "$val" && -f "$ENV_FILE" ]]; then
+    val="$(read_env_key_from_file "$ENV_FILE" "$key")"
+  fi
+  if [[ -z "$val" ]]; then
+    fail "Missing required production Firebase build config key: $key"
+    MISSING_CONFIG=1
+  else
+    if [[ "$val" == demo-* || "$val" == *"demo-deeper"* || "$val" == *"127.0.0.1:9099"* ]]; then
+      fail "Production Firebase build config key $key contains demo/emulator value"
+      MISSING_CONFIG=1
+    fi
+    if [[ "$key" == "VITE_FIREBASE_PROJECT_ID" ]]; then
+      RESOLVED_FB_PROJECT="$val"
+    fi
+  fi
+done
+
+if [[ "$MISSING_CONFIG" -eq 0 ]]; then
+  pass "All 6 required VITE_FIREBASE_* build configuration keys are present and non-empty"
+fi
+
+if [[ -n "$RESOLVED_FB_PROJECT" ]]; then
+  if [[ "$RESOLVED_FB_PROJECT" == "$EXPECTED_PROJECT" ]]; then
+    pass "VITE_FIREBASE_PROJECT_ID matches expected project ($EXPECTED_PROJECT)"
+  else
+    fail "VITE_FIREBASE_PROJECT_ID does not match expected project ($EXPECTED_PROJECT)"
+  fi
+fi
+
+if [[ -n "${FIREBASE_PROJECT_ID:-}" ]]; then
+  if [[ "${FIREBASE_PROJECT_ID}" == "$EXPECTED_PROJECT" ]]; then
+    pass "FIREBASE_PROJECT_ID matches expected project ($EXPECTED_PROJECT)"
+  else
+    fail "FIREBASE_PROJECT_ID does not match expected project ($EXPECTED_PROJECT)"
+  fi
+fi
+
+# 5. Required workspace config files
 for req in package.json package-lock.json .gcloudignore; do
   if [[ -f "$REPO_DIR/$req" ]]; then
     pass "Required file present: $req"
@@ -145,13 +232,13 @@ for req in package.json package-lock.json .gcloudignore; do
   fi
 done
 
-# 5. Live gcloud Starter Tier, project, and Cloud Run service checks (read-only)
+# 6. Live gcloud Starter Tier, project, and Cloud Run service checks (read-only)
 if [[ "$SKIP_GCLOUD" -eq 0 ]] && command -v gcloud >/dev/null 2>&1; then
   ACTIVE_PROJECT="$(gcloud config get project --quiet 2>/dev/null || true)"
   if [[ "$ACTIVE_PROJECT" == "$EXPECTED_PROJECT" ]]; then
     pass "Active gcloud project matches $EXPECTED_PROJECT"
   else
-    fail "Active gcloud project ($ACTIVE_PROJECT) does not match expected $EXPECTED_PROJECT"
+    fail "Active gcloud project does not match expected $EXPECTED_PROJECT"
   fi
 
   ST_TAG="$(gcloud resource-manager tags bindings list \
