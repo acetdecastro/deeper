@@ -242,7 +242,7 @@ export function calculateSyncBatchRawPower(
 
 /**
  * Applies a server-confirmed rawPower contribution.
- * Deducts ONLY acceptedRawPower (preserving unconsumed remainder, fractional
+ * Retires accepted and permanently rejected power (preserving unconsumed remainder, fractional
  * raw power, and newly earned power during the in-flight request) and adds
  * acceptedDeltaMeters to lifetime confirmed contribution.
  */
@@ -251,6 +251,7 @@ export function applyRawPowerSyncConfirmation(
   acceptedRawPower: number,
   acceptedDeltaMeters: number,
   authoritativeGlobalDepthMeters: number,
+  rejectedRawPower = 0,
 ): PlayerProgressState {
   const safeAcceptedPower =
     Number.isFinite(acceptedRawPower) && acceptedRawPower > 0
@@ -266,7 +267,7 @@ export function applyRawPowerSyncConfirmation(
     ...state,
     pendingRawPower: subtractFixedNonNegative(
       state.pendingRawPower,
-      safeAcceptedPower,
+      safeAcceptedPower + rejectedRawPower,
     ),
     totalContributedMeters: state.totalContributedMeters + safeAcceptedMeters,
     confirmedGlobalDepthMeters: Math.max(

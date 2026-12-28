@@ -201,6 +201,7 @@ app.post('/api/dig', async (c) => {
       ok: true,
       submissionId: payload.submissionId,
       acceptedRawPower: result.acceptedRawPower,
+      rejectedRawPower: result.rejectedRawPower,
       acceptedDeltaMeters: result.acceptedDeltaMeters,
       alreadyApplied: result.alreadyApplied,
       world: result.world,
