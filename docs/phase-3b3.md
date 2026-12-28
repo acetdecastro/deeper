@@ -72,23 +72,49 @@ pending cycle. A repeat arriving just after a frame boundary retains the elapsed
 remainder up to the 33 ms contact. Contact is a single output from `advance` for the
 current frame. There is no audio or deferred event list.
 
-- Idle holds frame zero, lit lamps and no glow, with normal pilot blink and cave animation.
+- Initial idle uses drill cell zero, lit lamps and no glow, with normal pilot blink and
+  cave animation. After an ordinary release the drill holds its natural stopping angle.
 - A tap spins at 18 fps. Recoil reaches +6 at contact, +4 at 83 ms, −2 at 125 ms
   and rest at 167 ms. The peak overlay alpha is 0.32.
 - Repeated accepted actions use the loop at 16 fps. At 0, 33, 95 and 140 ms the
   offsets are +2, +6, +4 and +2. Glow peaks at 0.30. The bit keeps fractional phase.
 - Release takes 400 ms after the stroke. The hold recovers through +2, −2 and 0
-  at 0, 80 and 160 ms. A tap has already rebounded. Spin integrates the authored
-  16/10/6/3/0 rate curve. Its integral alone cannot stop at cell zero from every phase.
-  The idle path distributes the remaining forward travel over that interval, so the
-  effective frame rate during braking varies with release phase. With a drone the rate
-  bottoms out at 6 fps instead. A new accepted dig interrupts recovery.
+  at 0, 80 and 160 ms. A tap has already rebounded.
 - Passive operation uses 6 fps, stationary treads, 0.12 glow and a 600 ms cycle
   from 0 to +2 and back. A small spark burst at compression replaces the manual strike.
 - Reduced motion fixes the canonical seated pose with default lit lamps, no glow,
   recoil, shake or sparks. Ore and accessible feedback still work. Hiding the page
   suspends RAF and returning starts with zero elapsed time. Resizing or toggling
   Cinematic leaves the clock alive.
+
+### Phase 3B.3.1 · Natural deceleration
+
+The bit follows a linear ramp between each pair of authored rates. At 0, 100,
+200, 300 and 400 ms the rates are 16, 10, 6, 3 and 0 sprite cells per second.
+For each elapsed interval, add the difference between the two cumulative integrals
+to the fractional phase, wrapping forward modulo 12. A new accepted stroke interrupts
+braking immediately and continues from that phase. Ordinary idle keeps the fraction
+as well as the visible cell. Initial idle, reduced motion, canonical reconstruction
+and the precomposed fallback retain the approved frame-zero pose.
+
+With Auto-Rig the rate stays at or above 6 cells per second. It reaches that floor
+at 200 ms and travels 3.3 cells in 400 ms when active throughout. If the first
+drone is bought during recovery, the floor applies only to subsequent elapsed time.
+
+Ordinary release averages 13, 8, 4.5 and 1.5 cells per second in successive
+100 ms intervals and travels 2.7 cells. Starting from phase zero, the 16 ms render
+cadence with 167 ms input repeats gave resting phases of 5.706, 8.364, 1.708,
+3.068 and 5.740 after 1, 2, 4, 9 and 10 digs. At nine digs the first interval
+previously averaged 35.33 cells per second to force a return to cell zero.
+
+The unit tests also align each repeat exactly with the stroke boundary. At that
+cadence the initial 18 fps lasts 7 ms longer before switching to 16 fps, adding
+0.014 cells to the release phase for repeated digs. Braking travel stays the same.
+
+`tests/rigMotion.test.ts` compares continuous displacement to within 1e−10 cells
+at 30, 60 and 120 Hz and with irregular steps. It checks non-increasing speed
+within 1e−9 cells per second, all 12 starting cells, wraparound, interruption,
+drone purchase and stable idle.
 
 ## Recovery and verification
 

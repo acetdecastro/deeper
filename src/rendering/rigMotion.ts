@@ -4,7 +4,6 @@ import { manual, hold, passive, release, poses } from './rig.json';
 const cycle = passive.recoilCycle;
 const braking = release.drillDecelerationFpsSteps;
 const stepMs = release.durationMs / (braking.length - 1);
-const brakingDistance = coast(release.durationMs, 0);
 
 // Integrate the piecewise linear rate curve, including fractional steps.
 function coast(ms: number, floor: number) {
@@ -31,7 +30,6 @@ export class RigMotion {
   glow = 0;
   private holding = false;
   private recovery = Infinity;
-  private releasePhase = 0;
   private autoTime = 0;
 
   get bit() {
@@ -86,30 +84,19 @@ export class RigMotion {
         return contact ? 'manual' : undefined;
       }
       this.recovery = 0;
-      this.releasePhase = this.phase;
       ms = tail;
     }
     if (this.recovery < release.durationMs) {
-      const dt = Math.min(ms, release.durationMs - this.recovery);
+      const from = this.recovery;
+      const dt = Math.min(ms, release.durationMs - from);
       this.recovery += dt;
       ms -= dt;
+      // Integrate only this interval so a new Auto-Rig changes future travel
+      // without moving the current phase. Idle keeps the natural stopping angle.
+      const floor = auto ? passive.drillFps : 0;
+      const delta = coast(this.recovery, floor) - coast(from, floor);
+      this.phase = (this.phase + delta) % 12;
       const t = this.recovery / release.durationMs;
-      if (auto) {
-        // The first drone can be bought during recovery. Advance from the
-        // displayed phase instead of recalculating the entire stroke.
-        const delta =
-          coast(this.recovery, passive.drillFps) - coast(this.recovery - dt, passive.drillFps);
-        this.phase = (this.phase + delta) % 12;
-      } else {
-        // A fixed-duration stop must also land on cell zero. Distribute the
-        // forward alignment over recovery instead of jumping at the end.
-        const remaining = (12 - this.releasePhase) % 12;
-        const travel = coast(this.recovery, 0);
-        const distance =
-          Math.min(1, remaining / brakingDistance) * travel +
-          Math.max(0, remaining - brakingDistance) * t;
-        this.phase = t === 1 ? 0 : (this.releasePhase + distance) % 12;
-      }
       if (t < 1) {
         // A single tap already contains its own rebound.
         if (this.holding) this.recoil(release.recoilRecovery, this.recovery);
