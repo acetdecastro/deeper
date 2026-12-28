@@ -24,7 +24,7 @@ import {
   type ActiveTabController,
   type TabStatus,
 } from './services/ownership';
-import { fetchWorldFromServer } from './services/sync';
+import { worldRequest, launchDepth } from './startup';
 import { useGameStore, type AuthContext, type SyncTrigger } from './stores/gameStore';
 
 const ACTIVITY_POLL_INTERVAL_MS = 60_000;
@@ -32,7 +32,7 @@ const ACTIVITY_POLL_INTERVAL_MS = 60_000;
 const desktopQuery = '(min-width: 1180px) and (min-height: 650px)';
 const viewPreference = 'deeper:ui:cinematic';
 
-export default function App() {
+export default function App({ entering = false }) {
   const [wide, setWide] = useState(() => matchMedia(desktopQuery).matches);
   const [cinematic, setCinematic] = useState(() => {
     try {
@@ -159,6 +159,8 @@ export default function App() {
       if (!firstLoad) return;
       firstLoad = false;
       const loaded = useGameStore.getState();
+      const initial = launchDepth();
+      if (initial) loaded.updateGlobalDepth(initial.total_depth_meters, initial.updated_at);
       if (
         loaded.offlineSummary ||
         loaded.unresolvedSubmission ||
@@ -355,7 +357,7 @@ export default function App() {
   // 5. Visibility-aware 5-second global world polling (Phase 0 contract preserved)
   const pollWorld = useCallback(async () => {
     try {
-      const data = await fetchWorldFromServer();
+      const data = await worldRequest();
       const store = useGameStore.getState();
       store.updateGlobalDepth(data.total_depth_meters, data.updated_at);
       store.setConnectionStatus('connected');
@@ -492,7 +494,7 @@ export default function App() {
     onSyncNow: () => triggerSync('manual'),
   };
   return (
-    <main className={immersive ? 'shell cinematic' : 'shell'}>
+    <main inert={entering} className={immersive ? 'shell cinematic' : 'shell'}>
       <header className="mast">
         {saveError && !isSecondaryTab && !(showDig && offlineSummary) ? (
           <SaveWarning message={saveError} />
@@ -540,7 +542,7 @@ export default function App() {
           nowMs={uiNowMs}
           pendingRawPower={pendingRawPower}
           connectionStatus={connectionStatus}
-          isSecondaryTab={isSecondaryTab}
+          isSecondaryTab={isSecondaryTab || entering}
           sync={<SyncPanel {...syncProps} />}
           renderer={renderer}
           cinematic={immersive}

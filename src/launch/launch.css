@@ -1,0 +1,87 @@
+.first-descent {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  isolation: isolate;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  color: #fff2cc;
+  text-align: center;
+  font:
+    400 20px/1 'Jersey 10',
+    sans-serif;
+}
+.first-descent canvas {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(#060a21, #302669 35%, #cb5365 48%, #0c1533 58%, #070a20);
+  image-rendering: pixelated;
+}
+.launch-controls {
+  position: absolute;
+  inset: 0;
+  user-select: none;
+}
+.launch-controls :is(h1, p, button) {
+  margin: 0;
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.launch-controls img,
+.launch-controls i {
+  image-rendering: pixelated;
+}
+.launch-controls i {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+.launch-controls .promise,
+.launch-controls .launch-help {
+  transform: translate(-50%, -50%);
+  text-shadow:
+    2px 0 #080719,
+    -2px 0 #080719,
+    0 2px #080719,
+    0 -2px #080719,
+    0 3px #080719;
+}
+.launch-controls .launch-help {
+  font-family: 'Jersey 25', sans-serif;
+  color: #fff6df;
+}
+.launch-controls .disclosure {
+  white-space: normal;
+  color: #e4dfeb;
+}
+.launch-depth,
+.launch-start {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.launch-depth {
+  background: #080a1b;
+  border-radius: 12px;
+}
+.launch-start {
+  touch-action: manipulation;
+  cursor: pointer;
+  padding: 0;
+  border: 0;
+  color: #160e16;
+  text-shadow: 0 1px #ffe363;
+  line-height: 1;
+}
+.launch-start:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+.launch-start:disabled {
+  opacity: 1;
+}

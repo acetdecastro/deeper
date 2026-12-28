@@ -68,7 +68,7 @@ function update(db: IDBDatabase, commit?: Revision): Promise<RecordState> {
   });
 }
 
-export async function openCommitLedger() {
+async function connect() {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(name);
@@ -76,6 +76,26 @@ export async function openCommitLedger() {
     request.onsuccess = () => resolve(request.result);
   });
   db.onversionchange = () => db.close();
+  return db;
+}
+
+// Advisory only. Do not allocate a writer or advance a revision on launch.
+export async function hasCommitHistory() {
+  const db = await connect();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(name);
+      const read = tx.objectStore(name).get(key);
+      tx.oncomplete = () => resolve(read.result !== undefined);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function openCommitLedger() {
+  const db = await connect();
   try {
     const { writer, minimum } = await update(db);
     return {
