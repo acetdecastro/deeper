@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInAnonymously, type User } from 'firebase/auth';
-import { DigButton } from './components/DigButton';
-import { GlobalExcavation } from './components/GlobalExcavation';
-import { PersonalStats } from './components/PersonalStats';
-import { SyncPanel } from './components/SyncPanel';
+import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+import { BottomNav, type AppTab } from './components/BottomNav';
+import { DigTab } from './components/DigTab';
 import { WelcomeBackBanner } from './components/WelcomeBackBanner';
 import { Workshop } from './components/Workshop';
+import { WorldTab } from './components/WorldTab';
 import { auth } from './firebase';
 import {
   AUTO_SAVE_INTERVAL_MS,
@@ -15,6 +14,7 @@ import {
 } from './game/config';
 import { getDerivedStats } from './game/economy/upgrades';
 import { calculateSyncBatchRawPower } from './game/engine/simulation';
+import { formatOre } from './game/format';
 import { getLayerForDepth } from './game/progression/layers';
 import {
   createActiveTabController,
@@ -27,13 +27,16 @@ import {
   type SyncTrigger,
 } from './stores/gameStore';
 
+const ACTIVITY_POLL_INTERVAL_MS = 60_000;
+
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
+  const [activeTab, setActiveTab] = useState<AppTab>('dig');
   const [uiNowMs, setUiNowMs] = useState<number>(() => Date.now());
   const signingInRef = useRef(false);
   const tabControllerRef = useRef<ActiveTabController | null>(null);
   const firstEligibleAtRef = useRef<number | null>(null);
   const offlineReturnSyncPendingRef = useRef(false);
+  const profileFetchedRef = useRef(false);
 
   const ore = useGameStore((s) => s.ore);
   const pendingRawPower = useGameStore((s) => s.pendingRawPower);
@@ -58,10 +61,28 @@ export default function App() {
   const manualCooldownUntil = useGameStore((s) => s.manualCooldownUntil);
   const nextRetryAt = useGameStore((s) => s.nextRetryAt);
 
+  const profile = useGameStore((s) => s.profile);
+  const profileLoading = useGameStore((s) => s.profileLoading);
+  const profileError = useGameStore((s) => s.profileError);
+  const rerollCooldownUntil = useGameStore((s) => s.rerollCooldownUntil);
+
+  const leaderboard = useGameStore((s) => s.leaderboard);
+  const totalUniqueDiggers = useGameStore((s) => s.totalUniqueDiggers);
+  const recentActivity = useGameStore((s) => s.recentActivity);
+  const leaderboardUpdatedAt = useGameStore((s) => s.leaderboardUpdatedAt);
+  const activityUpdatedAt = useGameStore((s) => s.activityUpdatedAt);
+  const communityLoading = useGameStore((s) => s.communityLoading);
+  const communityError = useGameStore((s) => s.communityError);
+
   const dig = useGameStore((s) => s.dig);
   const purchaseUpgrade = useGameStore((s) => s.purchaseUpgrade);
   const dismissOfflineSummary = useGameStore((s) => s.dismissOfflineSummary);
   const syncContributions = useGameStore((s) => s.syncContributions);
+  const loadProfile = useGameStore((s) => s.loadProfile);
+  const rerollCallsign = useGameStore((s) => s.rerollCallsign);
+  const updateCountry = useGameStore((s) => s.updateCountry);
+  const loadActivity = useGameStore((s) => s.loadActivity);
+  const loadCommunity = useGameStore((s) => s.loadCommunity);
 
   const getAuthContext = useCallback(
     async (forceRefresh = false): Promise<AuthContext> => {
@@ -69,7 +90,6 @@ export default function App() {
       if (!currentUser) {
         const cred = await signInAnonymously(auth);
         currentUser = cred.user;
-        setUser(currentUser);
         useGameStore.getState().setPlayerUid(currentUser.uid);
       }
       const idToken = await currentUser.getIdToken(forceRefresh);
@@ -85,7 +105,7 @@ export default function App() {
     [getAuthContext, syncContributions],
   );
 
-  // 1. Hydrate local save (including v1 -> v2 migration) + claim single-active-tab lock
+  // 1. Hydrate local save + claim single-active-tab lock (independent of activeTab)
   useEffect(() => {
     const store = useGameStore.getState();
     if (!store.hydrated) {
@@ -117,16 +137,23 @@ export default function App() {
     };
   }, []);
 
-  // 2. Automatic Firebase Anonymous Auth (non-blocking for local gameplay)
+  // 2. Automatic Firebase Anonymous Auth + one-time profile fetch
   useEffect(() => {
+    const onSignedIn = (uid: string) => {
+      useGameStore.getState().setPlayerUid(uid);
+      if (!profileFetchedRef.current) {
+        profileFetchedRef.current = true;
+        void loadProfile(getAuthContext);
+      }
+      if (offlineReturnSyncPendingRef.current && !document.hidden) {
+        offlineReturnSyncPendingRef.current = false;
+        triggerSync('offline_return');
+      }
+    };
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
-        setUser(currentUser);
-        useGameStore.getState().setPlayerUid(currentUser.uid);
-        if (offlineReturnSyncPendingRef.current && !document.hidden) {
-          offlineReturnSyncPendingRef.current = false;
-          triggerSync('offline_return');
-        }
+        onSignedIn(currentUser.uid);
         return;
       }
 
@@ -134,23 +161,18 @@ export default function App() {
       signingInRef.current = true;
       try {
         const cred = await signInAnonymously(auth);
-        setUser(cred.user);
-        useGameStore.getState().setPlayerUid(cred.user.uid);
-        if (offlineReturnSyncPendingRef.current && !document.hidden) {
-          offlineReturnSyncPendingRef.current = false;
-          triggerSync('offline_return');
-        }
+        onSignedIn(cred.user.uid);
       } catch {
-        // Keep local gameplay fully functional if auth is temporarily unreachable
+        // Keep local gameplay fully functional when auth is temporarily unreachable
       } finally {
         signingInRef.current = false;
       }
     });
 
     return () => unsubscribe();
-  }, [triggerSync]);
+  }, [getAuthContext, loadProfile, triggerSync]);
 
-  // 3. Active simulation loop (5 Hz / 200ms delta), auto-save (5s), visibility/pagehide persistence & background sync
+  // 3. Active simulation loop (5 Hz), auto-save (5s), visibility/pagehide persistence & background sync
   useEffect(() => {
     if (!hydrated || isSecondaryTab) return;
 
@@ -198,7 +220,6 @@ export default function App() {
         stopLoops();
         const state = useGameStore.getState();
         state.saveGame();
-        // Best-effort non-blocking background sync if eligible & auth already available
         if (auth.currentUser && !state.isSecondaryTab && !state.isSyncing) {
           triggerSync('background');
         }
@@ -236,7 +257,7 @@ export default function App() {
     };
   }, [hydrated, isSecondaryTab, triggerSync]);
 
-  // 4. Automated synchronization scheduler (30s first sync, 5-min auto sync, backoff retries, network recovery)
+  // 4. Automated synchronization scheduler (30s first sync, 5m auto sync, backoff retries, network recovery)
   useEffect(() => {
     if (!hydrated || isSecondaryTab) return;
 
@@ -260,7 +281,6 @@ export default function App() {
         return;
       }
 
-      // Trigger retry when backoff elapses
       if (state.nextRetryAt !== null) {
         if (now >= state.nextRetryAt) {
           triggerSync('network_recovery');
@@ -268,7 +288,6 @@ export default function App() {
         return;
       }
 
-      // First meaningful session contribution: ~30s after first eligible progress
       if (!state.firstSessionSyncDone) {
         if (firstEligibleAtRef.current === null) {
           firstEligibleAtRef.current = now;
@@ -278,7 +297,6 @@ export default function App() {
         return;
       }
 
-      // Normal 5-minute automatic sync
       if (state.nextAutoSyncAt !== null && now >= state.nextAutoSyncAt) {
         triggerSync('auto');
       }
@@ -348,6 +366,53 @@ export default function App() {
     };
   }, [pollWorld]);
 
+  // 6. Lightweight 60-second recent activity polling while visible
+  useEffect(() => {
+    let activityIntervalId: number | null = null;
+
+    const startActivityPolling = () => {
+      if (activityIntervalId !== null) return;
+      void loadActivity();
+      activityIntervalId = window.setInterval(() => {
+        if (!document.hidden) {
+          void loadActivity();
+        }
+      }, ACTIVITY_POLL_INTERVAL_MS);
+    };
+
+    const stopActivityPolling = () => {
+      if (activityIntervalId !== null) {
+        window.clearInterval(activityIntervalId);
+        activityIntervalId = null;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopActivityPolling();
+      } else {
+        startActivityPolling();
+      }
+    };
+
+    if (!document.hidden) {
+      startActivityPolling();
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      stopActivityPolling();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [loadActivity]);
+
+  // 7. Fetch full community snapshot when entering WORLD tab if stale/unavailable
+  useEffect(() => {
+    if (activeTab === 'world') {
+      void loadCommunity();
+    }
+  }, [activeTab, loadCommunity]);
+
   const handleTakeOverTab = useCallback(() => {
     tabControllerRef.current?.claimLeadership();
     const store = useGameStore.getState();
@@ -358,10 +423,7 @@ export default function App() {
   const levels = { drillLevel, droneLevel, capacitorLevel };
   const stats = getDerivedStats(levels);
   const layer = getLayerForDepth(confirmedGlobalDepthMeters);
-  const effectiveMetersPerTap = stats.digPowerPerTap / layer.resistance;
-  const shortUid = user ? user.uid.slice(0, 8) : '--------';
 
-  // Compute the next scheduled auto-sync timestamp for countdown display
   const nextScheduledSyncAt = !firstSessionSyncDone
     ? firstEligibleAtRef.current !== null
       ? firstEligibleAtRef.current + FIRST_SYNC_DELAY_MS
@@ -369,8 +431,8 @@ export default function App() {
     : nextAutoSyncAt;
 
   return (
-    <main className="min-h-screen bg-neutral-100 text-neutral-900 font-mono px-3 py-4 sm:py-6">
-      <div className="w-full max-w-md mx-auto space-y-3">
+    <main className="min-h-screen bg-neutral-100 text-neutral-900 font-mono px-3 pt-3 pb-24 sm:pt-5">
+      <div className="w-full max-w-md mx-auto space-y-2.5">
         {isSecondaryTab && (
           <section
             role="alert"
@@ -402,61 +464,90 @@ export default function App() {
           </section>
         )}
 
-        {offlineSummary && (
+        {activeTab === 'dig' && offlineSummary && (
           <WelcomeBackBanner
             summary={offlineSummary}
             onDismiss={dismissOfflineSummary}
           />
         )}
 
-        <GlobalExcavation
-          layer={layer}
-          connectionStatus={connectionStatus}
-          shortUid={shortUid}
-          fullUid={user?.uid ?? null}
-        />
+        {activeTab === 'dig' && (
+          <DigTab
+            profile={profile}
+            layer={layer}
+            connectionStatus={connectionStatus}
+            ore={ore}
+            pendingRawPower={pendingRawPower}
+            totalContributedMeters={totalContributedMeters}
+            stats={stats}
+            unresolvedSubmission={unresolvedSubmission}
+            syncState={syncState}
+            syncMessage={syncMessage}
+            isSyncing={isSyncing}
+            isSecondaryTab={isSecondaryTab}
+            nowMs={uiNowMs}
+            nextScheduledSyncAt={nextScheduledSyncAt}
+            manualCooldownUntil={manualCooldownUntil}
+            nextRetryAt={nextRetryAt}
+            recentActivity={recentActivity}
+            onDig={dig}
+            onSyncNow={() => triggerSync('manual')}
+          />
+        )}
 
-        <PersonalStats
-          ore={ore}
-          pendingRawPower={pendingRawPower}
-          confirmedGlobalDepthMeters={confirmedGlobalDepthMeters}
-          totalContributedMeters={totalContributedMeters}
-          stats={stats}
-          resistance={layer.resistance}
-        />
+        {activeTab === 'workshop' && (
+          <div className="space-y-2.5">
+            <section className="border border-neutral-300 bg-white p-3 flex items-center justify-between text-xs">
+              <div>
+                <div className="text-[10px] uppercase text-neutral-500">
+                  Available Ore
+                </div>
+                <div className="text-lg font-bold tabular-nums">
+                  {formatOre(ore)}
+                </div>
+              </div>
+              <div className="text-right text-[11px] text-neutral-600 tabular-nums">
+                <div>{stats.orePerTap.toLocaleString()} ore/tap</div>
+                <div>
+                  {stats.orePerSecond.toLocaleString()} ore/s ·{' '}
+                  {stats.maxOfflineHours}h cap
+                </div>
+              </div>
+            </section>
 
-        <DigButton
-          orePerTap={stats.orePerTap}
-          effectiveMetersPerTap={effectiveMetersPerTap}
-          disabled={isSecondaryTab}
-          onDig={dig}
-        />
+            <Workshop
+              ore={ore}
+              levels={levels}
+              disabled={isSecondaryTab}
+              onPurchase={purchaseUpgrade}
+            />
+          </div>
+        )}
 
-        <Workshop
-          ore={ore}
-          levels={levels}
-          disabled={isSecondaryTab}
-          onPurchase={purchaseUpgrade}
-        />
-
-        <SyncPanel
-          pendingRawPower={pendingRawPower}
-          confirmedGlobalDepthMeters={confirmedGlobalDepthMeters}
-          resistance={layer.resistance}
-          unresolvedSubmission={unresolvedSubmission}
-          connectionStatus={connectionStatus}
-          syncState={syncState}
-          syncMessage={syncMessage}
-          isSyncing={isSyncing}
-          isComplete={layer.isComplete}
-          disabled={isSecondaryTab}
-          nowMs={uiNowMs}
-          nextScheduledSyncAt={nextScheduledSyncAt}
-          manualCooldownUntil={manualCooldownUntil}
-          nextRetryAt={nextRetryAt}
-          onSyncNow={() => triggerSync('manual')}
-        />
+        {activeTab === 'world' && (
+          <WorldTab
+            layer={layer}
+            totalUniqueDiggers={totalUniqueDiggers}
+            totalContributedMeters={totalContributedMeters}
+            leaderboard={leaderboard}
+            recentActivity={recentActivity}
+            leaderboardUpdatedAt={leaderboardUpdatedAt}
+            activityUpdatedAt={activityUpdatedAt}
+            communityLoading={communityLoading}
+            communityError={communityError}
+            profile={profile}
+            profileLoading={profileLoading}
+            profileError={profileError}
+            rerollCooldownUntil={rerollCooldownUntil}
+            nowMs={uiNowMs}
+            onRefreshCommunity={() => void loadCommunity({ force: true })}
+            onRerollCallsign={() => void rerollCallsign(getAuthContext)}
+            onChangeCountry={(code) => void updateCountry(getAuthContext, code)}
+          />
+        )}
       </div>
+
+      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
     </main>
   );
 }

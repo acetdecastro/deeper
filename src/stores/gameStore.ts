@@ -23,6 +23,16 @@ import type {
   PlayerProgressState,
   UpgradeId,
 } from '../game/types';
+import {
+  fetchCommunityActivity,
+  fetchCommunityFull,
+  fetchProfile,
+  postRerollCallsign,
+  postUpdateCountry,
+  type ActivityEvent,
+  type LeaderboardEntry,
+  type MinerProfile,
+} from '../services/community';
 import { loadGameSave, writeGameSave } from '../services/persistence';
 import { submitDigBatch, type FetchLike } from '../services/sync';
 
@@ -32,6 +42,7 @@ export type SyncState =
   | 'syncing'
   | 'synced'
   | 'retry_available'
+  | 'permanent_error'
   | 'conflict'
   | 'identity_mismatch'
   | 'complete';
@@ -68,6 +79,9 @@ export interface LastAcceptedSummary {
   at: number;
 }
 
+const CLIENT_ACTIVITY_FRESH_MS = 55_000;
+const CLIENT_COMMUNITY_FRESH_MS = 55_000;
+
 export interface GameStoreState extends PlayerProgressState {
   hydrated: boolean;
   dirty: boolean;
@@ -89,6 +103,24 @@ export interface GameStoreState extends PlayerProgressState {
   nextRetryAt: number | null;
   lastAcceptedSummary: LastAcceptedSummary | null;
 
+  // Phase 2B transient profile & community state (never persisted in localStorage)
+  profile: MinerProfile | null;
+  profileLoaded: boolean;
+  profileLoading: boolean;
+  profileError: string | null;
+  rerollCooldownUntil: number;
+
+  leaderboard: LeaderboardEntry[];
+  totalUniqueDiggers: number;
+  recentActivity: ActivityEvent[];
+  leaderboardUpdatedAt: string | null;
+  activityUpdatedAt: string | null;
+  communityLastFetchedAt: number | null;
+  activityLastFetchedAt: number | null;
+  communityLoading: boolean;
+  activityLoading: boolean;
+  communityError: string | null;
+
   // Actions
   hydrateGame: (nowMs?: number, storage?: Storage | null) => void;
   dig: () => void;
@@ -105,6 +137,32 @@ export interface GameStoreState extends PlayerProgressState {
     getAuthContext: GetAuthContextFn,
     options?: SyncContributionsOptions,
   ) => Promise<void>;
+
+  // Phase 2B actions
+  loadProfile: (
+    getAuthContext: GetAuthContextFn,
+    fetchImpl?: FetchLike,
+  ) => Promise<void>;
+  rerollCallsign: (
+    getAuthContext: GetAuthContextFn,
+    fetchImpl?: FetchLike,
+    nowMs?: number,
+  ) => Promise<void>;
+  updateCountry: (
+    getAuthContext: GetAuthContextFn,
+    countryCode: string | null,
+    fetchImpl?: FetchLike,
+  ) => Promise<void>;
+  loadActivity: (options?: {
+    force?: boolean;
+    fetchImpl?: FetchLike;
+    nowMs?: number;
+  }) => Promise<void>;
+  loadCommunity: (options?: {
+    force?: boolean;
+    fetchImpl?: FetchLike;
+    nowMs?: number;
+  }) => Promise<void>;
 }
 
 function extractProgress(state: GameStoreState): PlayerProgressState {
@@ -152,6 +210,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   retryAttempt: 0,
   nextRetryAt: null,
   lastAcceptedSummary: null,
+
+  profile: null,
+  profileLoaded: false,
+  profileLoading: false,
+  profileError: null,
+  rerollCooldownUntil: 0,
+
+  leaderboard: [],
+  totalUniqueDiggers: 0,
+  recentActivity: [],
+  leaderboardUpdatedAt: null,
+  activityUpdatedAt: null,
+  communityLastFetchedAt: null,
+  activityLastFetchedAt: null,
+  communityLoading: false,
+  activityLoading: false,
+  communityError: null,
 
   hydrateGame: (nowMs = Date.now(), storage) => {
     const loaded = loadGameSave(storage);
@@ -373,12 +448,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // Respect manual cooldown after successful sync
+    // Manual sync respects both post-sync cooldown AND server Retry-After limits
     if (trigger === 'manual' && nowMs < initial.manualCooldownUntil) {
       return;
     }
 
-    // Respect backoff timer for automatic/recovery triggers
+    // Automatic/recovery triggers respect backoff timers
     if (
       trigger !== 'manual' &&
       initial.nextRetryAt !== null &&
@@ -387,16 +462,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // Do not auto-retry permanently conflicted or identity-mismatched submissions
+    // Pre-flight fix #2: Never auto-retry permanently rejected (HTTP 400),
+    // conflicted, or identity-mismatched states.
     if (
       trigger !== 'manual' &&
-      (initial.syncState === 'conflict' ||
+      (initial.syncState === 'permanent_error' ||
+        initial.syncState === 'conflict' ||
         initial.syncState === 'identity_mismatch')
     ) {
       return;
     }
 
-    // Stop new submissions when complete, EXCEPT reconcile any existing unresolvedSubmission first!
     if (
       initial.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS &&
       !initial.unresolvedSubmission
@@ -408,7 +484,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // Check eligibility before fetching auth token
     if (!initial.unresolvedSubmission) {
       const eligible = calculateSyncBatchRawPower(
         initial.pendingRawPower,
@@ -448,10 +523,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         if (current.isSecondaryTab) break;
 
         let submission: PendingSubmission | null = current.unresolvedSubmission;
-        let isNewSubmission = false;
 
         if (submission) {
-          // Verify identity binding so we never replay another UID's submission
           if (submission.playerUid && submission.playerUid !== authCtx.uid) {
             set({
               isSyncing: false,
@@ -461,7 +534,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             });
             return;
           }
-          // Bind empty playerUid (from migrated Phase 1 save without saved UID)
           if (!submission.playerUid) {
             submission = { ...submission, playerUid: authCtx.uid };
             set({ unresolvedSubmission: submission });
@@ -500,9 +572,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             playerUid: authCtx.uid,
             createdAt: Math.floor(nowMs),
           };
-          isNewSubmission = true;
 
-          // Verify pre-submission persistence SUCCEEDS before sending network request!
           const candidateProgress: PlayerProgressState = {
             ...extractProgress(current),
             unresolvedSubmission: submission,
@@ -535,7 +605,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           keepalive: trigger === 'background',
         });
 
-        // Controlled single token refresh on HTTP 401 without switching identities
         if (result.status === 'unauthorized') {
           try {
             const refreshed = await getAuthContext(true);
@@ -558,7 +627,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               keepalive: trigger === 'background',
             });
           } catch {
-            // Fall through to retryable error handling below
+            // Fall through to retryable error handling
           }
         }
 
@@ -577,20 +646,32 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
           const isComplete =
             confirmed.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS;
-          const finishNow = Date.now();
-          const effectiveNow = Math.max(nowMs, finishNow);
-
+          const effectiveNow = Math.max(nowMs, Date.now());
           const layerAfter = getLayerForDepth(
             confirmed.confirmedGlobalDepthMeters,
           );
+
           const syncMessage =
             totalAcceptedMetersInRun > 0
               ? `+${totalAcceptedMetersInRun.toLocaleString()} m contributed to Earth!`
               : `Need at least ${layerAfter.resistance} raw power for 1 m in ${layerAfter.name}. Progress preserved.`;
 
+          // Update confirmed miner profile metadata returned by POST /api/dig (avoids extra read!)
+          const updatedProfile: MinerProfile | null = result.player
+            ? {
+                publicPlayerId: result.player.publicPlayerId,
+                displayName: result.player.displayName,
+                countryCode: result.player.countryCode,
+                totalMeters: result.player.totalMeters,
+                rerollCooldownSeconds: latest.profile?.rerollCooldownSeconds ?? 0,
+              }
+            : latest.profile;
+
           set({
             pendingRawPower: confirmed.pendingRawPower,
-            totalContributedMeters: confirmed.totalContributedMeters,
+            totalContributedMeters: result.player
+              ? Math.max(confirmed.totalContributedMeters, result.player.totalMeters)
+              : confirmed.totalContributedMeters,
             confirmedGlobalDepthMeters: confirmed.confirmedGlobalDepthMeters,
             unresolvedSubmission: null,
             worldUpdatedAt: result.world.updated_at,
@@ -604,7 +685,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             nextAutoSyncAt: effectiveNow + AUTO_SYNC_INTERVAL_MS,
             manualCooldownUntil:
               totalAcceptedMetersInRun > 0
-                ? effectiveNow + MANUAL_SYNC_COOLDOWN_MS
+                ? Math.max(
+                    latest.manualCooldownUntil,
+                    effectiveNow + MANUAL_SYNC_COOLDOWN_MS,
+                  )
                 : latest.manualCooldownUntil,
             lastAcceptedSummary:
               totalAcceptedMetersInRun > 0
@@ -614,6 +698,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                     at: effectiveNow,
                   }
                 : latest.lastAcceptedSummary,
+            profile: updatedProfile,
+            profileLoaded: updatedProfile !== null ? true : latest.profileLoaded,
           });
 
           const postSave = writeGameSave(extractProgress(get()), storage);
@@ -623,12 +709,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             });
           }
 
-          // Stop sequential batching if nothing was accepted (resistance increased) or complete
           if (result.acceptedDeltaMeters <= 0 || isComplete) {
             break;
           }
 
-          // Check if another full batch remains for bounded sequential syncing
           const remainingEligible = calculateSyncBatchRawPower(
             get().pendingRawPower,
             get().confirmedGlobalDepthMeters,
@@ -659,7 +743,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
 
         if (result.status === 'conflict') {
-          // Preserve unresolvedSubmission for safe reconciliation; never auto-replace submissionId
           set({
             isSyncing: false,
             syncState: 'conflict',
@@ -671,17 +754,17 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
 
         if (result.status === 'bad_request') {
-          // Permanently invalid payload: do not auto-retry in a loop
-          if (isNewSubmission) {
-            set({ unresolvedSubmission: null });
-            writeGameSave(extractProgress(get()), storage);
-          }
+          // Pre-flight fix #2: permanent 400 rejection clears invalid submission draft,
+          // preserves pendingRawPower, and blocks automatic retry loops.
           set({
+            unresolvedSubmission: null,
             isSyncing: false,
-            syncState: 'retry_available',
-            syncMessage: `Sync rejected: ${result.message}`,
+            syncState: 'permanent_error',
+            syncMessage: `Sync rejected: ${result.message} Pending progress preserved.`,
             nextRetryAt: null,
+            retryAttempt: 0,
           });
+          writeGameSave(extractProgress(get()), storage);
           return;
         }
 
@@ -692,6 +775,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             ? result.retryAfterMs
             : calculateRetryDelayMs(attempt, randomFn);
 
+        // Pre-flight fix #2: manual sync ALSO respects server-provided Retry-After limits!
+        const nextManualCooldown =
+          result.status === 'rate_limited' && result.retryAfterMs !== null
+            ? Math.max(get().manualCooldownUntil, nowMs + result.retryAfterMs)
+            : get().manualCooldownUntil;
+
         set({
           isSyncing: false,
           connectionStatus:
@@ -700,6 +789,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           syncMessage: `${result.message} Retrying in ${Math.ceil(backoffDelay / 1000)}s.`,
           retryAttempt: attempt + 1,
           nextRetryAt: nowMs + backoffDelay,
+          manualCooldownUntil: nextManualCooldown,
         });
         return;
       }
@@ -707,6 +797,173 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (get().isSyncing) {
         set({ isSyncing: false });
       }
+    }
+  },
+
+  loadProfile: async (getAuthContext, fetchImpl = fetch) => {
+    if (get().profileLoading) return;
+    set({ profileLoading: true, profileError: null });
+    try {
+      const authCtx = await getAuthContext(false);
+      const profile = await fetchProfile(authCtx.idToken, fetchImpl);
+      const now = Date.now();
+      set((state) => ({
+        profile,
+        profileLoaded: true,
+        profileLoading: false,
+        rerollCooldownUntil:
+          profile && profile.rerollCooldownSeconds > 0
+            ? now + profile.rerollCooldownSeconds * 1000
+            : state.rerollCooldownUntil,
+        totalContributedMeters: profile
+          ? Math.max(state.totalContributedMeters, profile.totalMeters)
+          : state.totalContributedMeters,
+      }));
+    } catch {
+      set({
+        profileLoading: false,
+        profileError: 'Could not load miner profile right now.',
+      });
+    }
+  },
+
+  rerollCallsign: async (
+    getAuthContext,
+    fetchImpl = fetch,
+    nowMs = Date.now(),
+  ) => {
+    if (get().profileLoading) return;
+    if (nowMs < get().rerollCooldownUntil) return;
+    set({ profileLoading: true, profileError: null });
+    try {
+      const authCtx = await getAuthContext(false);
+      const res = await postRerollCallsign(authCtx.idToken, fetchImpl);
+      if (res.status === 'ok') {
+        const cooldownMs = Math.max(0, res.profile.rerollCooldownSeconds) * 1000;
+        set((state) => ({
+          profile: res.profile,
+          profileLoaded: true,
+          profileLoading: false,
+          rerollCooldownUntil: nowMs + cooldownMs,
+          leaderboard: state.leaderboard.map((e) =>
+            e.publicPlayerId === res.profile.publicPlayerId
+              ? { ...e, displayName: res.profile.displayName }
+              : e,
+          ),
+          recentActivity: state.recentActivity.map((ev) =>
+            ev.publicPlayerId === res.profile.publicPlayerId
+              ? { ...ev, displayName: res.profile.displayName }
+              : ev,
+          ),
+        }));
+      } else if (res.status === 'cooldown') {
+        set({
+          profileLoading: false,
+          rerollCooldownUntil: nowMs + res.retryAfterSeconds * 1000,
+          profileError: res.message,
+        });
+      } else {
+        set({ profileLoading: false, profileError: res.message });
+      }
+    } catch {
+      set({
+        profileLoading: false,
+        profileError: 'Could not reroll callsign right now.',
+      });
+    }
+  },
+
+  updateCountry: async (getAuthContext, countryCode, fetchImpl = fetch) => {
+    if (get().profileLoading) return;
+    set({ profileLoading: true, profileError: null });
+    try {
+      const authCtx = await getAuthContext(false);
+      const res = await postUpdateCountry(authCtx.idToken, countryCode, fetchImpl);
+      if (res.status === 'ok') {
+        set((state) => ({
+          profile: res.profile,
+          profileLoaded: true,
+          profileLoading: false,
+          leaderboard: state.leaderboard.map((e) =>
+            e.publicPlayerId === res.profile.publicPlayerId
+              ? { ...e, countryCode: res.profile.countryCode }
+              : e,
+          ),
+          recentActivity: state.recentActivity.map((ev) =>
+            ev.publicPlayerId === res.profile.publicPlayerId
+              ? { ...ev, countryCode: res.profile.countryCode }
+              : ev,
+          ),
+        }));
+      } else {
+        set({ profileLoading: false, profileError: res.message });
+      }
+    } catch {
+      set({
+        profileLoading: false,
+        profileError: 'Could not update country right now.',
+      });
+    }
+  },
+
+  loadActivity: async (options = {}) => {
+    const { force = false, fetchImpl = fetch, nowMs = Date.now() } = options;
+    const state = get();
+    if (state.activityLoading || state.communityLoading) return;
+    if (
+      !force &&
+      state.activityLastFetchedAt !== null &&
+      nowMs - state.activityLastFetchedAt < CLIENT_ACTIVITY_FRESH_MS
+    ) {
+      return;
+    }
+
+    set({ activityLoading: true });
+    try {
+      const data = await fetchCommunityActivity(fetchImpl);
+      set({
+        recentActivity: data.recentActivity,
+        activityUpdatedAt: data.activityUpdatedAt,
+        activityLastFetchedAt: nowMs,
+        activityLoading: false,
+      });
+    } catch {
+      // Non-blocking: never disrupt gameplay on community errors
+      set({ activityLoading: false });
+    }
+  },
+
+  loadCommunity: async (options = {}) => {
+    const { force = false, fetchImpl = fetch, nowMs = Date.now() } = options;
+    const state = get();
+    if (state.communityLoading) return;
+    if (
+      !force &&
+      state.communityLastFetchedAt !== null &&
+      nowMs - state.communityLastFetchedAt < CLIENT_COMMUNITY_FRESH_MS
+    ) {
+      return;
+    }
+
+    set({ communityLoading: true, communityError: null });
+    try {
+      const data = await fetchCommunityFull(fetchImpl);
+      set({
+        leaderboard: data.leaderboard,
+        totalUniqueDiggers: data.totalUniqueDiggers,
+        recentActivity: data.recentActivity,
+        leaderboardUpdatedAt: data.leaderboardUpdatedAt,
+        activityUpdatedAt: data.activityUpdatedAt,
+        communityLastFetchedAt: nowMs,
+        activityLastFetchedAt: nowMs,
+        communityLoading: false,
+        communityError: null,
+      });
+    } catch {
+      set({
+        communityLoading: false,
+        communityError: 'Community data is temporarily unavailable.',
+      });
     }
   },
 }));

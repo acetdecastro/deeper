@@ -1,5 +1,10 @@
 import { GoogleAuth } from 'google-auth-library';
 import { PROJECT_ID } from './auth.js';
+import type {
+  LeaderboardSnapshot,
+  PublicActivityEvent,
+  PublicLeaderboardEntry,
+} from './communityCache.js';
 
 export interface WorldState {
   id: string;
@@ -7,11 +12,21 @@ export interface WorldState {
   updated_at: string;
 }
 
+export interface PlayerProfile {
+  publicPlayerId: string;
+  displayName: string;
+  countryCode: string | null;
+  totalMeters: number;
+  rerollCooldownSeconds: number;
+}
+
 export interface RecordDigResult {
   world: WorldState;
   acceptedRawPower: number;
   acceptedDeltaMeters: number;
   alreadyApplied: boolean;
+  event: PublicActivityEvent | null;
+  player: Omit<PlayerProfile, 'rerollCooldownSeconds'> | null;
 }
 
 export class DuplicateSubmissionError extends Error {
@@ -28,6 +43,23 @@ export class ExcavationCompleteError extends Error {
   constructor() {
     super('Global excavation has already reached 6,371,000 meters');
     this.name = 'ExcavationCompleteError';
+  }
+}
+
+export class LegacyPathDisabledError extends Error {
+  constructor() {
+    super('Legacy deltaMeters submissions are no longer accepted beyond Crust');
+    this.name = 'LegacyPathDisabledError';
+  }
+}
+
+export class RerollCooldownError extends Error {
+  readonly retryAfterSeconds: number;
+
+  constructor(retryAfterSeconds: number) {
+    super(`Callsign reroll is on cooldown for ${retryAfterSeconds}s`);
+    this.name = 'RerollCooldownError';
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -90,19 +122,101 @@ interface RawWorldRow {
   updated_at: string;
 }
 
-interface RawRecordDigRow {
-  total_depth_meters: string | number;
-  updated_at: string;
-  accepted_delta_meters: string | number;
-  already_applied: boolean;
-}
-
 interface RawRecordDigPowerRow {
   total_depth_meters: string | number;
   updated_at: string;
-  accepted_raw_power: string | number;
+  accepted_raw_power?: string | number;
   accepted_delta_meters: string | number;
   already_applied: boolean;
+  event_id: string | null;
+  event_created_at: string | null;
+  public_player_id: string | null;
+  display_name: string | null;
+  country_code: string | null;
+  player_total_meters: string | number | null;
+}
+
+interface RawProfileRow {
+  public_player_id: string;
+  display_name: string;
+  country_code: string | null;
+  total_meters: string | number;
+  reroll_cooldown_seconds: number;
+}
+
+interface RawLeaderboardRow {
+  public_player_id: string;
+  display_name: string;
+  country_code: string | null;
+  total_meters: string | number;
+  total_unique_diggers: string | number;
+}
+
+interface RawActivityRow {
+  event_id: string;
+  public_player_id: string;
+  display_name: string;
+  country_code: string | null;
+  delta_meters: string | number;
+  created_at: string;
+}
+
+function parseRecordDigRow(
+  row: RawRecordDigPowerRow,
+  isLegacy: boolean,
+): RecordDigResult {
+  const acceptedMeters = Number(row.accepted_delta_meters);
+  const acceptedPower = isLegacy
+    ? acceptedMeters
+    : Number(row.accepted_raw_power ?? 0);
+
+  const player =
+    row.public_player_id && row.display_name
+      ? {
+          publicPlayerId: row.public_player_id,
+          displayName: row.display_name,
+          countryCode: row.country_code ?? null,
+          totalMeters: Number(row.player_total_meters ?? 0),
+        }
+      : null;
+
+  const event =
+    row.event_id &&
+    row.event_created_at &&
+    player &&
+    acceptedMeters > 0
+      ? {
+          eventId: row.event_id,
+          publicPlayerId: player.publicPlayerId,
+          displayName: player.displayName,
+          countryCode: player.countryCode,
+          deltaMeters: acceptedMeters,
+          createdAt: row.event_created_at,
+        }
+      : null;
+
+  return {
+    world: {
+      id: 'earth',
+      total_depth_meters: Number(row.total_depth_meters),
+      updated_at: row.updated_at,
+    },
+    acceptedRawPower: acceptedPower,
+    acceptedDeltaMeters: acceptedMeters,
+    alreadyApplied: Boolean(row.already_applied),
+    event,
+    player,
+  };
+}
+
+function mapProfileRow(row: RawProfileRow): PlayerProfile {
+  return {
+    publicPlayerId: row.public_player_id,
+    displayName: row.display_name,
+    countryCode: row.country_code ?? null,
+    totalMeters: Number(row.total_meters),
+    rerollCooldownSeconds: Math.max(0, Number(row.reroll_cooldown_seconds ?? 0)),
+  };
 }
 
 export async function fetchWorldState(): Promise<WorldState> {
@@ -170,22 +284,9 @@ export async function recordDigRaw(
     throw new SqlConnectError('record_dig_raw returned no row', 500, text);
   }
 
-  return {
-    world: {
-      id: 'earth',
-      total_depth_meters: Number(row.total_depth_meters),
-      updated_at: row.updated_at,
-    },
-    acceptedRawPower: Number(row.accepted_raw_power),
-    acceptedDeltaMeters: Number(row.accepted_delta_meters),
-    alreadyApplied: Boolean(row.already_applied),
-  };
+  return parseRecordDigRow(row, false);
 }
 
-/**
- * Narrow reconciliation path for unresolved Phase 1 submissions that used
- * deltaMeters before Phase 2A rawPower accounting was introduced.
- */
 export async function recordDigLegacy(
   submissionId: string,
   playerUid: string,
@@ -202,6 +303,9 @@ export async function recordDigLegacy(
 
   const text = await res.text();
   if (!res.ok) {
+    if (text.includes('LEGACY_PATH_DISABLED') || text.includes('"P0003"')) {
+      throw new LegacyPathDisabledError();
+    }
     if (text.includes('EXCAVATION_COMPLETE') || text.includes('"P0001"')) {
       throw new ExcavationCompleteError();
     }
@@ -215,23 +319,154 @@ export async function recordDigLegacy(
     );
   }
 
-  const rows = JSON.parse(text) as RawRecordDigRow[];
+  const rows = JSON.parse(text) as RawRecordDigPowerRow[];
   const row = Array.isArray(rows)
     ? rows[0]
-    : (rows as unknown as RawRecordDigRow);
+    : (rows as unknown as RawRecordDigPowerRow);
   if (!row) {
     throw new SqlConnectError('record_dig returned no row', 500, text);
   }
 
-  const acceptedMeters = Number(row.accepted_delta_meters);
+  return parseRecordDigRow(row, true);
+}
+
+export async function getPlayerProfile(
+  playerUid: string,
+): Promise<PlayerProfile | null> {
+  const res = await postgrestFetch('rpc/get_player_profile', {
+    method: 'POST',
+    body: JSON.stringify({ p_player_uid: playerUid }),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new SqlConnectError(
+      `SQL Connect profile read failed (${res.status})`,
+      res.status,
+      text,
+    );
+  }
+
+  const rows = JSON.parse(text) as RawProfileRow[];
+  const row = Array.isArray(rows) ? rows[0] : (rows as unknown as RawProfileRow);
+  return row ? mapProfileRow(row) : null;
+}
+
+export async function rerollPlayerCallsign(
+  playerUid: string,
+): Promise<PlayerProfile> {
+  const res = await postgrestFetch('rpc/reroll_player_callsign', {
+    method: 'POST',
+    body: JSON.stringify({ p_player_uid: playerUid }),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    const match = text.match(/REROLL_COOLDOWN:(\d+)/);
+    if (match || text.includes('"P0004"')) {
+      const retryAfter = match ? Math.max(1, Number(match[1])) : 60;
+      throw new RerollCooldownError(retryAfter);
+    }
+    throw new SqlConnectError(
+      `SQL Connect callsign reroll failed (${res.status})`,
+      res.status,
+      text,
+    );
+  }
+
+  const rows = JSON.parse(text) as RawProfileRow[];
+  const row = Array.isArray(rows) ? rows[0] : (rows as unknown as RawProfileRow);
+  if (!row) {
+    throw new SqlConnectError('reroll_player_callsign returned no row', 500, text);
+  }
+
+  return mapProfileRow(row);
+}
+
+export async function updatePlayerCountry(
+  playerUid: string,
+  countryCode: string | null,
+): Promise<PlayerProfile> {
+  const res = await postgrestFetch('rpc/update_player_country', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_player_uid: playerUid,
+      p_country_code: countryCode,
+    }),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new SqlConnectError(
+      `SQL Connect country update failed (${res.status})`,
+      res.status,
+      text,
+    );
+  }
+
+  const rows = JSON.parse(text) as RawProfileRow[];
+  const row = Array.isArray(rows) ? rows[0] : (rows as unknown as RawProfileRow);
+  if (!row) {
+    throw new SqlConnectError('update_player_country returned no row', 500, text);
+  }
+
+  return mapProfileRow(row);
+}
+
+export async function fetchCommunityLeaderboard(): Promise<LeaderboardSnapshot> {
+  const res = await postgrestFetch('rpc/get_community_leaderboard', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new SqlConnectError(
+      `SQL Connect leaderboard read failed (${res.status})`,
+      res.status,
+      text,
+    );
+  }
+
+  const rows = JSON.parse(text) as RawLeaderboardRow[];
+  const leaderboard: PublicLeaderboardEntry[] = rows.map((r) => ({
+    publicPlayerId: r.public_player_id,
+    displayName: r.display_name,
+    countryCode: r.country_code ?? null,
+    totalMeters: Number(r.total_meters),
+  }));
+  const totalUniqueDiggers =
+    rows.length > 0 ? Number(rows[0].total_unique_diggers) : 0;
+
   return {
-    world: {
-      id: 'earth',
-      total_depth_meters: Number(row.total_depth_meters),
-      updated_at: row.updated_at,
-    },
-    acceptedRawPower: acceptedMeters,
-    acceptedDeltaMeters: acceptedMeters,
-    alreadyApplied: Boolean(row.already_applied),
+    leaderboard,
+    totalUniqueDiggers,
+    updatedAt: new Date().toISOString(),
   };
+}
+
+export async function fetchRecentActivity(): Promise<PublicActivityEvent[]> {
+  const res = await postgrestFetch('rpc/get_recent_activity', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new SqlConnectError(
+      `SQL Connect recent activity read failed (${res.status})`,
+      res.status,
+      text,
+    );
+  }
+
+  const rows = JSON.parse(text) as RawActivityRow[];
+  return rows.map((r) => ({
+    eventId: r.event_id,
+    publicPlayerId: r.public_player_id,
+    displayName: r.display_name,
+    countryCode: r.country_code ?? null,
+    deltaMeters: Number(r.delta_meters),
+    createdAt: r.created_at,
+  }));
 }

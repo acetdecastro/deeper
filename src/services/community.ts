@@ -1,0 +1,187 @@
+import type { FetchLike } from './sync';
+
+export interface MinerProfile {
+  publicPlayerId: string;
+  displayName: string;
+  countryCode: string | null;
+  totalMeters: number;
+  rerollCooldownSeconds: number;
+}
+
+export interface LeaderboardEntry {
+  publicPlayerId: string;
+  displayName: string;
+  countryCode: string | null;
+  totalMeters: number;
+}
+
+export interface ActivityEvent {
+  eventId: string;
+  publicPlayerId: string;
+  displayName: string;
+  countryCode: string | null;
+  deltaMeters: number;
+  createdAt: string;
+}
+
+export interface CommunityFullResponse {
+  leaderboard: LeaderboardEntry[];
+  totalUniqueDiggers: number;
+  recentActivity: ActivityEvent[];
+  leaderboardUpdatedAt: string;
+  activityUpdatedAt: string;
+  stale: boolean;
+}
+
+export interface CommunityActivityResponse {
+  recentActivity: ActivityEvent[];
+  activityUpdatedAt: string;
+  stale: boolean;
+}
+
+export type ProfileUpdateResult =
+  | { status: 'ok'; profile: MinerProfile }
+  | { status: 'cooldown'; retryAfterSeconds: number; message: string }
+  | { status: 'error'; message: string };
+
+export async function fetchProfile(
+  idToken: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<MinerProfile | null> {
+  const res = await fetchImpl('/api/profile', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Profile read failed (${res.status})`);
+  }
+  const data = (await res.json()) as {
+    exists?: boolean;
+    profile?: MinerProfile | null;
+  };
+  return data.exists && data.profile ? data.profile : null;
+}
+
+export async function postRerollCallsign(
+  idToken: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<ProfileUpdateResult> {
+  try {
+    const res = await fetchImpl('/api/profile', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ action: 'reroll' }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      profile?: MinerProfile;
+      error?: string;
+      retryAfterSeconds?: number;
+    };
+
+    if (res.ok && payload.ok && payload.profile) {
+      return { status: 'ok', profile: payload.profile };
+    }
+    if (res.status === 429) {
+      const headerSec = Number(res.headers.get('Retry-After'));
+      const retryAfterSeconds =
+        typeof payload.retryAfterSeconds === 'number' && payload.retryAfterSeconds > 0
+          ? payload.retryAfterSeconds
+          : Number.isFinite(headerSec) && headerSec > 0
+            ? Math.ceil(headerSec)
+            : 60;
+      return {
+        status: 'cooldown',
+        retryAfterSeconds,
+        message:
+          payload.error ?? `Please wait ${retryAfterSeconds}s before rerolling.`,
+      };
+    }
+    return {
+      status: 'error',
+      message: payload.error ?? `Could not reroll callsign (${res.status})`,
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function postUpdateCountry(
+  idToken: string,
+  countryCode: string | null,
+  fetchImpl: FetchLike = fetch,
+): Promise<ProfileUpdateResult> {
+  try {
+    const res = await fetchImpl('/api/profile', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ action: 'set_country', countryCode }),
+    });
+    const payload = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      profile?: MinerProfile;
+      error?: string;
+    };
+
+    if (res.ok && payload.ok && payload.profile) {
+      return { status: 'ok', profile: payload.profile };
+    }
+    return {
+      status: 'error',
+      message: payload.error ?? `Could not update country (${res.status})`,
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      message: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export async function fetchCommunityActivity(
+  fetchImpl: FetchLike = fetch,
+): Promise<CommunityActivityResponse> {
+  const res = await fetchImpl('/api/community?view=activity', { method: 'GET' });
+  if (!res.ok) {
+    throw new Error(`Activity read failed (${res.status})`);
+  }
+  const data = (await res.json()) as Partial<CommunityActivityResponse>;
+  return {
+    recentActivity: Array.isArray(data.recentActivity) ? data.recentActivity : [],
+    activityUpdatedAt: data.activityUpdatedAt ?? new Date().toISOString(),
+    stale: Boolean(data.stale),
+  };
+}
+
+export async function fetchCommunityFull(
+  fetchImpl: FetchLike = fetch,
+): Promise<CommunityFullResponse> {
+  const res = await fetchImpl('/api/community', { method: 'GET' });
+  if (!res.ok) {
+    throw new Error(`Community read failed (${res.status})`);
+  }
+  const data = (await res.json()) as Partial<CommunityFullResponse>;
+  return {
+    leaderboard: Array.isArray(data.leaderboard) ? data.leaderboard : [],
+    totalUniqueDiggers:
+      typeof data.totalUniqueDiggers === 'number' &&
+      Number.isFinite(data.totalUniqueDiggers)
+        ? data.totalUniqueDiggers
+        : 0,
+    recentActivity: Array.isArray(data.recentActivity) ? data.recentActivity : [],
+    leaderboardUpdatedAt: data.leaderboardUpdatedAt ?? new Date().toISOString(),
+    activityUpdatedAt: data.activityUpdatedAt ?? new Date().toISOString(),
+    stale: Boolean(data.stale),
+  };
+}

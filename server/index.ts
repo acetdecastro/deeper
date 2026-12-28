@@ -6,12 +6,26 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { verifyBearerToken } from './auth.js';
 import {
+  getCachedLeaderboard,
+  getCachedRecentActivity,
+  recordRecentActivityEvent,
+  updateCachedPlayerAppearance,
+} from './communityCache.js';
+import { normalizeValidatedCountryCode } from './countries.js';
+import {
   DuplicateSubmissionError,
   ExcavationCompleteError,
+  LegacyPathDisabledError,
+  RerollCooldownError,
   SqlConnectError,
+  fetchCommunityLeaderboard,
+  fetchRecentActivity,
   fetchWorldState,
+  getPlayerProfile,
   recordDigLegacy,
   recordDigRaw,
+  rerollPlayerCallsign,
+  updatePlayerCountry,
 } from './sqlConnect.js';
 import { getCachedWorldState, setCachedWorldState } from './worldCache.js';
 
@@ -49,6 +63,16 @@ const legacyDeltaBodySchema = z
   .strict();
 
 const digBodySchema = z.union([rawPowerBodySchema, legacyDeltaBodySchema]);
+
+const profileBodySchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('reroll') }).strict(),
+  z
+    .object({
+      action: z.literal('set_country'),
+      countryCode: z.string().max(8).nullable(),
+    })
+    .strict(),
+]);
 
 // Conservative lazy in-memory per-UID rate limiter (no background timers)
 const digTimestampsByUid = new Map<string, number[]>();
@@ -167,16 +191,31 @@ app.post('/api/dig', async (c) => {
           );
 
     setCachedWorldState(result.world);
+
+    // Immediately update bounded recent-activity cache on newly accepted dig
+    if (result.acceptedDeltaMeters > 0 && !result.alreadyApplied && result.event) {
+      recordRecentActivityEvent(result.event);
+    }
+
     return c.json({
       ok: true,
       submissionId: payload.submissionId,
-      playerUid: decoded.uid,
       acceptedRawPower: result.acceptedRawPower,
       acceptedDeltaMeters: result.acceptedDeltaMeters,
       alreadyApplied: result.alreadyApplied,
       world: result.world,
+      player: result.player,
     });
   } catch (err) {
+    if (err instanceof LegacyPathDisabledError) {
+      return c.json(
+        {
+          error: err.message,
+          code: 'LEGACY_NOT_ALLOWED',
+        },
+        400,
+      );
+    }
     if (err instanceof ExcavationCompleteError) {
       return c.json(
         {
@@ -214,6 +253,159 @@ app.post('/api/dig', async (c) => {
       },
       500,
     );
+  }
+});
+
+// Authenticated miner profile endpoints (separate from public caches)
+app.get('/api/profile', async (c) => {
+  const decoded = await verifyBearerToken(c.req.header('authorization'));
+  if (!decoded) {
+    return c.json(
+      {
+        error: 'Unauthorized: invalid or missing Firebase ID token',
+        code: 'UNAUTHORIZED',
+      },
+      401,
+    );
+  }
+
+  try {
+    const profile = await getPlayerProfile(decoded.uid);
+    return c.json({
+      exists: profile !== null,
+      profile,
+    });
+  } catch (err) {
+    if (err instanceof SqlConnectError) {
+      console.error('[GET /api/profile] SQL Connect error:', err.status, err.body);
+      return c.json(
+        { error: 'Profile is temporarily unavailable.', code: 'UPSTREAM_ERROR' },
+        502,
+      );
+    }
+    console.error('[GET /api/profile] Unexpected error:', err);
+    return c.json({ error: 'Internal server error', code: 'INTERNAL_ERROR' }, 500);
+  }
+});
+
+app.post('/api/profile', async (c) => {
+  const decoded = await verifyBearerToken(c.req.header('authorization'));
+  if (!decoded) {
+    return c.json(
+      {
+        error: 'Unauthorized: invalid or missing Firebase ID token',
+        code: 'UNAUTHORIZED',
+      },
+      401,
+    );
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body', code: 'INVALID_BODY' }, 400);
+  }
+
+  const parsed = profileBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Invalid profile update payload', code: 'INVALID_PAYLOAD' },
+      400,
+    );
+  }
+
+  try {
+    const body = parsed.data;
+    if (body.action === 'reroll') {
+      const profile = await rerollPlayerCallsign(decoded.uid);
+      updateCachedPlayerAppearance(
+        profile.publicPlayerId,
+        profile.displayName,
+        profile.countryCode,
+      );
+      return c.json({ ok: true, profile });
+    }
+
+    const validatedCountry = normalizeValidatedCountryCode(body.countryCode);
+    if (validatedCountry === 'invalid') {
+      return c.json(
+        { error: 'Unsupported country code', code: 'INVALID_COUNTRY' },
+        400,
+      );
+    }
+
+    const profile = await updatePlayerCountry(decoded.uid, validatedCountry);
+    updateCachedPlayerAppearance(
+      profile.publicPlayerId,
+      profile.displayName,
+      profile.countryCode,
+    );
+    return c.json({ ok: true, profile });
+  } catch (err) {
+    if (err instanceof RerollCooldownError) {
+      c.header('Retry-After', String(err.retryAfterSeconds));
+      return c.json(
+        {
+          error: `Please wait ${err.retryAfterSeconds}s before rerolling your callsign.`,
+          code: 'REROLL_COOLDOWN',
+          retryAfterSeconds: err.retryAfterSeconds,
+        },
+        429,
+      );
+    }
+    if (err instanceof SqlConnectError) {
+      console.error('[POST /api/profile] SQL Connect error:', err.status, err.body);
+      return c.json(
+        { error: 'Could not update profile right now.', code: 'UPSTREAM_ERROR' },
+        502,
+      );
+    }
+    console.error('[POST /api/profile] Unexpected error:', err);
+    return c.json({ error: 'Internal server error', code: 'INTERNAL_ERROR' }, 500);
+  }
+});
+
+// Public community endpoint with lazy 15m leaderboard + 60s activity caching
+app.get('/api/community', async (c) => {
+  const view = c.req.query('view');
+
+  try {
+    if (view === 'activity') {
+      const activity = await getCachedRecentActivity(fetchRecentActivity);
+      return c.json({
+        recentActivity: activity.data.recentActivity,
+        activityUpdatedAt: activity.data.updatedAt,
+        stale: activity.stale,
+      });
+    }
+
+    const [leaderboard, activity] = await Promise.all([
+      getCachedLeaderboard(fetchCommunityLeaderboard),
+      getCachedRecentActivity(fetchRecentActivity),
+    ]);
+
+    return c.json({
+      leaderboard: leaderboard.data.leaderboard,
+      totalUniqueDiggers: leaderboard.data.totalUniqueDiggers,
+      recentActivity: activity.data.recentActivity,
+      leaderboardUpdatedAt: leaderboard.data.updatedAt,
+      activityUpdatedAt: activity.data.updatedAt,
+      stale: leaderboard.stale || activity.stale,
+    });
+  } catch (err) {
+    if (err instanceof SqlConnectError) {
+      console.error('[GET /api/community] SQL Connect error:', err.status, err.body);
+      return c.json(
+        {
+          error: 'Community data is temporarily unavailable.',
+          code: 'UPSTREAM_ERROR',
+        },
+        502,
+      );
+    }
+    console.error('[GET /api/community] Unexpected error:', err);
+    return c.json({ error: 'Internal server error', code: 'INTERNAL_ERROR' }, 500);
   }
 });
 

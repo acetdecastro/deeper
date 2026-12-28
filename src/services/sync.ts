@@ -7,6 +7,13 @@ export interface WorldApiResponse {
   cache?: string;
 }
 
+export interface ConfirmedPlayerSnapshot {
+  publicPlayerId: string;
+  displayName: string;
+  countryCode: string | null;
+  totalMeters: number;
+}
+
 export type DigSubmitResult =
   | {
       status: 'ok';
@@ -15,6 +22,7 @@ export type DigSubmitResult =
       acceptedDeltaMeters: number;
       alreadyApplied: boolean;
       world: WorldApiResponse;
+      player: ConfirmedPlayerSnapshot | null;
     }
   | { status: 'excavation_complete'; message: string }
   | { status: 'conflict'; message: string }
@@ -39,6 +47,25 @@ function parseRetryAfterMs(headerValue: string | null): number | null {
     return diff > 0 ? diff : null;
   }
   return null;
+}
+
+function parseOptionalPlayer(raw: unknown): ConfirmedPlayerSnapshot | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.publicPlayerId !== 'string' ||
+    typeof obj.displayName !== 'string' ||
+    typeof obj.totalMeters !== 'number' ||
+    !Number.isFinite(obj.totalMeters)
+  ) {
+    return null;
+  }
+  return {
+    publicPlayerId: obj.publicPlayerId,
+    displayName: obj.displayName,
+    countryCode: typeof obj.countryCode === 'string' ? obj.countryCode : null,
+    totalMeters: Math.max(0, Math.floor(obj.totalMeters)),
+  };
 }
 
 export async function fetchWorldFromServer(
@@ -106,10 +133,10 @@ export async function submitDigBatch({
       acceptedDeltaMeters?: unknown;
       alreadyApplied?: unknown;
       world?: Partial<WorldApiResponse>;
+      player?: unknown;
     } | null;
 
     if (res.ok) {
-      // Strictly validate all acknowledgment fields; never assume requested amount was accepted
       if (
         !payload ||
         payload.ok !== true ||
@@ -143,6 +170,7 @@ export async function submitDigBatch({
           total_depth_meters: payload.world.total_depth_meters,
           updated_at: payload.world.updated_at ?? new Date().toISOString(),
         },
+        player: parseOptionalPlayer(payload.player),
       };
     }
 

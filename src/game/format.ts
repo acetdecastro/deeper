@@ -1,3 +1,5 @@
+import { EARTH_TOTAL_DEPTH_METERS } from './config';
+
 export function formatDistance(meters: number): string {
   const safe = Number.isFinite(meters) && meters > 0 ? meters : 0;
   if (safe >= 1000) {
@@ -71,4 +73,56 @@ export function formatDuration(seconds: number): string {
     return secs > 0 && minutes < 5 ? `${minutes}m ${secs}s` : `${minutes}m`;
   }
   return `${secs}s`;
+}
+
+/**
+ * Formats personal share of global excavation from confirmed values only.
+ * Returns "0%" at zero depth or zero contribution, and "<0.01%" for very
+ * small positive percentages.
+ */
+export function formatContributionPercent(
+  confirmedPlayerMeters: number,
+  confirmedGlobalDepthMeters: number,
+): string {
+  if (
+    !Number.isFinite(confirmedPlayerMeters) ||
+    !Number.isFinite(confirmedGlobalDepthMeters) ||
+    confirmedPlayerMeters <= 0 ||
+    confirmedGlobalDepthMeters <= 0
+  ) {
+    return '0%';
+  }
+  const pct = Math.min(
+    100,
+    (confirmedPlayerMeters / confirmedGlobalDepthMeters) * 100,
+  );
+  if (pct > 0 && pct < 0.01) {
+    return '<0.01%';
+  }
+  return `${pct.toFixed(2)}%`;
+}
+
+export function formatEarthCompletionPercent(depthMeters: number): string {
+  if (!Number.isFinite(depthMeters) || depthMeters <= 0) {
+    return '0%';
+  }
+  const pct = Math.min(100, (depthMeters / EARTH_TOTAL_DEPTH_METERS) * 100);
+  if (pct > 0 && pct < 0.01) {
+    return '<0.01%';
+  }
+  return `${pct.toFixed(2)}%`;
+}
+
+export function formatRelativeTime(isoTimestamp: string, nowMs: number = Date.now()): string {
+  const parsed = Date.parse(isoTimestamp);
+  if (!Number.isFinite(parsed)) return '';
+  const diffSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (diffSec < 15) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
 }
