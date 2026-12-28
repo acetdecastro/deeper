@@ -1,6 +1,7 @@
 .git/
 .gitignore
 .env*
+firebase-applet-config.json
 Dockerfile
 .next/cache/
 node_modules/.cache/
@@ -14,3 +15,12 @@ coverage/
 /server/
 /sql/
 /tests/
+
+.local/
+.firebase/
+*.log
+*.log.*
+*-export/
+playwright-report/
+test-results/
+/scripts/

@@ -1,0 +1,22 @@
+services:
+  db:
+    image: postgres:16-alpine
+    ports: ["127.0.0.1:5432:5432"]
+    environment:
+      POSTGRES_DB: deeper_local
+      POSTGRES_PASSWORD: ${LOCAL_ADMIN:?}
+    volumes: [data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "deeper_local"]
+      interval: 1s
+      timeout: 3s
+      retries: 40
+  rest:
+    image: postgrest/postgrest:v12.2.12
+    ports: ["127.0.0.1:3001:3000"]
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${LOCAL_PASSWORD:?}@db:5432/deeper_local
+      PGRST_DB_ANON_ROLE: service_role
+      PGRST_DB_SCHEMAS: public
+volumes:
+  data:

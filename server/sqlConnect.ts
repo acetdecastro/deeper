@@ -1,5 +1,5 @@
 import { GoogleAuth } from 'google-auth-library';
-import { PROJECT_ID } from './auth.js';
+import { localPostgrest, PROJECT_ID } from './auth.js';
 import type {
   LeaderboardSnapshot,
   PublicActivityEvent,
@@ -78,15 +78,16 @@ export class SqlConnectError extends Error {
 const SQL_LOCATION = process.env.SQL_CONNECT_LOCATION || 'asia-southeast1';
 const SQL_SERVICE_ID = process.env.SQL_CONNECT_SERVICE_ID || 'deeper';
 
-const POSTGREST_BASE =
+const POSTGREST_BASE = localPostgrest ??
   `https://firebasedataconnect.googleapis.com/v1/projects/${PROJECT_ID}` +
   `/locations/${SQL_LOCATION}/services/${SQL_SERVICE_ID}/postgrest`;
 
-const googleAuth = new GoogleAuth({
+const googleAuth = localPostgrest ? null : new GoogleAuth({
   scopes: ['https://www.googleapis.com/auth/cloud-platform'],
 });
 
 async function getAccessToken(): Promise<string> {
+  if (!googleAuth) throw new Error('ADC disabled locally');
   const client = await googleAuth.getClient();
   const tokenResponse = await client.getAccessToken();
   const token =
@@ -101,10 +102,11 @@ async function postgrestFetch(
   relativePath: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  const accessToken = await getAccessToken();
   const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${accessToken}`);
-  headers.set('X-Goog-User-Project', PROJECT_ID);
+  if (!localPostgrest) {
+    headers.set('Authorization', `Bearer ${await getAccessToken()}`);
+    headers.set('X-Goog-User-Project', PROJECT_ID);
+  }
   headers.set('Accept', 'application/json');
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -112,6 +114,7 @@ async function postgrestFetch(
 
   return fetch(`${POSTGREST_BASE}/${relativePath}`, {
     ...init,
+    ...(localPostgrest && { redirect: 'error' }),
     headers,
   });
 }
