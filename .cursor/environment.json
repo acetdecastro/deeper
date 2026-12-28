@@ -1,0 +1,13 @@
+{
+  "name": "deeper-grok-build",
+  "baseInstall": "set -eu; export DEBIAN_FRONTEND=noninteractive; sudo apt-get update; sudo apt-get install -y -o Dpkg::Options::=--force-confold build-essential docker.io docker-compose-v2 iptables fuse-overlayfs uidmap; sudo groupadd -f docker; sudo usermod -aG docker \"$(id -un)\" || true; if [ ! -e /usr/bin/chromium ] && [ -x /usr/bin/google-chrome ]; then sudo ln -sfn /usr/bin/google-chrome /usr/bin/chromium; fi; export NVM_DIR=\"${NVM_DIR:-$HOME/.nvm}\"; if [ -s \"$NVM_DIR/nvm.sh\" ]; then . \"$NVM_DIR/nvm.sh\"; nvm install 24; nvm alias default 24; NODE24_BIN=\"$(dirname \"$(nvm which 24)\")\"; else NODE_VERSION=v24.24.0; mkdir -p \"$HOME/.local/node24\"; curl -fsSL \"https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz\" | tar -xJ -C \"$HOME/.local/node24\" --strip-components=1; NODE24_BIN=\"$HOME/.local/node24/bin\"; fi; if [ -d /usr/local/cargo/bin ] && [ -w /usr/local/cargo/bin ]; then ln -sfn \"$NODE24_BIN/node\" /usr/local/cargo/bin/node; ln -sfn \"$NODE24_BIN/npm\" /usr/local/cargo/bin/npm; ln -sfn \"$NODE24_BIN/npx\" /usr/local/cargo/bin/npx; fi; \"$NODE24_BIN/node\" -v; \"$NODE24_BIN/npm\" -v",
+  "install": "set -eu; NODE24_BIN=\"$(ls -d \"$HOME\"/.nvm/versions/node/v24.*/bin 2>/dev/null | sort -V | tail -n 1 || true)\"; if [ -z \"$NODE24_BIN\" ] && [ -x \"$HOME/.local/node24/bin/node\" ]; then NODE24_BIN=\"$HOME/.local/node24/bin\"; fi; export PATH=\"/usr/local/cargo/bin:${NODE24_BIN:+$NODE24_BIN:}$PATH\"; case \"$(node -v)\" in v24.*) ;; *) echo 'Node.js 24 is required for DEEPER development' >&2; node -v >&2; exit 1 ;; esac; node -v; npm -v; npm ci --no-audit --no-fund",
+  "start": "set +e; sudo groupadd -f docker; sudo usermod -aG docker \"$(id -un)\" || true; if ! docker info >/dev/null 2>&1 && ! sudo docker info >/dev/null 2>&1; then sudo service docker start >/dev/null 2>&1; if ! sudo docker info >/dev/null 2>&1; then sudo dockerd --host=unix:///var/run/docker.sock >/tmp/deeper-dockerd.log 2>&1 & fi; for i in $(seq 1 30); do sudo docker info >/dev/null 2>&1 && break; sleep 1; done; fi; if [ -S /var/run/docker.sock ]; then sudo chmod 666 /var/run/docker.sock; fi; exit 0",
+  "chromeExecutablePath": "/usr/bin/chromium",
+  "ports": [
+    {
+      "name": "vite",
+      "port": 5173
+    }
+  ]
+}
