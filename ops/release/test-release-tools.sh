@@ -502,6 +502,71 @@ assert_fail_match "38. Private player_uid key leak in /api/community?view=activi
   "leaked private JSON key\(s\): player_uid" \
   bash "$SCRIPT_DIR/smoke-test.sh" "http://127.0.0.1:${MOCK_PORT}"
 
+# 39-46. Unset fallback vs explicitly empty or whitespace-only VITE_FIREBASE_* shell variables
+assert_pass "39. Valid unset-variable fallback to .env.local for all 6 VITE_FIREBASE_* keys" \
+  env -u VITE_FIREBASE_API_KEY -u VITE_FIREBASE_AUTH_DOMAIN -u VITE_FIREBASE_PROJECT_ID \
+      -u VITE_FIREBASE_STORAGE_BUCKET -u VITE_FIREBASE_MESSAGING_SENDER_ID -u VITE_FIREBASE_APP_ID \
+      bash "$SCRIPT_DIR/preflight.sh" --dir "$FIX_VALID" --expected-commit "$VALID_SHA" --skip-gcloud
+
+EMPTY_KEY_IDX=40
+for empty_key in \
+  VITE_FIREBASE_API_KEY \
+  VITE_FIREBASE_AUTH_DOMAIN \
+  VITE_FIREBASE_PROJECT_ID \
+  VITE_FIREBASE_STORAGE_BUCKET \
+  VITE_FIREBASE_MESSAGING_SENDER_ID \
+  VITE_FIREBASE_APP_ID; do
+  assert_fail_match "${EMPTY_KEY_IDX}. Explicitly empty shell variable (${empty_key}='') alongside valid .env.local" \
+    "Required production Firebase environment variable ${empty_key} is explicitly set to an empty value" \
+    env "${empty_key}=" bash "$SCRIPT_DIR/preflight.sh" --dir "$FIX_VALID" --skip-gcloud
+  EMPTY_KEY_IDX=$((EMPTY_KEY_IDX + 1))
+done
+
+assert_fail_match "46. Whitespace-only shell variable (VITE_FIREBASE_PROJECT_ID='   ') alongside valid .env.local" \
+  "Required production Firebase environment variable VITE_FIREBASE_PROJECT_ID is set to a whitespace-only value" \
+  env VITE_FIREBASE_PROJECT_ID="   " bash "$SCRIPT_DIR/preflight.sh" --dir "$FIX_VALID" --skip-gcloud
+
+# 47-50. Directory entries in upload manifest and symlink containment/handling
+mkdir -p "$FIX_VALID/extras"
+printf '{"synthetic":true}\n' > "$FIX_VALID/extras/service-account.json"
+DIR_CRED_MANIFEST="$TMP_ROOT/dir-cred-manifest.txt"
+cp "$VALID_MANIFEST" "$DIR_CRED_MANIFEST"
+printf 'extras\n' >> "$DIR_CRED_MANIFEST"
+assert_fail_match "47. Directory entry (extras) hiding unlisted service-account.json" \
+  "directory entry not permitted: extras" \
+  bash "$SCRIPT_DIR/verify-package.sh" --dir "$FIX_VALID" --manifest "$DIR_CRED_MANIFEST"
+rm -rf "$FIX_VALID/extras"
+
+mkdir -p "$FIX_VALID/ordinary_dir"
+printf 'hello\n' > "$FIX_VALID/ordinary_dir/hello.txt"
+DIR_ORD_MANIFEST="$TMP_ROOT/dir-ord-manifest.txt"
+cp "$VALID_MANIFEST" "$DIR_ORD_MANIFEST"
+printf 'ordinary_dir\n' >> "$DIR_ORD_MANIFEST"
+assert_fail_match "48. Directory entry (ordinary_dir) containing ordinary unlisted files" \
+  "directory entry not permitted: ordinary_dir" \
+  bash "$SCRIPT_DIR/verify-package.sh" --dir "$FIX_VALID" --manifest "$DIR_ORD_MANIFEST"
+rm -rf "$FIX_VALID/ordinary_dir"
+
+OUTSIDE_TARGET="$TMP_ROOT/outside-secret.txt"
+printf 'outside\n' > "$OUTSIDE_TARGET"
+ln -s "$OUTSIDE_TARGET" "$FIX_VALID/escape-link.txt"
+ESCAPE_SYM_MANIFEST="$TMP_ROOT/escape-sym-manifest.txt"
+cp "$VALID_MANIFEST" "$ESCAPE_SYM_MANIFEST"
+printf 'escape-link.txt\n' >> "$ESCAPE_SYM_MANIFEST"
+assert_fail_match "49. Symlink resolving outside release root" \
+  "symlink resolves outside release root: escape-link\.txt" \
+  bash "$SCRIPT_DIR/verify-package.sh" --dir "$FIX_VALID" --manifest "$ESCAPE_SYM_MANIFEST"
+rm -f "$FIX_VALID/escape-link.txt"
+
+mkdir -p "$FIX_VALID/node_modules/.bin"
+ln -s "../hono/package.json" "$FIX_VALID/node_modules/.bin/hono-cli"
+SYM_VALID_MANIFEST="$TMP_ROOT/sym-valid-manifest.txt"
+cp "$VALID_MANIFEST" "$SYM_VALID_MANIFEST"
+printf 'node_modules/.bin/hono-cli\n' >> "$SYM_VALID_MANIFEST"
+assert_pass "50. Valid internal runtime file symlink (node_modules/.bin/hono-cli) in upload manifest" \
+  bash "$SCRIPT_DIR/verify-package.sh" --dir "$FIX_VALID" --manifest "$SYM_VALID_MANIFEST"
+rm -rf "$FIX_VALID/node_modules/.bin"
+
 echo "=== Summary: $PASSED passed, $FAILED failed ==="
 if [[ "$FAILED" -gt 0 ]]; then
   exit 1

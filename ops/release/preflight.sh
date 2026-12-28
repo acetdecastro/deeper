@@ -264,10 +264,22 @@ REQUIRED_VITE_KEYS=(
   "VITE_FIREBASE_APP_ID"
 )
 
+# Bash 3.2-compatible check: returns 0 if variable named $1 is set (even if empty), 1 if unset.
+is_var_set() {
+  local var_name="$1"
+  eval "[[ \"\${${var_name}+x}\" == \"x\" ]]"
+}
+
 CONFIG_ISSUES=0
 RESOLVED_FB_PROJECT=""
 for key in "${REQUIRED_VITE_KEYS[@]}"; do
-  shell_val="${!key:-}"
+  shell_is_set=0
+  shell_val=""
+  if is_var_set "$key"; then
+    shell_is_set=1
+    shell_val="${!key}"
+  fi
+
   file_val=""
   if [[ -f "$ENV_FILE" ]]; then
     if has_conflicting_duplicate_key "$ENV_FILE" "$key"; then
@@ -277,12 +289,30 @@ for key in "${REQUIRED_VITE_KEYS[@]}"; do
     file_val="$(read_env_key_from_file "$ENV_FILE" "$key")"
   fi
 
-  if [[ -n "$shell_val" && -n "$file_val" && "$shell_val" != "$file_val" ]]; then
+  if [[ "$shell_is_set" -eq 1 ]]; then
+    shell_trimmed="$(printf '%s' "$shell_val" | tr -d '[:space:]')"
+    if [[ -z "$shell_val" ]]; then
+      fail "Required production Firebase environment variable $key is explicitly set to an empty value"
+      CONFIG_ISSUES=1
+      continue
+    elif [[ -z "$shell_trimmed" ]]; then
+      fail "Required production Firebase environment variable $key is set to a whitespace-only value"
+      CONFIG_ISSUES=1
+      continue
+    fi
+  fi
+
+  if [[ "$shell_is_set" -eq 1 && -n "$file_val" && "$shell_val" != "$file_val" ]]; then
     fail "Conflicting configuration for $key between shell environment and .env.local"
     CONFIG_ISSUES=1
   fi
 
-  val="${shell_val:-$file_val}"
+  if [[ "$shell_is_set" -eq 1 ]]; then
+    val="$shell_val"
+  else
+    val="$file_val"
+  fi
+
   if [[ -z "$val" ]]; then
     fail "Missing required production Firebase build config key: $key"
     CONFIG_ISSUES=1

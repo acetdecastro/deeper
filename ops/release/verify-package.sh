@@ -98,8 +98,9 @@ if [[ "$MANIFEST_COUNT" -eq 0 ]]; then
   exit 1
 fi
 
-# 3. Validate manifest paths before any file reads or packaging
-# Reject absolute paths, parent-directory traversal, and paths resolving outside PKG_DIR.
+# 3. Validate manifest paths and entry types before any file reads or packaging
+# Reject absolute paths, parent-directory traversal, directory entries,
+# symlinks to directories, dangling symlinks, and paths resolving outside PKG_DIR.
 PATH_ERRORS="$(node -e '
   const fs = require("node:fs");
   const path = require("node:path");
@@ -115,21 +116,46 @@ PATH_ERRORS="$(node -e '
       errors.push("invalid path character: " + raw);
       continue;
     }
-    const segments = raw.split("/");
+    const normalized = raw.replace(/\/+$/, "");
+    const segments = normalized.split("/");
     if (segments.includes("..")) {
       errors.push("parent traversal: " + raw);
       continue;
     }
-    const candidate = path.resolve(root, raw);
+    const candidate = path.resolve(root, normalized);
     if (candidate !== root && !candidate.startsWith(root + path.sep)) {
       errors.push("escapes release root: " + raw);
       continue;
     }
-    if (fs.existsSync(candidate)) {
-      const real = fs.realpathSync(candidate);
+    let lstat;
+    try {
+      lstat = fs.lstatSync(candidate);
+    } catch {
+      continue; // missing files are reported in missing-file check
+    }
+    if (lstat.isDirectory()) {
+      errors.push("directory entry not permitted: " + raw);
+      continue;
+    }
+    if (lstat.isSymbolicLink()) {
+      let real;
+      try {
+        real = fs.realpathSync(candidate);
+      } catch {
+        errors.push("dangling symlink not permitted: " + raw);
+        continue;
+      }
       if (real !== root && !real.startsWith(root + path.sep)) {
         errors.push("symlink resolves outside release root: " + raw);
+        continue;
       }
+      if (fs.statSync(real).isDirectory()) {
+        errors.push("symlink to directory not permitted: " + raw);
+        continue;
+      }
+    } else if (!lstat.isFile()) {
+      errors.push("unsupported non-file entry: " + raw);
+      continue;
     }
   }
   if (errors.length > 0) {
@@ -139,12 +165,12 @@ PATH_ERRORS="$(node -e '
 
 if [[ -n "$PATH_ERRORS" ]]; then
   while IFS= read -r err; do
-    fail "Unsafe manifest path rejected ($err)"
+    fail "Unsafe manifest entry rejected ($err)"
   done <<< "$PATH_ERRORS"
   echo "PACKAGE VERIFICATION FAILED ($FAILURES issue(s))." >&2
   exit 1
 else
-  pass "All $MANIFEST_COUNT manifest paths are relative and confined to release directory"
+  pass "All $MANIFEST_COUNT manifest entries are individual files/file-symlinks confined to release directory"
 fi
 
 in_manifest() {
@@ -416,7 +442,28 @@ else
   )"
   EXTRACTED_MB="$(( (EXTRACTED_BYTES + 1048575) / 1048576 ))"
 
-  tar -czf "$TMP_TAR" -C "$PKG_DIR" -T "$TMP_LIST"
+  COPYFILE_DISABLE=1 tar -czf "$TMP_TAR" -C "$PKG_DIR" -T "$TMP_LIST"
+
+  # Verify final archive inventory matches the validated manifest (prevents silent expansion)
+  TMP_ARCHIVE_LIST="$TMP_DIR/archive-inventory.txt"
+  tar -tzf "$TMP_TAR" | sed 's#^\./##' | awk 'NF > 0' > "$TMP_ARCHIVE_LIST"
+  ARCHIVE_DIFF="$(node -e '
+    const fs = require("node:fs");
+    const manifest = new Set(fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).filter(Boolean));
+    const archived = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean);
+    const unexpected = archived.filter((entry) => !manifest.has(entry));
+    if (unexpected.length > 0) {
+      process.stdout.write(unexpected.slice(0, 10).join("\n"));
+    }
+  ' "$TMP_LIST" "$TMP_ARCHIVE_LIST")"
+  if [[ -n "$ARCHIVE_DIFF" ]]; then
+    while IFS= read -r extra; do
+      fail "Archive contains unlisted entry not in validated manifest: $extra"
+    done <<< "$ARCHIVE_DIFF"
+  else
+    pass "Final archive inventory matches validated manifest ($MANIFEST_COUNT entries)"
+  fi
+
   ARCHIVE_BYTES="$(wc -c < "$TMP_TAR" | tr -d ' ')"
   ARCHIVE_MB="$(( (ARCHIVE_BYTES + 1048575) / 1048576 ))"
 
