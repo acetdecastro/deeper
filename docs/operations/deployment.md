@@ -13,13 +13,12 @@ This runbook documents the proven, Starter Tier–compatible production deployme
 
 ## Step 1 — Select Reviewed Commit & Capture Pre-Deploy Baseline
 
-1. Fetch `origin/main` and verify the exact reviewed 40-character commit SHA:
+1. Fetch `origin/main` and confirm the exact reviewed 40-character commit SHA:
    ```bash
    git fetch origin main
    git log -n 5 --oneline FETCH_HEAD
-   RELEASE_SHA="<EXACT_REVIEWED_40_CHAR_SHA>"
    ```
-2. Record the currently serving Cloud Run revision, traffic allocation, and existing environment variable **names** (never print values):
+2. Record the currently serving Cloud Run revision, traffic allocation, and existing environment variable **names** (never print secret values):
    ```bash
    PREV_REV="$(gcloud run services describe deeper \
      --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
@@ -36,83 +35,98 @@ This runbook documents the proven, Starter Tier–compatible production deployme
      --region="asia-east1" \
      --format="json(spec.containers[0].env[].name)" --quiet
    ```
-3. Check for unapplied SQL migrations before deploying application code:
+
+---
+
+## Step 2 — Fail-Fast Isolated Build, Validation, Migration Gate & Deploy
+
+> [!IMPORTANT]
+> - **Fail-fast execution**: The release sequence below runs inside a strict `set -euo pipefail` subshell. Any failure in worktree creation, `.env.local` copy, `preflight.sh`, `npm ci`, `npm test`, `npm run typecheck`, `npm run build`, `npm prune`, `verify-package.sh`, or directory verification aborts immediately before `gcloud alpha run deploy` is reached.
+> - **Exit-code–preserving cleanup**: The `EXIT` trap removes `$WORKTREE` while preserving the original non-zero exit code (`rc=$?; ...; exit "$rc"`), so cleanup never conceals a failed step.
+> - **Environment-variable preservation**: **Omit `--set-env-vars`** during ordinary application-only deployments. Cloud Run's `--set-env-vars` replaces the entire environment variable set and deletes any omitted keys. Only pass `--update-env-vars="KEY=VALUE"` when an explicit configuration change is authorized.
+> - **Migration provenance**: Never inspect or apply SQL migrations from an unrelated active checkout. Always compare and (if explicitly authorized) apply migrations from **`"$WORKTREE/sql"`** after the exact reviewed `$RELEASE_SHA` worktree has been created and validated by `preflight.sh`.
+
+### Optional: Explicitly Authorized SQL Connect Migrations (From Verified `$WORKTREE/sql` Only)
+
+Before deploying an application release that depends on new schema/RPC migrations:
+1. Create and preflight-validate `$WORKTREE` pinned to `$RELEASE_SHA` first (see the fail-fast block below).
+2. Compare applied production migrations against `"$WORKTREE/sql/migrations/"`:
    ```bash
    gcloud alpha firebase sql services describe deeper \
      --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
      --location="asia-southeast1" \
      --format="json(migrations[].version,migrations[].name)" --quiet
+   ls -1 "$WORKTREE/sql/migrations"
    ```
-   If new `sql/migrations/*.sql` files exist and are explicitly authorized for the release, apply them **before** deploying the application:
+3. Only if new migrations exist in `"$WORKTREE/sql/migrations"` **and** are explicitly authorized for this release, apply them from `"$WORKTREE/sql"` before deploying the application:
    ```bash
    gcloud alpha firebase sql services update deeper \
      --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
-     --location="asia-southeast1" --sql-source-dir=sql/ --quiet
+     --location="asia-southeast1" \
+     --sql-source-dir="$WORKTREE/sql" --quiet
    ```
+4. **Database compatibility & rollback limitations**:
+   - Firebase SQL Connect migrations are **forward-only and immutable**. Never edit, delete, or destructively revert applied migrations.
+   - Author migrations to be additive and backwards-compatible (for example, default parameters on updated PostgreSQL RPCs) so the currently serving revision stays healthy during rollout and remains safe as an application rollback target.
 
----
+### Complete Fail-Fast Release Block
 
-## Step 2 — Prepare a Unique Isolated Worktree
-
-Use a uniquely generated temporary directory (never `rm -rf` a predictable path) so local branches and uncommitted work remain untouched:
+Set `RELEASE_SHA` and `PROD_ENV_LOCAL` (path to the gitignored production `.env.local` containing only the 6 public `VITE_FIREBASE_*` keys for `enhanced-coil-54flp`) and execute:
 
 ```bash
-WORKTREE="$(mktemp -d "${TMPDIR:-/tmp}/deeper-release.XXXXXX")"
-git worktree add --detach "$WORKTREE" "$RELEASE_SHA"
-```
+RELEASE_SHA="<EXACT_REVIEWED_40_CHAR_SHA>"
+PROD_ENV_LOCAL="/path/to/production/.env.local"
+OPS_DIR="$(pwd)/ops/release"
 
-Copy the gitignored production `.env.local` (containing only the 6 public `VITE_FIREBASE_*` keys for `enhanced-coil-54flp`) into `$WORKTREE/.env.local`.
-
----
-
-## Step 3 — Preflight, Build & Test
-
-1. Run read-only preflight validation against the isolated worktree:
-   ```bash
-   bash ops/release/preflight.sh \
-     --dir "$WORKTREE" \
-     --expected-commit "$RELEASE_SHA"
-   ```
-2. Install locked dependencies, run unit/integration tests, typecheck, and build:
-   ```bash
-   npm --prefix "$WORKTREE" ci --no-audit --no-fund
-   npm --prefix "$WORKTREE" test
-   npm --prefix "$WORKTREE" run typecheck
-   npm --prefix "$WORKTREE" run build
-   ```
-
----
-
-## Step 4 — Prune & Verify Upload Manifest
-
-1. Remove `.env.local` (Vite has already inlined `VITE_FIREBASE_*` into `dist/client/`) and prune development dependencies:
-   ```bash
-   rm -f "$WORKTREE/.env.local"
-   npm --prefix "$WORKTREE" prune --omit=dev
-   ```
-2. Validate the exact `gcloud meta list-files-for-upload` manifest (runtime entrypoints, referenced JS/CSS bundles, required PNG assets, core runtime dependencies, absence of forbidden artifacts, and compressed/extracted size limits):
-   ```bash
-   bash ops/release/verify-package.sh --dir "$WORKTREE"
-   ```
-   Do **not** proceed if `verify-package.sh` fails.
-
----
-
-## Step 5 — Deploy to Cloud Run (Preserving Existing Configuration)
-
-> [!IMPORTANT]
-> **Omit `--set-env-vars` during ordinary application-only deployments.**
-> Cloud Run's `--set-env-vars` replaces the entire environment variable set and removes any existing key omitted from the flag. Omitting env var flags preserves all existing production environment variables on `deeper`.
->
-> Only when an environment variable change is **explicitly authorized** should you pass `--update-env-vars="KEY=VALUE"` (which merges without deleting unrelated keys).
-
-Verify the target directory (`cd "$WORKTREE" || exit 1`) and deploy using `--no-build --base-image=nodejs22 --run-upload --max=1 --no-cpu-boost`:
-
-```bash
 (
-  cd "$WORKTREE" || exit 1
-  pwd
-  test -f dist/server/index.js && test -f dist/client/index.html || exit 1
+  set -euo pipefail
+
+  WORKTREE="$(mktemp -d "${TMPDIR:-/tmp}/deeper-release.XXXXXX")"
+  cleanup() {
+    local rc=$?
+    if [[ -n "${WORKTREE:-}" && -d "$WORKTREE" ]]; then
+      git worktree remove --force "$WORKTREE" >/dev/null 2>&1 || true
+      rm -rf "$WORKTREE" >/dev/null 2>&1 || true
+    fi
+    exit "$rc"
+  }
+  trap cleanup EXIT INT TERM
+
+  # 1. Isolated checkout pinned to exact reviewed SHA
+  git worktree add --detach "$WORKTREE" "$RELEASE_SHA"
+
+  # 2. Stage production Vite config (rejects unexpected .env* overrides in preflight)
+  test -f "$PROD_ENV_LOCAL"
+  cp "$PROD_ENV_LOCAL" "$WORKTREE/.env.local"
+
+  # 3. Read-only preflight on exact release worktree
+  bash "$OPS_DIR/preflight.sh" \
+    --dir "$WORKTREE" \
+    --expected-commit "$RELEASE_SHA"
+
+  # 4. Migration provenance gate: verify no unauthorized unapplied migrations exist in $WORKTREE/sql
+  #    (If a migration IS authorized, apply with --sql-source-dir="$WORKTREE/sql" here before step 5.)
+
+  # 5. Clean install, tests, typecheck, and production build
+  npm --prefix "$WORKTREE" ci --no-audit --no-fund
+  npm --prefix "$WORKTREE" test
+  npm --prefix "$WORKTREE" run typecheck
+  npm --prefix "$WORKTREE" run build
+
+  # 6. Remove staged .env.local (inlined by Vite) and prune dev dependencies
+  rm -f "$WORKTREE/.env.local"
+  npm --prefix "$WORKTREE" prune --omit=dev
+
+  # 7. Verify exact gcloud upload manifest, entrypoints, assets, credentials, and sizes
+  bash "$OPS_DIR/verify-package.sh" --dir "$WORKTREE"
+
+  # 8. Enter verified release directory and confirm runtime entrypoints before deploy
+  cd "$WORKTREE"
+  test "$(pwd -P)" = "$(cd "$WORKTREE" && pwd -P)"
+  test -f dist/server/index.js
+  test -f dist/client/index.html
+
+  # 9. Deploy to Cloud Run (omit --set-env-vars to preserve existing production env vars)
   CLOUDSDK_CORE_INTERACTIVE_UX_STYLE=OFF gcloud alpha run deploy deeper \
     --project="enhanced-coil-54flp" \
     --billing-project="enhanced-coil-54flp" \
@@ -125,7 +139,9 @@ Verify the target directory (`cd "$WORKTREE" || exit 1`) and deploy using `--no-
 
 ---
 
-## Step 6 — Post-Deployment Verification & Safe Cleanup
+## Step 3 — Post-Deployment Verification
+
+Run only after the fail-fast release block above exits `0`:
 
 1. Confirm the new revision is `Ready: True`, receives `100%` traffic, and preserved all existing environment variable names:
    ```bash
@@ -157,10 +173,4 @@ Verify the target directory (`cd "$WORKTREE" || exit 1`) and deploy using `--no-
      "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"deeper\" AND resource.labels.revision_name=\"${NEW_REV}\" AND severity>=WARNING" \
      --project="enhanced-coil-54flp" --billing-project="enhanced-coil-54flp" \
      --limit=20 --format="value(timestamp,severity,textPayload)" --quiet
-   ```
-
-4. Safely remove the temporary worktree:
-   ```bash
-   git worktree remove --force "$WORKTREE"
-   rmdir "$WORKTREE" 2>/dev/null || true
    ```

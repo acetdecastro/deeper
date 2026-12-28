@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # DEEPER — Read-Only Production Smoke Test (macOS & Linux portable)
-# Strictly GET/HEAD only. Never mutates state or prints credentials/private payloads.
+# Strictly GET/HEAD only. Never mutates state, follows arbitrary external
+# asset URLs, or prints credentials/private payloads.
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
@@ -65,34 +66,97 @@ else
   fail "GET / failed (HTTP $SHELL_CODE or unexpected content)"
 fi
 
-# 2. Static JS & CSS assets referenced in index.html
-JS_ASSET="$(grep -oE '/assets/[^"]+\.js' "$SHELL_BODY" | head -n 1 || true)"
-CSS_ASSET="$(grep -oE '/assets/[^"]+\.css' "$SHELL_BODY" | head -n 1 || true)"
+# 2. Validate EVERY same-origin JS, CSS, and modulepreload entrypoint referenced in GET / HTML
+ENTRYPOINTS_FILE="$TMP_DIR/entrypoints.tsv"
+if [[ -s "$SHELL_BODY" ]]; then
+  node -e '
+    const fs = require("node:fs");
+    const html = fs.readFileSync(process.argv[1], "utf8");
+    const seen = new Set();
+    const out = [];
 
-if [[ -n "$JS_ASSET" ]]; then
-  JS_HDR="$TMP_DIR/js.hdr"
-  JS_CODE="$(curl -sS -I --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
-    -D "$JS_HDR" -o /dev/null -w '%{http_code}' "$BASE_URL$JS_ASSET" 2>/dev/null || echo "000")"
-  if [[ "$JS_CODE" == "200" ]] && grep -qiE 'content-type:.*(javascript|ecmascript)' "$JS_HDR"; then
-    pass "Static JS asset $JS_ASSET returned 200 with JavaScript MIME type"
-  else
-    fail "Static JS asset $JS_ASSET failed (HTTP $JS_CODE)"
-  fi
+    function parseAttrs(tag) {
+      const attrs = {};
+      const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'\''([^'\'']*)'\''|([^\s"'\''=<>`]+))/g;
+      let m;
+      while ((m = re.exec(tag)) !== null) {
+        attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? "";
+      }
+      return attrs;
+    }
+
+    function addSameOrigin(kind, ref) {
+      if (!ref) return;
+      const trimmed = ref.trim();
+      // Ignore arbitrary external URLs and non-HTTP schemes
+      if (/^(https?:)?\/\//i.test(trimmed) || /^(data|blob|javascript):/i.test(trimmed)) return;
+      const normalized = trimmed.startsWith("/") ? trimmed : "/" + trimmed.replace(/^\.\//, "");
+      const key = kind + "\t" + normalized;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(key);
+      }
+    }
+
+    const scriptRe = /<script\b[^>]*>/gi;
+    let m;
+    while ((m = scriptRe.exec(html)) !== null) {
+      const attrs = parseAttrs(m[0]);
+      if (attrs.src) addSameOrigin("js", attrs.src);
+    }
+
+    const linkRe = /<link\b[^>]*>/gi;
+    while ((m = linkRe.exec(html)) !== null) {
+      const attrs = parseAttrs(m[0]);
+      const rel = (attrs.rel || "").toLowerCase().split(/\s+/);
+      if (attrs.href && rel.includes("stylesheet")) {
+        addSameOrigin("css", attrs.href);
+      } else if (attrs.href && rel.includes("modulepreload")) {
+        addSameOrigin("modulepreload", attrs.href);
+      }
+    }
+
+    if (out.length > 0) process.stdout.write(out.join("\n") + "\n");
+  ' "$SHELL_BODY" > "$ENTRYPOINTS_FILE"
 else
-  fail "Could not locate JS bundle reference in GET / HTML"
+  : > "$ENTRYPOINTS_FILE"
 fi
 
-if [[ -n "$CSS_ASSET" ]]; then
-  CSS_HDR="$TMP_DIR/css.hdr"
-  CSS_CODE="$(curl -sS -I --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
-    -D "$CSS_HDR" -o /dev/null -w '%{http_code}' "$BASE_URL$CSS_ASSET" 2>/dev/null || echo "000")"
-  if [[ "$CSS_CODE" == "200" ]] && grep -qi 'content-type:.*text/css' "$CSS_HDR"; then
-    pass "Static CSS asset $CSS_ASSET returned 200 with text/css MIME type"
-  else
-    fail "Static CSS asset $CSS_ASSET failed (HTTP $CSS_CODE)"
-  fi
-else
-  fail "Could not locate CSS bundle reference in GET / HTML"
+JS_COUNT=0
+CSS_COUNT=0
+ASSET_IDX=0
+while IFS=$'\t' read -r kind asset_path; do
+  [[ -z "$kind" ]] && continue
+  ASSET_IDX=$((ASSET_IDX + 1))
+  ASSET_HDR="$TMP_DIR/asset-${ASSET_IDX}.hdr"
+  ASSET_CODE="$(curl -sS -I --connect-timeout "$CONNECT_TIMEOUT" --max-time "$MAX_TIME" \
+    -D "$ASSET_HDR" -o /dev/null -w '%{http_code}' "${BASE_URL}${asset_path}" 2>/dev/null || echo "000")"
+
+  case "$kind" in
+    js|modulepreload)
+      [[ "$kind" == "js" ]] && JS_COUNT=$((JS_COUNT + 1))
+      if [[ "$ASSET_CODE" == "200" ]] && grep -qiE 'content-type:.*(javascript|ecmascript)' "$ASSET_HDR"; then
+        pass "Static $kind asset $asset_path returned 200 with JavaScript MIME type"
+      else
+        fail "Static $kind asset $asset_path failed (HTTP $ASSET_CODE or invalid JavaScript MIME type)"
+      fi
+      ;;
+    css)
+      CSS_COUNT=$((CSS_COUNT + 1))
+      if [[ "$ASSET_CODE" == "200" ]] && grep -qi 'content-type:.*text/css' "$ASSET_HDR"; then
+        pass "Static CSS asset $asset_path returned 200 with text/css MIME type"
+      else
+        fail "Static CSS asset $asset_path failed (HTTP $ASSET_CODE or invalid CSS MIME type)"
+      fi
+      ;;
+  esac
+done < "$ENTRYPOINTS_FILE"
+
+if [[ "$JS_COUNT" -eq 0 ]]; then
+  fail "Could not locate any same-origin JS bundle reference in GET / HTML"
+fi
+if [[ "$CSS_COUNT" -eq 0 ]]; then
+  fail "Could not locate any same-origin CSS bundle reference in GET / HTML"
 fi
 
 # 3. Required game rendering PNG assets (HEAD)
@@ -107,7 +171,7 @@ for png in "${REQUIRED_PNGS[@]}"; do
   if [[ "$PNG_CODE" == "200" ]] && grep -qi 'content-type:.*image/png' "$PNG_HDR"; then
     pass "Rendering asset $png returned 200 image/png"
   else
-    fail "Rendering asset $png failed (HTTP $PNG_CODE)"
+    fail "Rendering asset $png failed (HTTP $PNG_CODE or invalid PNG MIME type)"
   fi
 done
 

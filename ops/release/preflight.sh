@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # DEEPER — Read-Only Release Preflight Validation (macOS & Linux portable)
-# Never enables billing, APIs, or services and never prints secret values.
+# Never enables billing, APIs, or services, never sources dotenv files,
+# and never prints secret values or full environment file contents.
 set -euo pipefail
 
 EXPECTED_REPO="acetdecastro/deeper"
@@ -76,21 +77,62 @@ normalize_github_repo() {
   printf '%s' "$cleaned"
 }
 
+# Safely parse a key from a dotenv file without sourcing it as shell code.
 read_env_key_from_file() {
   local file="$1"
   local key="$2"
   if [[ ! -f "$file" ]]; then
     return 0
   fi
-  awk -F= -v k="$key" '
-    $0 ~ "^[[:space:]]*" k "=" {
-      sub("^[[:space:]]*" k "=", "", $0)
-      sub(/\r$/, "", $0)
-      gsub(/^["'\'']|["'\'']$/, "", $0)
-      val = $0
+  awk -v k="$key" '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line ~ "^[[:space:]]*#") next
+      if (line ~ "^[[:space:]]*(export[[:space:]]+)?" k "[[:space:]]*=") {
+        sub("^[[:space:]]*(export[[:space:]]+)?" k "[[:space:]]*=", "", line)
+        sub(/^[[:space:]]+/, "", line)
+        sub(/[[:space:]]+$/, "", line)
+        if ((line ~ /^".*"$/) || (line ~ /^'\''.*'\''$/)) {
+          line = substr(line, 2, length(line) - 2)
+        }
+        val = line
+      }
     }
     END { printf "%s", val }
   ' "$file"
+}
+
+# Check if a key is defined multiple times with different values in the same file.
+has_conflicting_duplicate_key() {
+  local file="$1"
+  local key="$2"
+  if [[ ! -f "$file" ]]; then
+    return 1
+  fi
+  local unique_count
+  unique_count="$(awk -v k="$key" '
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (line ~ "^[[:space:]]*#") next
+      if (line ~ "^[[:space:]]*(export[[:space:]]+)?" k "[[:space:]]*=") {
+        sub("^[[:space:]]*(export[[:space:]]+)?" k "[[:space:]]*=", "", line)
+        sub(/^[[:space:]]+/, "", line)
+        sub(/[[:space:]]+$/, "", line)
+        if ((line ~ /^".*"$/) || (line ~ /^'\''.*'\''$/)) {
+          line = substr(line, 2, length(line) - 2)
+        }
+        seen[line] = 1
+      }
+    }
+    END {
+      n = 0
+      for (v in seen) n++
+      printf "%d", n
+    }
+  ' "$file")"
+  [[ "$unique_count" -gt 1 ]]
 }
 
 echo "=== DEEPER Release Preflight (read-only) ==="
@@ -143,7 +185,7 @@ else
   fi
 fi
 
-# 3. Check for accidental emulator or local DB flags in active shell environment
+# 3. Reject forbidden emulator or local DB flags in active shell environment
 FORBIDDEN_VARS=(
   "VITE_USE_FIREBASE_EMULATOR"
   "FIREBASE_AUTH_EMULATOR_HOST"
@@ -162,14 +204,54 @@ if [[ "$ENV_FORBIDDEN_HIT" -eq 0 ]]; then
   pass "No forbidden emulator/local DB flags in active shell environment"
 fi
 
-# 4. Require production Firebase web config (from .env.local or exported env)
+# 4. Reject unexpected dotenv files that could override production Vite builds
+# Only .env.local (optional) and .env.example (template) are permitted in the release root.
+UNEXPECTED_ENV_FOUND=0
+if [[ -d "$REPO_DIR" ]]; then
+  for candidate in \
+    "$REPO_DIR/.env" \
+    "$REPO_DIR/.env.production" \
+    "$REPO_DIR/.env.production.local" \
+    "$REPO_DIR/.env.development" \
+    "$REPO_DIR/.env.development.local" \
+    "$REPO_DIR/.env.test" \
+    "$REPO_DIR/.env.test.local"; do
+    if [[ -e "$candidate" ]]; then
+      fail "Unexpected dotenv override file present in release directory: $(basename "$candidate")"
+      UNEXPECTED_ENV_FOUND=1
+    fi
+  done
+
+  # Also catch any other .env.* variant in the release root (excluding .env.local and .env.example)
+  while IFS= read -r envpath; do
+    base="$(basename "$envpath")"
+    case "$base" in
+      .env.local|.env.example|.env|.env.production|.env.production.local|.env.development|.env.development.local|.env.test|.env.test.local)
+        ;;
+      *)
+        fail "Unexpected dotenv file present in release directory: $base"
+        UNEXPECTED_ENV_FOUND=1
+        ;;
+    esac
+  done < <(find "$REPO_DIR" -maxdepth 1 -name '.env*' 2>/dev/null | sort)
+fi
+
+if [[ "$UNEXPECTED_ENV_FOUND" -eq 0 ]]; then
+  pass "No unexpected dotenv override files present in release directory"
+fi
+
+# 5. Require unambiguous production Firebase web config (from .env.local and/or shell env)
 ENV_FILE="$REPO_DIR/.env.local"
 if [[ -f "$ENV_FILE" ]]; then
-  if grep -qE '^[[:space:]]*(VITE_USE_FIREBASE_EMULATOR|FIREBASE_AUTH_EMULATOR_HOST|USE_LOCAL_DATABASE|POSTGREST_URL)=' "$ENV_FILE"; then
+  if grep -qE '^[[:space:]]*(export[[:space:]]+)?(VITE_USE_FIREBASE_EMULATOR|FIREBASE_AUTH_EMULATOR_HOST|USE_LOCAL_DATABASE|POSTGREST_URL)[[:space:]]*=' "$ENV_FILE"; then
     fail ".env.local contains forbidden emulator/local DB keys"
   fi
   if grep -qE 'demo-|127\.0\.0\.1:9099|localhost:9099' "$ENV_FILE"; then
     fail ".env.local contains demo/emulator values"
+  fi
+  FILE_FB_ADMIN_PROJ="$(read_env_key_from_file "$ENV_FILE" "FIREBASE_PROJECT_ID")"
+  if [[ -n "$FILE_FB_ADMIN_PROJ" && "$FILE_FB_ADMIN_PROJ" != "$EXPECTED_PROJECT" ]]; then
+    fail ".env.local defines conflicting FIREBASE_PROJECT_ID (expected $EXPECTED_PROJECT)"
   fi
 fi
 
@@ -182,20 +264,32 @@ REQUIRED_VITE_KEYS=(
   "VITE_FIREBASE_APP_ID"
 )
 
-MISSING_CONFIG=0
+CONFIG_ISSUES=0
 RESOLVED_FB_PROJECT=""
 for key in "${REQUIRED_VITE_KEYS[@]}"; do
-  val="${!key:-}"
-  if [[ -z "$val" && -f "$ENV_FILE" ]]; then
-    val="$(read_env_key_from_file "$ENV_FILE" "$key")"
+  shell_val="${!key:-}"
+  file_val=""
+  if [[ -f "$ENV_FILE" ]]; then
+    if has_conflicting_duplicate_key "$ENV_FILE" "$key"; then
+      fail ".env.local contains conflicting duplicate definitions for $key"
+      CONFIG_ISSUES=1
+    fi
+    file_val="$(read_env_key_from_file "$ENV_FILE" "$key")"
   fi
+
+  if [[ -n "$shell_val" && -n "$file_val" && "$shell_val" != "$file_val" ]]; then
+    fail "Conflicting configuration for $key between shell environment and .env.local"
+    CONFIG_ISSUES=1
+  fi
+
+  val="${shell_val:-$file_val}"
   if [[ -z "$val" ]]; then
     fail "Missing required production Firebase build config key: $key"
-    MISSING_CONFIG=1
+    CONFIG_ISSUES=1
   else
-    if [[ "$val" == demo-* || "$val" == *"demo-deeper"* || "$val" == *"127.0.0.1:9099"* ]]; then
+    if [[ "$val" == demo-* || "$val" == *"demo-deeper"* || "$val" == *"127.0.0.1:9099"* || "$val" == *"localhost:9099"* ]]; then
       fail "Production Firebase build config key $key contains demo/emulator value"
-      MISSING_CONFIG=1
+      CONFIG_ISSUES=1
     fi
     if [[ "$key" == "VITE_FIREBASE_PROJECT_ID" ]]; then
       RESOLVED_FB_PROJECT="$val"
@@ -203,8 +297,8 @@ for key in "${REQUIRED_VITE_KEYS[@]}"; do
   fi
 done
 
-if [[ "$MISSING_CONFIG" -eq 0 ]]; then
-  pass "All 6 required VITE_FIREBASE_* build configuration keys are present and non-empty"
+if [[ "$CONFIG_ISSUES" -eq 0 ]]; then
+  pass "All 6 required VITE_FIREBASE_* build configuration keys are present, unambiguous, and non-empty"
 fi
 
 if [[ -n "$RESOLVED_FB_PROJECT" ]]; then
@@ -223,7 +317,7 @@ if [[ -n "${FIREBASE_PROJECT_ID:-}" ]]; then
   fi
 fi
 
-# 5. Required workspace config files
+# 6. Required workspace config files
 for req in package.json package-lock.json .gcloudignore; do
   if [[ -f "$REPO_DIR/$req" ]]; then
     pass "Required file present: $req"
@@ -232,7 +326,7 @@ for req in package.json package-lock.json .gcloudignore; do
   fi
 done
 
-# 6. Live gcloud Starter Tier, project, and Cloud Run service checks (read-only)
+# 7. Live gcloud Starter Tier, project, and Cloud Run service checks (read-only)
 if [[ "$SKIP_GCLOUD" -eq 0 ]] && command -v gcloud >/dev/null 2>&1; then
   ACTIVE_PROJECT="$(gcloud config get project --quiet 2>/dev/null || true)"
   if [[ "$ACTIVE_PROJECT" == "$EXPECTED_PROJECT" ]]; then

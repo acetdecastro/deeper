@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # DEEPER — Read-Only Production Package Verification (macOS & Linux portable)
-# Strictly validates the actual Cloud Run upload manifest, required runtime files,
-# referenced JS/CSS entrypoints, rendering assets, dependencies, forbidden files,
-# and both extracted & compressed upload sizes.
+# Strictly validates the actual Cloud Run upload manifest, manifest path safety,
+# required runtime files, every referenced JS/CSS/modulepreload entrypoint,
+# rendering assets, dependencies, credential/forbidden artifacts, and sizes.
 set -euo pipefail
 
 PKG_DIR="."
@@ -55,7 +55,13 @@ if [[ ! -d "$PKG_DIR" ]]; then
   exit 1
 fi
 
-# 1. Obtain the actual upload manifest (fail closed in production mode!)
+if ! command -v node >/dev/null 2>&1; then
+  fail "Missing required tool: node"
+  echo "PACKAGE VERIFICATION FAILED ($FAILURES issue(s))." >&2
+  exit 1
+fi
+
+# 1. Obtain the actual upload manifest (fail closed in production mode)
 if [[ -n "$MANIFEST_FILE" ]]; then
   if [[ ! -f "$MANIFEST_FILE" ]]; then
     fail "Explicit manifest file not found: $MANIFEST_FILE"
@@ -92,12 +98,61 @@ if [[ "$MANIFEST_COUNT" -eq 0 ]]; then
   exit 1
 fi
 
+# 3. Validate manifest paths before any file reads or packaging
+# Reject absolute paths, parent-directory traversal, and paths resolving outside PKG_DIR.
+PATH_ERRORS="$(node -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = fs.realpathSync(process.argv[1]);
+  const lines = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean);
+  const errors = [];
+  for (const raw of lines) {
+    if (raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw)) {
+      errors.push("absolute path: " + raw);
+      continue;
+    }
+    if (raw.includes("\\") || raw.includes("\0")) {
+      errors.push("invalid path character: " + raw);
+      continue;
+    }
+    const segments = raw.split("/");
+    if (segments.includes("..")) {
+      errors.push("parent traversal: " + raw);
+      continue;
+    }
+    const candidate = path.resolve(root, raw);
+    if (candidate !== root && !candidate.startsWith(root + path.sep)) {
+      errors.push("escapes release root: " + raw);
+      continue;
+    }
+    if (fs.existsSync(candidate)) {
+      const real = fs.realpathSync(candidate);
+      if (real !== root && !real.startsWith(root + path.sep)) {
+        errors.push("symlink resolves outside release root: " + raw);
+      }
+    }
+  }
+  if (errors.length > 0) {
+    process.stdout.write(errors.slice(0, 10).join("\n"));
+  }
+' "$PKG_DIR" "$TMP_LIST")"
+
+if [[ -n "$PATH_ERRORS" ]]; then
+  while IFS= read -r err; do
+    fail "Unsafe manifest path rejected ($err)"
+  done <<< "$PATH_ERRORS"
+  echo "PACKAGE VERIFICATION FAILED ($FAILURES issue(s))." >&2
+  exit 1
+else
+  pass "All $MANIFEST_COUNT manifest paths are relative and confined to release directory"
+fi
+
 in_manifest() {
   local target="$1"
   grep -Fxq "$target" "$TMP_LIST"
 }
 
-# 3. Verify required runtime files exist on disk AND are included in the upload manifest
+# 4. Verify required runtime files exist on disk AND are included in the upload manifest
 REQUIRED_FILES=(
   "package.json"
   "dist/client/index.html"
@@ -113,8 +168,8 @@ for rel in "${REQUIRED_FILES[@]}"; do
   fi
 done
 
-# 4. Verify server entrypoint syntax
-if [[ -f "$PKG_DIR/dist/server/index.js" ]] && command -v node >/dev/null 2>&1; then
+# 5. Verify server entrypoint syntax
+if [[ -f "$PKG_DIR/dist/server/index.js" ]]; then
   if node --check "$PKG_DIR/dist/server/index.js" 2>/dev/null; then
     pass "Server entrypoint syntax check passed (dist/server/index.js)"
   else
@@ -122,35 +177,94 @@ if [[ -f "$PKG_DIR/dist/server/index.js" ]] && command -v node >/dev/null 2>&1; 
   fi
 fi
 
-# 5. Verify JS & CSS entrypoints referenced by dist/client/index.html exist AND are in the upload manifest
+# 6. Verify EVERY local JS, CSS, and modulepreload entrypoint referenced in dist/client/index.html
 if [[ -f "$PKG_DIR/dist/client/index.html" ]]; then
-  JS_REF="$(grep -oE '/assets/[^"]+\.js' "$PKG_DIR/dist/client/index.html" | head -n 1 || true)"
-  CSS_REF="$(grep -oE '/assets/[^"]+\.css' "$PKG_DIR/dist/client/index.html" | head -n 1 || true)"
+  ENTRYPOINTS_FILE="$TMP_DIR/entrypoints.tsv"
+  node -e '
+    const fs = require("node:fs");
+    const html = fs.readFileSync(process.argv[1], "utf8");
+    const seen = new Set();
+    const out = [];
 
-  if [[ -z "$JS_REF" ]]; then
-    fail "No JS bundle reference found in dist/client/index.html"
-  else
-    JS_REL="dist/client${JS_REF}"
-    if [[ -f "$PKG_DIR/$JS_REL" ]] && in_manifest "$JS_REL"; then
-      pass "Referenced JS bundle exists and is in upload manifest: $JS_REL"
-    else
-      fail "Referenced JS bundle missing or excluded from upload manifest: $JS_REL"
+    function parseAttrs(tag) {
+      const attrs = {};
+      const re = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'\''([^'\'']*)'\''|([^\s"'\''=<>`]+))/g;
+      let m;
+      while ((m = re.exec(tag)) !== null) {
+        attrs[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? "";
+      }
+      return attrs;
+    }
+
+    function addLocal(kind, ref) {
+      if (!ref) return;
+      const trimmed = ref.trim();
+      if (/^(https?:)?\/\//i.test(trimmed) || /^(data|blob|javascript):/i.test(trimmed)) return;
+      const clean = trimmed.split(/[?#]/)[0].replace(/^\/+/, "").replace(/^\.\//, "");
+      if (!clean) return;
+      const key = kind + "\t" + clean;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(key);
+      }
+    }
+
+    const scriptRe = /<script\b[^>]*>/gi;
+    let m;
+    while ((m = scriptRe.exec(html)) !== null) {
+      const attrs = parseAttrs(m[0]);
+      if (attrs.src) addLocal("js", attrs.src);
+    }
+
+    const linkRe = /<link\b[^>]*>/gi;
+    while ((m = linkRe.exec(html)) !== null) {
+      const attrs = parseAttrs(m[0]);
+      const rel = (attrs.rel || "").toLowerCase().split(/\s+/);
+      if (attrs.href && rel.includes("stylesheet")) {
+        addLocal("css", attrs.href);
+      } else if (attrs.href && rel.includes("modulepreload")) {
+        addLocal("modulepreload", attrs.href);
+      }
+    }
+
+    if (out.length > 0) process.stdout.write(out.join("\n") + "\n");
+  ' "$PKG_DIR/dist/client/index.html" > "$ENTRYPOINTS_FILE"
+
+  JS_COUNT=0
+  CSS_COUNT=0
+  PRELOAD_COUNT=0
+  while IFS=$'\t' read -r kind relpath; do
+    [[ -z "$kind" ]] && continue
+    case "$kind" in
+      js) JS_COUNT=$((JS_COUNT + 1)) ;;
+      css) CSS_COUNT=$((CSS_COUNT + 1)) ;;
+      modulepreload) PRELOAD_COUNT=$((PRELOAD_COUNT + 1)) ;;
+    esac
+
+    if [[ "$relpath" == *".."* ]]; then
+      fail "Unsafe frontend $kind reference in index.html: $relpath"
+      continue
     fi
+
+    FULL_REL="dist/client/${relpath}"
+    if [[ -f "$PKG_DIR/$FULL_REL" ]] && in_manifest "$FULL_REL"; then
+      pass "Referenced $kind entrypoint exists and is in upload manifest: $FULL_REL"
+    elif [[ ! -f "$PKG_DIR/$FULL_REL" ]]; then
+      fail "Referenced $kind entrypoint missing on disk: $FULL_REL"
+    else
+      fail "Referenced $kind entrypoint excluded from upload manifest: $FULL_REL"
+    fi
+  done < "$ENTRYPOINTS_FILE"
+
+  if [[ "$JS_COUNT" -eq 0 ]]; then
+    fail "No local JS entrypoint reference found in dist/client/index.html"
   fi
-
-  if [[ -z "$CSS_REF" ]]; then
-    fail "No CSS bundle reference found in dist/client/index.html"
-  else
-    CSS_REL="dist/client${CSS_REF}"
-    if [[ -f "$PKG_DIR/$CSS_REL" ]] && in_manifest "$CSS_REL"; then
-      pass "Referenced CSS bundle exists and is in upload manifest: $CSS_REL"
-    else
-      fail "Referenced CSS bundle missing or excluded from upload manifest: $CSS_REL"
-    fi
+  if [[ "$CSS_COUNT" -eq 0 ]]; then
+    fail "No local CSS entrypoint reference found in dist/client/index.html"
   fi
 fi
 
-# 6. Verify required game rendering assets are included in the upload manifest
+# 7. Verify required game rendering assets are included in the upload manifest
 REQUIRED_ASSETS=(
   "dist/client/assets/deeper/environments/crust/excavation.png"
   "dist/client/assets/deeper/characters/pilot/deeper-pilot-idle.png"
@@ -163,7 +277,7 @@ for asset in "${REQUIRED_ASSETS[@]}"; do
   fi
 done
 
-# 7. Verify frontend bundle is clean of emulator/local DB strings
+# 8. Verify frontend bundle is clean of emulator/local DB strings
 if [[ -d "$PKG_DIR/dist/client" ]]; then
   if grep -rnE 'demo-deeper|connectAuthEmulator|127\.0\.0\.1:9099|USE_LOCAL_DATABASE|POSTGREST_URL' "$PKG_DIR/dist/client" >/dev/null 2>&1; then
     fail "Frontend bundle contains forbidden emulator or local DB strings"
@@ -172,7 +286,7 @@ if [[ -d "$PKG_DIR/dist/client" ]]; then
   fi
 fi
 
-# 8. Verify core runtime dependencies are included in the upload manifest
+# 9. Verify core runtime dependencies are included in the upload manifest
 REQUIRED_DEPS=(
   "node_modules/hono/package.json"
   "node_modules/@hono/node-server/package.json"
@@ -191,7 +305,7 @@ if [[ "$DEPS_MISSING" -eq 0 ]]; then
   pass "All core runtime dependencies present and included in upload manifest"
 fi
 
-# 9. Verify dev-only packages are NOT included in the upload manifest
+# 10. Verify dev-only packages are NOT included in the upload manifest
 DEV_PKG_FOUND=0
 for devpkg in playwright vitest vite firebase-tools typescript; do
   if grep -qE "^node_modules/${devpkg}/" "$TMP_LIST"; then
@@ -203,11 +317,15 @@ if [[ "$DEV_PKG_FOUND" -eq 0 ]]; then
   pass "No dev-only dependencies included in upload manifest"
 fi
 
-# 10. Reject forbidden dev/test/emulator/secret/artwork-archive artifacts in upload manifest
+# 11. Reject forbidden dev/test/emulator/credential/archive artifacts in upload manifest
 FORBIDDEN_PATTERNS=(
-  '^\.env'
+  '(^|/)\.env($|\.)'
   '^\.local/'
-  '^\.firebase/'
+  '(^|/)\.firebase/'
+  '(^|/)\.gcloud/'
+  '(^|/)\.config/gcloud/'
+  '(^|/)\.aws/'
+  '(^|/)\.ssh/'
   '^playwright-report/'
   '^test-results/'
   '^scripts/'
@@ -216,19 +334,64 @@ FORBIDDEN_PATTERNS=(
   '\.log(\.|$)'
   '\.(psd|ase|aseprite|xcf|zip|tar|gz|webm|mp4)$'
   '(^|/)firebase\.json$'
+  '(^|/)service-account\.json$'
+  '(^|/)service-account-[^/]+\.json$'
+  '(^|/)[^/]*firebase-adminsdk[^/]*\.json$'
+  '(^|/)application_default_credentials\.json$'
+  '(^|/)credentials\.json$'
+  '(^|/)id_(rsa|dsa|ecdsa|ed25519)(\.|$)'
+  '\.(key|p12|pfx|jks|keystore)$'
+  '(^|/)[^/]*private[^/]*\.(pem|key|json)$'
 )
 FORBIDDEN_FOUND=0
 for pat in "${FORBIDDEN_PATTERNS[@]}"; do
-  if grep -E "$pat" "$TMP_LIST" >/dev/null 2>&1; then
-    fail "Upload manifest includes forbidden artifact matching: $pat"
+  if grep -iE "$pat" "$TMP_LIST" >/dev/null 2>&1; then
+    fail "Upload manifest includes forbidden/credential artifact matching: $pat"
     FORBIDDEN_FOUND=1
   fi
 done
-if [[ "$FORBIDDEN_FOUND" -eq 0 ]]; then
-  pass "No forbidden dev/test/emulator/secret/archive artifacts in upload manifest"
+
+# Content-based private key & service-account material check on non-node_modules files
+# (Avoids blanket rejection of legitimate runtime JSON or public certs in node_modules; never prints contents.)
+SECRET_CONTENT_HITS="$(node -e '
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = process.argv[1];
+  const lines = fs.readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean);
+  const keyRe = /-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----/;
+  const saRe = /"type"\s*:\s*"service_account"/;
+  const hits = [];
+  for (const rel of lines) {
+    if (rel.startsWith("node_modules/")) continue;
+    const full = path.join(root, rel);
+    let stat;
+    try { stat = fs.lstatSync(full); } catch { continue; }
+    if (!stat.isFile() || stat.size === 0 || stat.size > 2 * 1024 * 1024) continue;
+    let buf;
+    try { buf = fs.readFileSync(full); } catch { continue; }
+    if (buf.includes(0)) continue; // skip binary files
+    const text = buf.toString("utf8");
+    if (keyRe.test(text)) {
+      hits.push("private key material in " + rel);
+    } else if (rel.toLowerCase().endsWith(".json") && saRe.test(text)) {
+      hits.push("service account credential JSON in " + rel);
+    }
+  }
+  if (hits.length > 0) process.stdout.write(hits.slice(0, 10).join("\n"));
+' "$PKG_DIR" "$TMP_LIST")"
+
+if [[ -n "$SECRET_CONTENT_HITS" ]]; then
+  while IFS= read -r hit; do
+    fail "Upload manifest contains sensitive credential material ($hit)"
+  done <<< "$SECRET_CONTENT_HITS"
+  FORBIDDEN_FOUND=1
 fi
 
-# 11. Measure BOTH extracted size of the exact upload manifest and compressed .tar.gz size
+if [[ "$FORBIDDEN_FOUND" -eq 0 ]]; then
+  pass "No forbidden dev/test/emulator/credential/archive artifacts in upload manifest"
+fi
+
+# 12. Measure BOTH extracted size of the exact upload manifest and compressed .tar.gz size
 MISSING_MANIFEST_FILES=0
 while IFS= read -r relpath; do
   if [[ ! -e "$PKG_DIR/$relpath" ]]; then
@@ -241,7 +404,6 @@ if [[ "$MISSING_MANIFEST_FILES" -gt 0 ]]; then
 else
   EXTRACTED_BYTES="$(
     cd "$PKG_DIR"
-    # Portable byte sum across the exact upload manifest files (macOS & Linux)
     node -e '
       const fs = require("node:fs");
       const list = fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/).filter(Boolean);
