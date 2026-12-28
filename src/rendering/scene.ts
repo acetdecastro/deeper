@@ -122,7 +122,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
       const half = view.visible / (2 * (world ? framing.scale * view.density : view.scale));
       if (half < 166) return;
       const labelX = side * Math.min(Math.abs(anchor), Math.floor(half) - 35);
-      c.font = 'bold 10px Arial';
+      c.font = '13px "Jersey 25", Arial';
       c.textAlign = 'center';
       c.fillStyle = '#0a102ae8';
       c.fillRect(labelX - 32, feet + 4, 64, 14);
@@ -233,12 +233,19 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
         // Keep the entire label left of the cockpit, above the miners.
         const rise = reduced ? 0 : 16 * (1 - (noticeUntil - age) / noticeMs);
         const y = Math.round(-116 - rise);
-        c.font = 'bold 17px monospace';
+        // The native 26px height keeps the vertical slices intact.
+        const frame = art.get('toast');
+        if (frame) {
+          c.drawImage(frame, 0, 0, 13, 26, -157, y - 18, 13, 26);
+          c.drawImage(frame, 13, 0, 8, 26, -144, y - 18, 78, 26);
+          c.drawImage(frame, 21, 0, 13, 26, -66, y - 18, 13, 26);
+        }
+        c.font = '19px "Jersey 25", monospace';
         c.fillStyle = '#ffdf50';
         c.strokeText(notice.text, -105, y, 94);
         c.fillText(notice.text, -105, y, 94);
       }
-      c.font = 'bold 22px monospace';
+      c.font = '28px "Jersey 10", monospace';
       for (const p of particles) {
         p.life -= dt;
         if (p.life <= 0) continue;

@@ -1,5 +1,5 @@
 import { verifyGrounding, verifyRigRecovery } from './grounding-e2e.mjs';
-import { verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
+import { verifyHud, verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -164,6 +164,8 @@ try {
   await shot(p, 'world');
   await p.getByText('WORKSHOP', { exact: true }).click();
   const upgrade = p.getByRole('button', { name: /upgrade/i });
+  assert(await upgrade.nth(0).isEnabled());
+  assert(await upgrade.nth(2).isDisabled());
   await upgrade.nth(0).click();
   await upgrade.nth(1).click();
   await p.clock.fastForward(6000);
@@ -208,6 +210,9 @@ try {
   await sampleFrames(live.page);
   await verifyGrounding(live.page);
   await verifyRigRecovery(live.page);
+  const hud = await miner(false);
+  await verifyHud(hud.page);
+  await hud.page.context().close();
   await live.page.context().close();
   assert.deepEqual(errors, []);
 

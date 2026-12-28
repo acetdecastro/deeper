@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { BottomNav, type AppTab } from './components/BottomNav';
 import { Icon } from './components/Icon';
-import { DigTab } from './components/DigTab';
+import { DigTab, SyncPanel } from './components/DigTab';
 import { WelcomeBackBanner } from './components/WelcomeBackBanner';
 import { Workshop } from './components/Workshop';
 import { WorldTab } from './components/WorldTab';
@@ -24,10 +24,11 @@ import { useGameStore, type AuthContext, type SyncTrigger } from './stores/gameS
 
 const ACTIVITY_POLL_INTERVAL_MS = 60_000;
 
+const desktopQuery = '(min-width: 1180px) and (min-height: 650px)';
 const viewPreference = 'deeper:ui:cinematic';
 
 export default function App() {
-  const [wide, setWide] = useState(() => matchMedia('(min-width: 1280px)').matches);
+  const [wide, setWide] = useState(() => matchMedia(desktopQuery).matches);
   const [cinematic, setCinematic] = useState(() => {
     try {
       return localStorage.getItem(viewPreference) === 'true';
@@ -36,7 +37,7 @@ export default function App() {
     }
   });
   useEffect(() => {
-    const media = matchMedia('(min-width: 1280px)');
+    const media = matchMedia(desktopQuery);
     const resize = () => setWide(media.matches);
     media.addEventListener('change', resize);
     return () => media.removeEventListener('change', resize);
@@ -474,17 +475,43 @@ export default function App() {
       : null
     : nextAutoSyncAt;
 
+  const syncProps = {
+    layer,
+    connectionStatus,
+    pendingRawPower,
+    unresolvedSubmission,
+    syncState,
+    syncMessage,
+    isSyncing,
+    isSecondaryTab,
+    nowMs: uiNowMs,
+    nextScheduledSyncAt,
+    manualCooldownUntil,
+    nextRetryAt,
+    onSyncNow: () => triggerSync('manual'),
+  };
   return (
     <main className={immersive ? 'shell cinematic' : 'shell'}>
       <header className="mast">
-        <h1>DEEPER</h1>
-        <div className="ore" aria-label="Available ore">
+        <h1>
+          <img src="/assets/deeper/ui/logo.png" width="145" height="38" alt="DEEPER" />
+        </h1>
+        <div className="ore" aria-label={`Available ore: ${formatOre(ore)}`} title={formatOre(ore)}>
           <Icon name="ore" />
-          {formatOre(ore)}
+          {ore >= 1000000
+            ? ore.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 2 })
+            : formatOre(ore)}
         </div>
         {wide && (
-          <button type="button" aria-pressed={cinematic} onClick={() => setMode(!cinematic)}>
-            {cinematic ? 'Show HUD' : 'Cinematic mode'}
+          <button
+            type="button"
+            className="steel"
+            aria-label={cinematic ? 'Show HUD' : 'Cinematic mode'}
+            aria-pressed={cinematic}
+            onClick={() => setMode(!cinematic)}
+          >
+            <Icon name={cinematic ? 'show-hud' : 'cinematic-hide-hud'} />
+            {cinematic ? 'Show HUD' : 'Cinematic'}
           </button>
         )}
       </header>
@@ -500,11 +527,7 @@ export default function App() {
               Simulation and saving are paused in this tab to prevent duplicate earnings or
               contributions.
             </p>
-            <button
-              type="button"
-              onClick={handleTakeOverTab}
-              className="px-3 py-1.5 bg-neutral-900 text-white font-bold uppercase tracking-wider text-xs cursor-pointer"
-            >
+            <button type="button" onClick={handleTakeOverTab} className="steel">
               Take Over Here
             </button>
           </section>
@@ -524,32 +547,24 @@ export default function App() {
         )}
       </div>
 
-      <div className="layout">
-        {showDig && (
-          <DigTab
-            renderer={renderer}
-            cinematic={immersive}
-            profile={profile}
-            layer={layer}
-            connectionStatus={connectionStatus}
-            ore={ore}
-            pendingRawPower={pendingRawPower}
-            totalContributedMeters={totalContributedMeters}
-            stats={stats}
-            unresolvedSubmission={unresolvedSubmission}
-            syncState={syncState}
-            syncMessage={syncMessage}
-            isSyncing={isSyncing}
-            isSecondaryTab={isSecondaryTab}
-            nowMs={uiNowMs}
-            nextScheduledSyncAt={nextScheduledSyncAt}
-            manualCooldownUntil={manualCooldownUntil}
-            nextRetryAt={nextRetryAt}
-            recentActivity={recentActivity}
-            onDig={dig}
-            onSyncNow={() => triggerSync('manual')}
-          />
-        )}
+      <div className={showDig ? 'layout' : 'layout browsing'}>
+        <DigTab
+          active={showDig}
+          layer={layer}
+          nowMs={uiNowMs}
+          pendingRawPower={pendingRawPower}
+          connectionStatus={connectionStatus}
+          isSecondaryTab={isSecondaryTab}
+          sync={<SyncPanel {...syncProps} />}
+          renderer={renderer}
+          cinematic={immersive}
+          profile={profile}
+          ore={ore}
+          totalContributedMeters={totalContributedMeters}
+          stats={stats}
+          recentActivity={recentActivity}
+          onDig={dig}
+        />
 
         {showWorkshop && (
           <aside className="workshop panel" aria-label="Workshop">
@@ -566,6 +581,7 @@ export default function App() {
 
         {showWorld && (
           <WorldTab
+            sync={!wide && <SyncPanel {...syncProps} />}
             layer={layer}
             totalUniqueDiggers={totalUniqueDiggers}
             totalContributedMeters={totalContributedMeters}

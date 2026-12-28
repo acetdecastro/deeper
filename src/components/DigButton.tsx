@@ -1,5 +1,5 @@
 import { Icon } from './Icon';
-import { useLayoutEffect, useMemo } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { createDigHold } from '../game/manualDig';
 import { formatSmallNumber } from '../game/format';
 
@@ -11,7 +11,24 @@ interface DigButtonProps {
 }
 
 export function DigButton({ orePerTap, effectiveMetersPerTap, disabled, onDig }: DigButtonProps) {
-  const hold = useMemo(() => createDigHold(onDig), [onDig]);
+  const [pose, setPose] = useState('');
+  const hold = useMemo(() => {
+    const controller = createDigHold(onDig);
+    let timer: ReturnType<typeof setTimeout>;
+    return {
+      ...controller,
+      start(input: string | number) {
+        if (!controller.start(input)) return;
+        setPose('pressed');
+        timer = setTimeout(() => setPose('holding'), 200);
+      },
+      stop(input?: string | number) {
+        if (!controller.stop(input)) return;
+        clearTimeout(timer);
+        setPose('');
+      },
+    };
+  }, [onDig]);
   useLayoutEffect(() => {
     const cancel = () => hold.stop();
     const visibility = () => {
@@ -91,17 +108,15 @@ export function DigButton({ orePerTap, effectiveMetersPerTap, disabled, onDig }:
           if (e.detail === 0 && !document.hidden) hold.click();
         }}
         disabled={disabled}
-        className="dig"
+        className={`dig ${pose}`}
         aria-keyshortcuts="Space"
       >
-        <Icon name="dig" />
+        <Icon name="dig" size={32} variant="-on-yellow" />
         <span>DIG</span>
         <span className="sr-only">
           +{orePerTap.toLocaleString()} ore · +{formatSmallNumber(effectiveMetersPerTap)} m
         </span>
-        <small>
-          Tap or hold<span> · Space</span>
-        </small>
+        <small>SPACE</small>
       </button>
     </section>
   );

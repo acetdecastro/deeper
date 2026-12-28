@@ -27,9 +27,10 @@ export function createDigHold(dig: () => void) {
       return true;
     },
     stop(input?: number | string) {
-      if (owner === undefined || (input !== undefined && input !== owner)) return;
+      if (owner === undefined || (input !== undefined && input !== owner)) return false;
       clearInterval(timer);
       owner = undefined;
+      return true;
     },
     click() {
       if (owner === undefined) dig();
