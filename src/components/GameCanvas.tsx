@@ -14,10 +14,17 @@ export function GameCanvas({ renderer }: { renderer: RefObject<Renderer> }) {
     const unsubscribe = useGameStore.subscribe((state, prev) => {
       if (!prev.hydrated || state.isSecondaryTab) return;
       if (state.lastAcceptedSummary !== prev.lastAcceptedSummary) scene.feedback('sync');
-      if (state.drillLevel > prev.drillLevel || state.droneLevel > prev.droneLevel ||
-        state.capacitorLevel > prev.capacitorLevel) scene.feedback('upgrade');
-      if (state.confirmedGlobalDepthMeters !== prev.confirmedGlobalDepthMeters &&
-        getLayerForDepth(state.confirmedGlobalDepthMeters).id !== getLayerForDepth(prev.confirmedGlobalDepthMeters).id) {
+      if (
+        state.drillLevel > prev.drillLevel ||
+        state.droneLevel > prev.droneLevel ||
+        state.capacitorLevel > prev.capacitorLevel
+      )
+        scene.feedback('upgrade');
+      if (
+        state.confirmedGlobalDepthMeters !== prev.confirmedGlobalDepthMeters &&
+        getLayerForDepth(state.confirmedGlobalDepthMeters).id !==
+          getLayerForDepth(prev.confirmedGlobalDepthMeters).id
+      ) {
         scene.feedback('breakthrough');
       }
     });
@@ -27,5 +34,9 @@ export function GameCanvas({ renderer }: { renderer: RefObject<Renderer> }) {
       scene.dispose();
     };
   }, [renderer]);
-  return <div className="cavern"><canvas ref={canvas} aria-hidden="true" /></div>;
+  return (
+    <div className="cavern">
+      <canvas ref={canvas} aria-hidden="true" />
+    </div>
+  );
 }

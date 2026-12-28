@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
 import { BottomNav, type AppTab } from './components/BottomNav';
+import { PersonalStats } from './components/PersonalStats';
+import { Icon } from './components/Icon';
 import { DigTab } from './components/DigTab';
 import { WelcomeBackBanner } from './components/WelcomeBackBanner';
 import { Workshop } from './components/Workshop';
@@ -16,20 +18,37 @@ import { getDerivedStats } from './game/economy/upgrades';
 import { calculateSyncBatchRawPower } from './game/engine/simulation';
 import { formatOre } from './game/format';
 import { getLayerForDepth } from './game/progression/layers';
-import {
-  createActiveTabController,
-  type ActiveTabController,
-} from './services/persistence';
+import { createActiveTabController, type ActiveTabController } from './services/persistence';
 import { fetchWorldFromServer } from './services/sync';
-import {
-  useGameStore,
-  type AuthContext,
-  type SyncTrigger,
-} from './stores/gameStore';
+import { useGameStore, type AuthContext, type SyncTrigger } from './stores/gameStore';
 
 const ACTIVITY_POLL_INTERVAL_MS = 60_000;
 
+const viewPreference = 'deeper:ui:cinematic';
+
 export default function App() {
+  const [wide, setWide] = useState(() => matchMedia('(min-width: 1280px)').matches);
+  const [cinematic, setCinematic] = useState(() => {
+    try {
+      return localStorage.getItem(viewPreference) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const media = matchMedia('(min-width: 1280px)');
+    const resize = () => setWide(media.matches);
+    media.addEventListener('change', resize);
+    return () => media.removeEventListener('change', resize);
+  }, []);
+  const togglePanels = () => {
+    setCinematic(!cinematic);
+    try {
+      localStorage.setItem(viewPreference, String(!cinematic));
+    } catch {
+      /* The preference is session-only when storage is blocked. */
+    }
+  };
   const [activeTab, setActiveTab] = useState<AppTab>('dig');
   const [uiNowMs, setUiNowMs] = useState<number>(() => Date.now());
   const signingInRef = useRef(false);
@@ -41,9 +60,7 @@ export default function App() {
   const ore = useGameStore((s) => s.ore);
   const pendingRawPower = useGameStore((s) => s.pendingRawPower);
   const totalContributedMeters = useGameStore((s) => s.totalContributedMeters);
-  const confirmedGlobalDepthMeters = useGameStore(
-    (s) => s.confirmedGlobalDepthMeters,
-  );
+  const confirmedGlobalDepthMeters = useGameStore((s) => s.confirmedGlobalDepthMeters);
   const drillLevel = useGameStore((s) => s.drillLevel);
   const droneLevel = useGameStore((s) => s.droneLevel);
   const capacitorLevel = useGameStore((s) => s.capacitorLevel);
@@ -84,19 +101,16 @@ export default function App() {
   const loadActivity = useGameStore((s) => s.loadActivity);
   const loadCommunity = useGameStore((s) => s.loadCommunity);
 
-  const getAuthContext = useCallback(
-    async (forceRefresh = false): Promise<AuthContext> => {
-      let currentUser = auth.currentUser;
-      if (!currentUser) {
-        const cred = await signInAnonymously(auth);
-        currentUser = cred.user;
-        useGameStore.getState().setPlayerUid(currentUser.uid);
-      }
-      const idToken = await currentUser.getIdToken(forceRefresh);
-      return { uid: currentUser.uid, idToken };
-    },
-    [],
-  );
+  const getAuthContext = useCallback(async (forceRefresh = false): Promise<AuthContext> => {
+    let currentUser = auth.currentUser;
+    if (!currentUser) {
+      const cred = await signInAnonymously(auth);
+      currentUser = cred.user;
+      useGameStore.getState().setPlayerUid(currentUser.uid);
+    }
+    const idToken = await currentUser.getIdToken(forceRefresh);
+    return { uid: currentUser.uid, idToken };
+  }, []);
 
   const triggerSync = useCallback(
     (trigger: SyncTrigger) => {
@@ -271,10 +285,7 @@ export default function App() {
 
       const hasEligible =
         Boolean(state.unresolvedSubmission) ||
-        calculateSyncBatchRawPower(
-          state.pendingRawPower,
-          state.confirmedGlobalDepthMeters,
-        ) >= 1;
+        calculateSyncBatchRawPower(state.pendingRawPower, state.confirmedGlobalDepthMeters) >= 1;
 
       if (!hasEligible) {
         firstEligibleAtRef.current = null;
@@ -406,12 +417,16 @@ export default function App() {
     };
   }, [loadActivity]);
 
-  // 7. Fetch full community snapshot when entering WORLD tab if stale/unavailable
+  const showDig = wide || activeTab === 'dig';
+  const showWorld = wide ? !cinematic : activeTab === 'world';
+  const showWorkshop = wide ? !cinematic : activeTab === 'workshop';
+
+  // Fetch the same cached snapshot whenever the community panel opens.
   useEffect(() => {
-    if (activeTab === 'world') {
+    if (showWorld) {
       void loadCommunity();
     }
-  }, [activeTab, loadCommunity]);
+  }, [showWorld, loadCommunity]);
 
   const handleTakeOverTab = useCallback(() => {
     tabControllerRef.current?.claimLeadership();
@@ -431,19 +446,30 @@ export default function App() {
     : nextAutoSyncAt;
 
   return (
-    <main className="min-h-screen bg-neutral-100 text-neutral-900 font-mono px-3 pt-3 pb-24 sm:pt-5">
-      <div className="w-full max-w-md mx-auto space-y-2.5">
+    <main className={wide && !cinematic ? 'shell panels' : 'shell'}>
+      <header className="mast">
+        <h1>DEEPER</h1>
+        <div className="ore" aria-label="Available ore">
+          <Icon name="ore" />
+          {formatOre(ore)}
+        </div>
+        {wide && (
+          <button type="button" aria-pressed={cinematic} onClick={togglePanels}>
+            {cinematic ? 'Show panels' : 'Cinematic mode'}
+          </button>
+        )}
+      </header>
+
+      <div className="notices">
         {isSecondaryTab && (
           <section
             role="alert"
             className="border-2 border-amber-500 bg-amber-50 p-3 text-xs space-y-2"
           >
-            <div className="font-bold text-amber-900">
-              Active in another tab
-            </div>
+            <div className="font-bold text-amber-900">Active in another tab</div>
             <p className="text-amber-800">
-              Simulation and saving are paused in this tab to prevent duplicate
-              earnings or contributions.
+              Simulation and saving are paused in this tab to prevent duplicate earnings or
+              contributions.
             </p>
             <button
               type="button"
@@ -464,14 +490,13 @@ export default function App() {
           </section>
         )}
 
-        {activeTab === 'dig' && offlineSummary && (
-          <WelcomeBackBanner
-            summary={offlineSummary}
-            onDismiss={dismissOfflineSummary}
-          />
+        {showDig && offlineSummary && (
+          <WelcomeBackBanner summary={offlineSummary} onDismiss={dismissOfflineSummary} />
         )}
+      </div>
 
-        {activeTab === 'dig' && (
+      <div className="layout">
+        {showDig && (
           <DigTab
             profile={profile}
             layer={layer}
@@ -495,36 +520,26 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'workshop' && (
-          <div className="space-y-2.5">
-            <section className="border border-neutral-300 bg-white p-3 flex items-center justify-between text-xs">
-              <div>
-                <div className="text-[10px] uppercase text-neutral-500">
-                  Available Ore
-                </div>
-                <div className="text-lg font-bold tabular-nums">
-                  {formatOre(ore)}
-                </div>
-              </div>
-              <div className="text-right text-[11px] text-neutral-600 tabular-nums">
-                <div>{stats.orePerTap.toLocaleString()} ore/tap</div>
-                <div>
-                  {stats.orePerSecond.toLocaleString()} ore/s ·{' '}
-                  {stats.maxOfflineHours}h cap
-                </div>
-              </div>
-            </section>
-
+        {showWorkshop && (
+          <aside className="workshop panel" aria-label="Workshop">
             <Workshop
               ore={ore}
               levels={levels}
               disabled={isSecondaryTab}
               onPurchase={purchaseUpgrade}
             />
-          </div>
+            <PersonalStats
+              ore={ore}
+              pendingRawPower={pendingRawPower}
+              confirmedGlobalDepthMeters={confirmedGlobalDepthMeters}
+              totalContributedMeters={totalContributedMeters}
+              stats={stats}
+              resistance={layer.resistance}
+            />
+          </aside>
         )}
 
-        {activeTab === 'world' && (
+        {showWorld && (
           <WorldTab
             layer={layer}
             totalUniqueDiggers={totalUniqueDiggers}
@@ -547,7 +562,7 @@ export default function App() {
         )}
       </div>
 
-      <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
+      {!wide && <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />}
     </main>
   );
 }

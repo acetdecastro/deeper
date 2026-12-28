@@ -1,4 +1,7 @@
-export interface Point { x: number; y: number }
+export interface Point {
+  x: number;
+  y: number;
+}
 export interface Clip {
   id: string;
   file: string;
@@ -13,12 +16,16 @@ export interface Clip {
 
 export function registerClip(clip: Clip) {
   const { frameCount, frameDurationMs: durations, loop } = clip;
-  if (!Number.isInteger(frameCount) || frameCount < 1 || durations.length !== frameCount ||
-      durations.some(ms => !Number.isFinite(ms) || ms <= 0)) {
+  if (
+    !Number.isInteger(frameCount) ||
+    frameCount < 1 ||
+    durations.length !== frameCount ||
+    durations.some((ms) => !Number.isFinite(ms) || ms <= 0)
+  ) {
     throw new Error('Invalid frame timings for ' + clip.id);
   }
   let length = 0;
-  const starts = durations.map(ms => {
+  const starts = durations.map((ms) => {
     const start = length;
     length += ms;
     return start;
@@ -34,11 +41,13 @@ export function registerClip(clip: Clip) {
     },
     // Report crossings in (from, to], coalescing missed cycles after a stall.
     eventsBetween(from: number, to: number) {
-      return clip.events?.filter(({ frame }) => {
-        const start = starts[frame];
-        const cycle = loop ? Math.floor((to - start) / length) : 0;
-        return cycle >= 0 && start + cycle * length > from && start + cycle * length <= to;
-      }) ?? [];
+      return (
+        clip.events?.filter(({ frame }) => {
+          const start = starts[frame];
+          const cycle = loop ? Math.floor((to - start) / length) : 0;
+          return cycle >= 0 && start + cycle * length > from && start + cycle * length <= to;
+        }) ?? []
+      );
     },
   };
 }

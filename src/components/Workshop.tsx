@@ -1,9 +1,6 @@
+import { Icon } from './Icon';
 import { UPGRADES, UPGRADE_ORDER } from '../game/config';
-import {
-  getDerivedStats,
-  getEquipmentLevel,
-  getUpgradeCost,
-} from '../game/economy/upgrades';
+import { getDerivedStats, getEquipmentLevel, getUpgradeCost } from '../game/economy/upgrades';
 import type { EquipmentLevels, UpgradeId } from '../game/types';
 
 interface WorkshopProps {
@@ -23,9 +20,7 @@ function getEffectSummary(
   const isMax = currentLevel >= maxLevel;
 
   if (upgradeId === 'drill') {
-    const nextStats = isMax
-      ? null
-      : getDerivedStats({ ...levels, drillLevel: currentLevel + 1 });
+    const nextStats = isMax ? null : getDerivedStats({ ...levels, drillLevel: currentLevel + 1 });
     return {
       current: `${currentStats.orePerTap} ore/tap, ${currentStats.digPowerPerTap} power/tap`,
       next: nextStats
@@ -35,9 +30,7 @@ function getEffectSummary(
   }
 
   if (upgradeId === 'drone') {
-    const nextStats = isMax
-      ? null
-      : getDerivedStats({ ...levels, droneLevel: currentLevel + 1 });
+    const nextStats = isMax ? null : getDerivedStats({ ...levels, droneLevel: currentLevel + 1 });
     return {
       current: `${currentStats.orePerSecond} ore/s, ${currentStats.digPowerPerSecond} power/s`,
       next: nextStats
@@ -46,21 +39,14 @@ function getEffectSummary(
     };
   }
 
-  const nextStats = isMax
-    ? null
-    : getDerivedStats({ ...levels, capacitorLevel: currentLevel + 1 });
+  const nextStats = isMax ? null : getDerivedStats({ ...levels, capacitorLevel: currentLevel + 1 });
   return {
     current: `${currentStats.maxOfflineHours}h max offline`,
     next: nextStats ? `${nextStats.maxOfflineHours}h max offline` : null,
   };
 }
 
-export function Workshop({
-  ore,
-  levels,
-  disabled,
-  onPurchase,
-}: WorkshopProps) {
+export function Workshop({ ore, levels, disabled, onPurchase }: WorkshopProps) {
   return (
     <section className="border border-neutral-300 bg-white p-4 space-y-3">
       <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-600 border-b border-neutral-200 pb-1.5">
@@ -81,8 +67,11 @@ export function Workshop({
               key={upgradeId}
               className="border border-neutral-200 bg-neutral-50 p-3 flex flex-col gap-2"
             >
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="font-bold text-sm">{config.name}</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="equipment">
+                  <Icon name={upgradeId === 'drill' ? 'dig' : upgradeId} />
+                  {config.name}
+                </div>
                 <div className="text-xs text-neutral-600 tabular-nums">
                   Lv. {currentLevel} / {config.maxLevel}
                 </div>
@@ -98,8 +87,9 @@ export function Workshop({
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-1">
-                <div className="text-xs font-semibold tabular-nums">
-                  {isMax ? 'MAX LEVEL' : `Cost: ${cost.toLocaleString()} ore`}
+                <div className="price">
+                  {!isMax && <Icon name="ore" />}
+                  {isMax ? 'MAX LEVEL' : `${cost.toLocaleString()} ore`}
                 </div>
                 <button
                   type="button"
