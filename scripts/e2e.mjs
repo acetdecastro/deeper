@@ -1,3 +1,4 @@
+import { verifyGrounding } from './grounding-e2e.mjs';
 import { verifyWorkshop, verifyLayouts, verifyShortcuts, sampleFrames } from './rendering-e2e.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -198,6 +199,17 @@ try {
   assert.deepEqual(errors, []);
   console.log('Community, upgrades, passive progression, saved identity and offline earnings passed');
 
+  await other.context().close();
+  await verifyLayouts(reopened, dig);
+  await reopened.close();
+  await verifyShortcuts(b.page, dig);
+  await b.page.context().close();
+  const live = await miner(false);
+  await sampleFrames(live.page);
+  await verifyGrounding(live.page);
+  await live.page.context().close();
+  assert.deepEqual(errors, []);
+
   fixture("UPDATE world_state SET total_depth_meters=34995 WHERE id='earth'");
   const crossing = await api.post(origin + '/api/dig', {
     headers: a.headers,
@@ -206,16 +218,6 @@ try {
   assert.equal((await crossing.json()).world.total_depth_meters, 35002);
   assert.equal((await api.get(origin + '/.local/password')).status(), 403);
   console.log('Mantle resistance and Vite credential protection passed');
-
-  await other.context().close();
-  await verifyLayouts(reopened, dig);
-  await reopened.close();
-  await verifyShortcuts(b.page, dig);
-  await b.page.context().close();
-  const live = await miner(false);
-  await sampleFrames(live.page);
-  await live.page.context().close();
-  assert.deepEqual(errors, []);
 
   execFileSync('bash', ['scripts/local-db/db.sh', 'test-outage']);
   const outage = await api.get(profile, { headers: a.headers });

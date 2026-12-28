@@ -1,9 +1,166 @@
 {
   "schemaVersion": 1,
-  "canvas": { "width": 192, "height": 256 },
+  "canvas": {
+    "width": 192,
+    "height": 256
+  },
   "layers": [
-    { "id": "rig.chassis.rear", "file": "rear.svg", "x": 0, "y": 0, "z": 0 },
-    { "id": "rig.chassis.front", "file": "front.svg", "x": 0, "y": 0, "z": 2 }
+    {
+      "id": "rig.chassis.rear",
+      "file": "chassis.rear.png",
+      "z": 10,
+      "x": 52,
+      "y": 20,
+      "w": 278,
+      "h": 348,
+      "recoil": false
+    },
+    {
+      "id": "rig.track.left",
+      "file": "track.left.png",
+      "z": 20,
+      "x": 5,
+      "y": 229,
+      "w": 104,
+      "h": 164,
+      "recoil": false
+    },
+    {
+      "id": "rig.track.right",
+      "file": "track.right.png",
+      "z": 21,
+      "x": 275,
+      "y": 229,
+      "w": 103,
+      "h": 164,
+      "recoil": false
+    },
+    {
+      "id": "rig.hydraulic.left",
+      "file": "hydraulic.left.png",
+      "z": 30,
+      "x": 80,
+      "y": 268,
+      "w": 24,
+      "h": 72,
+      "recoil": false
+    },
+    {
+      "id": "rig.hydraulic.right",
+      "file": "hydraulic.right.png",
+      "z": 31,
+      "x": 280,
+      "y": 268,
+      "w": 24,
+      "h": 72,
+      "recoil": false
+    },
+    {
+      "id": "rig.bit",
+      "file": "bit.png",
+      "z": 40,
+      "x": 115,
+      "y": 264,
+      "w": 155,
+      "h": 240,
+      "recoil": false
+    },
+    {
+      "id": "rig.drill.mount",
+      "file": "drill.mount.png",
+      "z": 45,
+      "x": 111,
+      "y": 251,
+      "w": 162,
+      "h": 55,
+      "recoil": true
+    },
+    {
+      "id": "rig.chassis.main",
+      "file": "chassis.main.png",
+      "z": 50,
+      "x": 26,
+      "y": 138,
+      "w": 331,
+      "h": 130,
+      "recoil": true
+    },
+    {
+      "id": "rig.cockpit.interior",
+      "file": "cockpit.interior.png",
+      "z": 60,
+      "x": 109,
+      "y": 53,
+      "w": 166,
+      "h": 132,
+      "recoil": true
+    },
+    {
+      "id": "rig.controls",
+      "file": "controls.png",
+      "z": 65,
+      "x": 154,
+      "y": 140,
+      "w": 75,
+      "h": 44,
+      "recoil": true
+    },
+    {
+      "id": "rig.cockpit.frame",
+      "file": "cockpit.frame.png",
+      "z": 90,
+      "x": 88,
+      "y": 33,
+      "w": 208,
+      "h": 165,
+      "recoil": true
+    },
+    {
+      "id": "rig.hazard.plate",
+      "file": "hazard.plate.png",
+      "z": 95,
+      "x": 97,
+      "y": 236,
+      "w": 190,
+      "h": 52,
+      "recoil": true
+    },
+    {
+      "id": "rig.light.roof",
+      "file": "light.roof.png",
+      "z": 100,
+      "x": 164,
+      "y": 8,
+      "w": 56,
+      "h": 39,
+      "recoil": true
+    },
+    {
+      "id": "rig.light.headlight.left",
+      "file": "light.headlight.left.png",
+      "z": 101,
+      "x": 42,
+      "y": 148,
+      "w": 39,
+      "h": 40,
+      "recoil": true
+    },
+    {
+      "id": "rig.light.headlight.right",
+      "file": "light.headlight.right.png",
+      "z": 102,
+      "x": 302,
+      "y": 148,
+      "w": 39,
+      "h": 40,
+      "recoil": true
+    }
   ],
-  "anchors": { "pilot": { "x": 96, "y": 90, "z": 1 } }
+  "anchors": {
+    "pilot": {
+      "x": 96.0,
+      "y": 93.0,
+      "z": 70
+    }
+  }
 }

@@ -2,7 +2,11 @@ import { rig, loadArt } from './assets';
 import { createScene, type Feedback } from './scene';
 import { viewport, type Viewport } from './viewport';
 
-export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
+export function mountRenderer(
+  canvas: HTMLCanvasElement,
+  drones: () => number,
+  isCrust = () => false,
+) {
   const c = canvas.getContext('2d');
   if (!c) return;
   const stage = canvas.parentElement!;
@@ -13,7 +17,14 @@ export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
   let disposed = false;
   let cinematic = false;
   let dirty = true;
-  const scene = createScene(c, loadArt(invalidate));
+  const scene = createScene(
+    c,
+    loadArt(invalidate),
+    isCrust,
+    import.meta.env.DEV &&
+      typeof location !== 'undefined' &&
+      new URLSearchParams(location.search).has('unlit'),
+  );
 
   function schedule() {
     if (!disposed && !document.hidden && frame === undefined) frame = requestAnimationFrame(render);
@@ -37,12 +48,18 @@ export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
         rig.canvas.height,
         stage.clientWidth,
       );
-      if (next.w !== view?.w || next.h !== view.h || next.visible !== view.visible) {
+      if (
+        next.w !== view?.w ||
+        next.h !== view.h ||
+        next.visible !== view.visible ||
+        next.width !== view.width ||
+        next.height !== view.height
+      ) {
         view = next;
         canvas.width = view.w;
         canvas.height = view.h;
         scene.resize(view);
-      }
+      } else scene.prepare();
     }
     const delta = Math.min(64, Math.max(0, now - (previous ?? now)));
     previous = now;
@@ -67,6 +84,7 @@ export function mountRenderer(canvas: HTMLCanvasElement, drones: () => number) {
   schedule();
   return {
     activity: scene.activity,
+    invalidate,
     setCinematic(enabled: boolean) {
       cinematic = enabled;
       schedule();
