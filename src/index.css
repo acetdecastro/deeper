@@ -238,6 +238,7 @@ nav [aria-current] { background: linear-gradient(#ffdc37,#ffa900); color: #160e2
   .stage { min-height: max(var(--play),300px) }
   .hud { display: grid; grid-template-columns: 1fr 1.5fr; align-items: center }
   .hud strong { font-size: 23px }
+  .gauge { width: 100% }
   .layer { display: contents }
   .layer span { display: none }
   .cavern { flex-basis: 108px }

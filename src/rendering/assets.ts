@@ -55,7 +55,12 @@ export function loadArt(invalidate: () => void): Art {
       invalidate();
     });
   }
-  rig.layers.forEach((layer) => add('rig', layer));
-  clips.forEach((clip) => add('characters', clip));
+  for (const layer of rig.layers) {
+    const strip = clips.get(layer.id);
+    add('rig', strip ?? layer);
+  }
+  for (const clip of clips.values()) {
+    if (!clip.id.startsWith('rig.')) add('characters', clip);
+  }
   return art;
 }

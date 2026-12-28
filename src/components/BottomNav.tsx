@@ -22,7 +22,10 @@ export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
             <button
               key={tab.id}
               type="button"
-              onClick={() => onSelectTab(tab.id)}
+              onClick={() => {
+                onSelectTab(tab.id);
+                window.scrollTo(0, 0);
+              }}
               aria-current={active ? 'page' : undefined}
             >
               <Icon name={tab.id} />

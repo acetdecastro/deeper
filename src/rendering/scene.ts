@@ -79,6 +79,7 @@ export function createScene(c: Brush, art: Art) {
     label: '',
   }));
   let cursor = 0;
+  let labelSide = 1;
   let age = 0;
   let phase = 0;
   let sinceImpact = Infinity;
@@ -106,12 +107,13 @@ export function createScene(c: Brush, art: Art) {
               : kind === 'sync'
                 ? 'Synced'
                 : 'New layer';
-        p.x = i ? 0 : kind === 'impact' ? 60 : 0;
+        p.x = i ? 0 : kind === 'impact' ? 68 * labelSide : 0;
         p.y = i ? -4 : kind === 'impact' ? -38 : -204;
         p.vx = i ? (Math.random() - 0.5) * 350 : 0;
-        p.vy = i ? -60 - Math.random() * 193 : reduced ? 0 : -65;
+        p.vy = i ? -60 - Math.random() * 193 : reduced ? 0 : -82;
         p.life = i ? 0.31 : 0.61;
       }
+      if (kind === 'impact' && !reduced) labelSide *= -1;
     },
     draw(ms: number, drones: number, reduced: boolean) {
       const dt = ms / 1000;
@@ -140,7 +142,22 @@ export function createScene(c: Brush, art: Art) {
           continue;
         }
         const image = art.get(layer.id);
-        if (image) c.drawImage(image, layer.x, layer.y);
+        const strip = clips.get(layer.id);
+        if (image && strip) {
+          const { frameWidth: w, frameHeight: h, pivot } = strip;
+          const time = layer.id === 'rig.bit' ? phase * 20 : age;
+          c.drawImage(
+            image,
+            strip.frame(time, reduced) * w,
+            0,
+            w,
+            h,
+            layer.x - pivot.x,
+            layer.y - pivot.y,
+            w,
+            h,
+          );
+        } else if (image) c.drawImage(image, layer.x, layer.y);
         else if (layer.id === 'rig.chassis.rear') {
           c.fillStyle = '#f9a812';
           c.fillRect(28, 25, 136, 116);
