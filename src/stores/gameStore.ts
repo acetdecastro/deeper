@@ -1,29 +1,30 @@
 import { create } from 'zustand';
-import { EARTH_TOTAL_DEPTH_METERS } from '../game/config';
+import {
+  AUTO_SYNC_INTERVAL_MS,
+  EARTH_TOTAL_DEPTH_METERS,
+  MANUAL_SYNC_COOLDOWN_MS,
+  MAX_SEQUENTIAL_SYNC_BATCHES,
+  SEQUENTIAL_BATCH_DELAY_MS,
+} from '../game/config';
 import { purchaseUpgradeState } from '../game/economy/upgrades';
 import {
   applyManualDig,
   applyPassiveTick,
-  applySyncConfirmation,
-  calculateSyncBatchMeters,
+  applyRawPowerSyncConfirmation,
+  calculateRetryDelayMs,
+  calculateSyncBatchRawPower,
   createInitialPlayerState,
   reconcileOfflineState,
 } from '../game/engine/simulation';
-import { clampGlobalDepth } from '../game/progression/layers';
+import { clampGlobalDepth, getLayerForDepth } from '../game/progression/layers';
 import type {
   OfflineSummary,
   PendingSubmission,
   PlayerProgressState,
   UpgradeId,
 } from '../game/types';
-import {
-  loadGameSave,
-  writeGameSave,
-} from '../services/persistence';
-import {
-  submitDigBatch,
-  type FetchLike,
-} from '../services/sync';
+import { loadGameSave, writeGameSave } from '../services/persistence';
+import { submitDigBatch, type FetchLike } from '../services/sync';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'offline';
 export type SyncState =
@@ -31,7 +32,41 @@ export type SyncState =
   | 'syncing'
   | 'synced'
   | 'retry_available'
+  | 'conflict'
+  | 'identity_mismatch'
   | 'complete';
+
+export type SyncTrigger =
+  | 'manual'
+  | 'first_session'
+  | 'auto'
+  | 'offline_return'
+  | 'background'
+  | 'network_recovery';
+
+export interface AuthContext {
+  uid: string;
+  idToken: string;
+}
+
+export type GetAuthContextFn = (forceRefresh?: boolean) => Promise<AuthContext>;
+
+export interface SyncContributionsOptions {
+  trigger?: SyncTrigger;
+  fetchImpl?: FetchLike;
+  storage?: Storage | null;
+  nowMs?: number;
+  generateId?: () => string;
+  randomFn?: () => number;
+  sleepFn?: (ms: number) => Promise<void>;
+  maxBatches?: number;
+}
+
+export interface LastAcceptedSummary {
+  acceptedDeltaMeters: number;
+  acceptedRawPower: number;
+  at: number;
+}
 
 export interface GameStoreState extends PlayerProgressState {
   hydrated: boolean;
@@ -46,6 +81,14 @@ export interface GameStoreState extends PlayerProgressState {
   isSecondaryTab: boolean;
   worldUpdatedAt: string | null;
 
+  // Automated synchronization scheduling & retry state (transient, not persisted)
+  firstSessionSyncDone: boolean;
+  nextAutoSyncAt: number | null;
+  manualCooldownUntil: number;
+  retryAttempt: number;
+  nextRetryAt: number | null;
+  lastAcceptedSummary: LastAcceptedSummary | null;
+
   // Actions
   hydrateGame: (nowMs?: number, storage?: Storage | null) => void;
   dig: () => void;
@@ -59,20 +102,15 @@ export interface GameStoreState extends PlayerProgressState {
   setSecondaryTab: (isSecondary: boolean) => void;
   updateGlobalDepth: (depthMeters: number, updatedAt?: string) => void;
   syncContributions: (
-    getIdToken: () => Promise<string>,
-    options?: {
-      fetchImpl?: FetchLike;
-      storage?: Storage | null;
-      nowMs?: number;
-      generateId?: () => string;
-    },
+    getAuthContext: GetAuthContextFn,
+    options?: SyncContributionsOptions,
   ) => Promise<void>;
 }
 
 function extractProgress(state: GameStoreState): PlayerProgressState {
   return {
     ore: state.ore,
-    pendingMeters: state.pendingMeters,
+    pendingRawPower: state.pendingRawPower,
     totalContributedMeters: state.totalContributedMeters,
     confirmedGlobalDepthMeters: state.confirmedGlobalDepthMeters,
     drillLevel: state.drillLevel,
@@ -91,6 +129,10 @@ function defaultGenerateId(): string {
   return `sub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export const useGameStore = create<GameStoreState>((set, get) => ({
   ...createInitialPlayerState(Date.now()),
   hydrated: false,
@@ -104,6 +146,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   isSyncing: false,
   isSecondaryTab: false,
   worldUpdatedAt: null,
+  firstSessionSyncDone: false,
+  nextAutoSyncAt: null,
+  manualCooldownUntil: 0,
+  retryAttempt: 0,
+  nextRetryAt: null,
+  lastAcceptedSummary: null,
 
   hydrateGame: (nowMs = Date.now(), storage) => {
     const loaded = loadGameSave(storage);
@@ -131,7 +179,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     );
 
     const isComplete =
-      nextState.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS;
+      nextState.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS &&
+      !nextState.unresolvedSubmission;
     const initialSyncState: SyncState = isComplete
       ? 'complete'
       : nextState.unresolvedSubmission
@@ -147,11 +196,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       corruptedSaveDetected,
       syncState: initialSyncState,
       syncMessage: nextState.unresolvedSubmission
-        ? `Pending retry for ${nextState.unresolvedSubmission.deltaMeters.toLocaleString()} m`
+        ? 'Pending contribution ready to retry.'
         : null,
+      nextAutoSyncAt: nowMs + AUTO_SYNC_INTERVAL_MS,
+      retryAttempt: 0,
+      nextRetryAt: null,
     });
 
-    // Avoid overwriting a corrupted save immediately; otherwise persist reconciled timestamp/state
     if (!corruptedSaveDetected) {
       const writeResult = writeGameSave(nextState, storage);
       if (!writeResult.ok) {
@@ -166,13 +217,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const current = get();
     if (current.isSecondaryTab) return;
     const progress = extractProgress(current);
-    const { nextState } = applyManualDig(
-      progress,
-      current.confirmedGlobalDepthMeters,
-    );
+    const { nextState } = applyManualDig(progress);
     set({
       ore: nextState.ore,
-      pendingMeters: nextState.pendingMeters,
+      pendingRawPower: nextState.pendingRawPower,
       dirty: true,
       corruptedSaveDetected: false,
     });
@@ -213,17 +261,16 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return;
 
     const progress = extractProgress(current);
-    const { nextState, oreEarned, metersDug } = applyPassiveTick(
+    const { nextState, oreEarned, rawPowerEarned } = applyPassiveTick(
       progress,
       elapsedSeconds,
-      current.confirmedGlobalDepthMeters,
     );
 
     const safeNow = Math.max(current.lastAccountedAt, Math.floor(nowMs));
-    if (oreEarned > 0 || metersDug > 0) {
+    if (oreEarned > 0 || rawPowerEarned > 0) {
       set({
         ore: nextState.ore,
-        pendingMeters: nextState.pendingMeters,
+        pendingRawPower: nextState.pendingRawPower,
         lastAccountedAt: safeNow,
         dirty: true,
       });
@@ -245,7 +292,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
     set({
       ore: nextState.ore,
-      pendingMeters: nextState.pendingMeters,
+      pendingRawPower: nextState.pendingRawPower,
       lastAccountedAt: nextState.lastAccountedAt,
       dirty: false,
       offlineSummary: summary ?? current.offlineSummary,
@@ -297,30 +344,63 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const clamped = clampGlobalDepth(depthMeters);
     const current = get();
     const nextDepth = Math.max(current.confirmedGlobalDepthMeters, clamped);
-    const isComplete = nextDepth >= EARTH_TOTAL_DEPTH_METERS;
+    const isComplete =
+      nextDepth >= EARTH_TOTAL_DEPTH_METERS && !current.unresolvedSubmission;
 
     set({
       confirmedGlobalDepthMeters: nextDepth,
       worldUpdatedAt: updatedAt ?? current.worldUpdatedAt,
       syncState: isComplete ? 'complete' : current.syncState,
-      dirty: nextDepth !== current.confirmedGlobalDepthMeters ? true : current.dirty,
+      dirty:
+        nextDepth !== current.confirmedGlobalDepthMeters ? true : current.dirty,
     });
   },
 
-  syncContributions: async (getIdToken, options = {}) => {
+  syncContributions: async (getAuthContext, options = {}) => {
     const {
+      trigger = 'manual',
       fetchImpl = fetch,
       storage,
       nowMs = Date.now(),
       generateId = defaultGenerateId,
+      randomFn = Math.random,
+      sleepFn = defaultSleep,
+      maxBatches = trigger === 'background' ? 1 : MAX_SEQUENTIAL_SYNC_BATCHES,
     } = options;
 
-    const current = get();
-    if (current.isSyncing || current.isSecondaryTab) {
+    const initial = get();
+    if (initial.isSyncing || initial.isSecondaryTab) {
       return;
     }
 
-    if (current.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS) {
+    // Respect manual cooldown after successful sync
+    if (trigger === 'manual' && nowMs < initial.manualCooldownUntil) {
+      return;
+    }
+
+    // Respect backoff timer for automatic/recovery triggers
+    if (
+      trigger !== 'manual' &&
+      initial.nextRetryAt !== null &&
+      nowMs < initial.nextRetryAt
+    ) {
+      return;
+    }
+
+    // Do not auto-retry permanently conflicted or identity-mismatched submissions
+    if (
+      trigger !== 'manual' &&
+      (initial.syncState === 'conflict' ||
+        initial.syncState === 'identity_mismatch')
+    ) {
+      return;
+    }
+
+    // Stop new submissions when complete, EXCEPT reconcile any existing unresolvedSubmission first!
+    if (
+      initial.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS &&
+      !initial.unresolvedSubmission
+    ) {
       set({
         syncState: 'complete',
         syncMessage: 'Global excavation has reached 6,371 km.',
@@ -328,119 +408,305 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return;
     }
 
-    // Reuse unresolved submission ID and exact payload on retry
-    let submission: PendingSubmission | null = current.unresolvedSubmission;
-    if (!submission) {
-      const batchMeters = calculateSyncBatchMeters(
-        current.pendingMeters,
-        current.confirmedGlobalDepthMeters,
+    // Check eligibility before fetching auth token
+    if (!initial.unresolvedSubmission) {
+      const eligible = calculateSyncBatchRawPower(
+        initial.pendingRawPower,
+        initial.confirmedGlobalDepthMeters,
       );
-      if (batchMeters < 1) {
+      if (eligible < 1) {
         return;
       }
-      submission = {
-        submissionId: generateId(),
-        deltaMeters: batchMeters,
-        createdAt: Math.floor(nowMs),
-      };
     }
 
-    // Persist unresolved submission BEFORE sending network request
-    set({
-      unresolvedSubmission: submission,
-      isSyncing: true,
-      syncState: 'syncing',
-      syncMessage: `Submitting ${submission.deltaMeters.toLocaleString()} m...`,
-    });
-    writeGameSave(extractProgress(get()), storage);
+    set({ isSyncing: true, syncState: 'syncing' });
 
-    let idToken: string;
+    let authCtx: AuthContext;
     try {
-      idToken = await getIdToken();
+      authCtx = await getAuthContext(false);
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Unable to obtain auth token';
+      const delay = calculateRetryDelayMs(get().retryAttempt, randomFn);
       set({
         isSyncing: false,
         syncState: 'retry_available',
         syncMessage: `Auth unavailable: ${msg}`,
+        retryAttempt: get().retryAttempt + 1,
+        nextRetryAt: nowMs + delay,
       });
       return;
     }
 
-    const result = await submitDigBatch({
-      submissionId: submission.submissionId,
-      deltaMeters: submission.deltaMeters,
-      idToken,
-      fetchImpl,
-    });
+    let totalAcceptedMetersInRun = 0;
+    let totalAcceptedPowerInRun = 0;
+    let batchesSent = 0;
 
-    if (result.status === 'ok') {
-      // Read latest state so meters earned while request was in flight are preserved!
-      const latest = get();
-      const confirmedState = applySyncConfirmation(
-        extractProgress(latest),
-        result.acceptedDeltaMeters,
-        result.world.total_depth_meters,
-      );
-      const isComplete =
-        confirmedState.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS;
+    try {
+      while (batchesSent < Math.max(1, maxBatches)) {
+        const current = get();
+        if (current.isSecondaryTab) break;
 
-      set({
-        pendingMeters: confirmedState.pendingMeters,
-        totalContributedMeters: confirmedState.totalContributedMeters,
-        confirmedGlobalDepthMeters: confirmedState.confirmedGlobalDepthMeters,
-        unresolvedSubmission: null,
-        worldUpdatedAt: result.world.updated_at,
-        connectionStatus: 'connected',
-        isSyncing: false,
-        syncState: isComplete ? 'complete' : 'synced',
-        syncMessage: result.alreadyApplied
-          ? `Confirmed previous batch of ${result.acceptedDeltaMeters.toLocaleString()} m.`
-          : `Synced +${result.acceptedDeltaMeters.toLocaleString()} m to Earth!`,
-        dirty: false,
-      });
+        let submission: PendingSubmission | null = current.unresolvedSubmission;
+        let isNewSubmission = false;
 
-      const writeResult = writeGameSave(extractProgress(get()), storage);
-      if (!writeResult.ok) {
-        set({
-          saveError: `Synced, but local save failed (${writeResult.error ?? 'storage error'}).`,
+        if (submission) {
+          // Verify identity binding so we never replay another UID's submission
+          if (submission.playerUid && submission.playerUid !== authCtx.uid) {
+            set({
+              isSyncing: false,
+              syncState: 'identity_mismatch',
+              syncMessage:
+                'Saved pending contribution belongs to a different anonymous session. Preserved safely without replaying.',
+            });
+            return;
+          }
+          // Bind empty playerUid (from migrated Phase 1 save without saved UID)
+          if (!submission.playerUid) {
+            submission = { ...submission, playerUid: authCtx.uid };
+            set({ unresolvedSubmission: submission });
+            const bindSave = writeGameSave(extractProgress(get()), storage);
+            if (!bindSave.ok) {
+              set({
+                isSyncing: false,
+                syncState: 'retry_available',
+                saveError: `Could not persist pending submission (${bindSave.error ?? 'storage error'}). Sync paused.`,
+                syncMessage: 'Local save failed before sync. Progress preserved.',
+              });
+              return;
+            }
+          }
+        } else {
+          if (current.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS) {
+            set({
+              syncState: 'complete',
+              syncMessage: 'Global excavation has reached 6,371 km.',
+            });
+            break;
+          }
+
+          const batchPower = calculateSyncBatchRawPower(
+            current.pendingRawPower,
+            current.confirmedGlobalDepthMeters,
+          );
+          if (batchPower < 1) {
+            break;
+          }
+
+          submission = {
+            submissionId: generateId(),
+            kind: 'rawPower',
+            amount: batchPower,
+            playerUid: authCtx.uid,
+            createdAt: Math.floor(nowMs),
+          };
+          isNewSubmission = true;
+
+          // Verify pre-submission persistence SUCCEEDS before sending network request!
+          const candidateProgress: PlayerProgressState = {
+            ...extractProgress(current),
+            unresolvedSubmission: submission,
+            playerUid: authCtx.uid,
+          };
+          const preSave = writeGameSave(candidateProgress, storage);
+          if (!preSave.ok) {
+            set({
+              isSyncing: false,
+              syncState: 'retry_available',
+              saveError: `Could not save before syncing (${preSave.error ?? 'storage error'}). Request aborted to protect progress.`,
+              syncMessage: 'Local save failed before sync. Progress preserved.',
+            });
+            return;
+          }
+
+          set({
+            unresolvedSubmission: submission,
+            playerUid: authCtx.uid,
+            syncMessage: 'Syncing contribution...',
+          });
+        }
+
+        let result = await submitDigBatch({
+          submissionId: submission.submissionId,
+          kind: submission.kind,
+          amount: submission.amount,
+          idToken: authCtx.idToken,
+          fetchImpl,
+          keepalive: trigger === 'background',
         });
+
+        // Controlled single token refresh on HTTP 401 without switching identities
+        if (result.status === 'unauthorized') {
+          try {
+            const refreshed = await getAuthContext(true);
+            if (refreshed.uid !== submission.playerUid) {
+              set({
+                isSyncing: false,
+                syncState: 'identity_mismatch',
+                syncMessage:
+                  'Session identity changed during token refresh. Pending contribution preserved without replaying.',
+              });
+              return;
+            }
+            authCtx = refreshed;
+            result = await submitDigBatch({
+              submissionId: submission.submissionId,
+              kind: submission.kind,
+              amount: submission.amount,
+              idToken: authCtx.idToken,
+              fetchImpl,
+              keepalive: trigger === 'background',
+            });
+          } catch {
+            // Fall through to retryable error handling below
+          }
+        }
+
+        if (result.status === 'ok') {
+          const latest = get();
+          const confirmed = applyRawPowerSyncConfirmation(
+            extractProgress(latest),
+            result.acceptedRawPower,
+            result.acceptedDeltaMeters,
+            result.world.total_depth_meters,
+          );
+
+          totalAcceptedMetersInRun += result.acceptedDeltaMeters;
+          totalAcceptedPowerInRun += result.acceptedRawPower;
+          batchesSent += 1;
+
+          const isComplete =
+            confirmed.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS;
+          const finishNow = Date.now();
+          const effectiveNow = Math.max(nowMs, finishNow);
+
+          const layerAfter = getLayerForDepth(
+            confirmed.confirmedGlobalDepthMeters,
+          );
+          const syncMessage =
+            totalAcceptedMetersInRun > 0
+              ? `+${totalAcceptedMetersInRun.toLocaleString()} m contributed to Earth!`
+              : `Need at least ${layerAfter.resistance} raw power for 1 m in ${layerAfter.name}. Progress preserved.`;
+
+          set({
+            pendingRawPower: confirmed.pendingRawPower,
+            totalContributedMeters: confirmed.totalContributedMeters,
+            confirmedGlobalDepthMeters: confirmed.confirmedGlobalDepthMeters,
+            unresolvedSubmission: null,
+            worldUpdatedAt: result.world.updated_at,
+            connectionStatus: 'connected',
+            syncState: isComplete ? 'complete' : 'synced',
+            syncMessage,
+            dirty: false,
+            retryAttempt: 0,
+            nextRetryAt: null,
+            firstSessionSyncDone: true,
+            nextAutoSyncAt: effectiveNow + AUTO_SYNC_INTERVAL_MS,
+            manualCooldownUntil:
+              totalAcceptedMetersInRun > 0
+                ? effectiveNow + MANUAL_SYNC_COOLDOWN_MS
+                : latest.manualCooldownUntil,
+            lastAcceptedSummary:
+              totalAcceptedMetersInRun > 0
+                ? {
+                    acceptedDeltaMeters: totalAcceptedMetersInRun,
+                    acceptedRawPower: totalAcceptedPowerInRun,
+                    at: effectiveNow,
+                  }
+                : latest.lastAcceptedSummary,
+          });
+
+          const postSave = writeGameSave(extractProgress(get()), storage);
+          if (!postSave.ok) {
+            set({
+              saveError: `Synced, but local save failed (${postSave.error ?? 'storage error'}).`,
+            });
+          }
+
+          // Stop sequential batching if nothing was accepted (resistance increased) or complete
+          if (result.acceptedDeltaMeters <= 0 || isComplete) {
+            break;
+          }
+
+          // Check if another full batch remains for bounded sequential syncing
+          const remainingEligible = calculateSyncBatchRawPower(
+            get().pendingRawPower,
+            get().confirmedGlobalDepthMeters,
+          );
+          if (remainingEligible < 1 || batchesSent >= maxBatches) {
+            break;
+          }
+
+          if (SEQUENTIAL_BATCH_DELAY_MS > 0) {
+            await sleepFn(SEQUENTIAL_BATCH_DELAY_MS);
+          }
+          continue;
+        }
+
+        if (result.status === 'excavation_complete') {
+          set({
+            confirmedGlobalDepthMeters: EARTH_TOTAL_DEPTH_METERS,
+            unresolvedSubmission: null,
+            isSyncing: false,
+            syncState: 'complete',
+            syncMessage: result.message,
+            retryAttempt: 0,
+            nextRetryAt: null,
+            dirty: false,
+          });
+          writeGameSave(extractProgress(get()), storage);
+          return;
+        }
+
+        if (result.status === 'conflict') {
+          // Preserve unresolvedSubmission for safe reconciliation; never auto-replace submissionId
+          set({
+            isSyncing: false,
+            syncState: 'conflict',
+            syncMessage:
+              'Submission ID conflicted on server. Pending contribution preserved for safe reconciliation.',
+            nextRetryAt: null,
+          });
+          return;
+        }
+
+        if (result.status === 'bad_request') {
+          // Permanently invalid payload: do not auto-retry in a loop
+          if (isNewSubmission) {
+            set({ unresolvedSubmission: null });
+            writeGameSave(extractProgress(get()), storage);
+          }
+          set({
+            isSyncing: false,
+            syncState: 'retry_available',
+            syncMessage: `Sync rejected: ${result.message}`,
+            nextRetryAt: null,
+          });
+          return;
+        }
+
+        // Retryable errors: network, 5xx, invalid_ack, 429, 401 after refresh
+        const attempt = get().retryAttempt;
+        const backoffDelay =
+          result.status === 'rate_limited' && result.retryAfterMs !== null
+            ? result.retryAfterMs
+            : calculateRetryDelayMs(attempt, randomFn);
+
+        set({
+          isSyncing: false,
+          connectionStatus:
+            result.status === 'error' ? 'offline' : get().connectionStatus,
+          syncState: 'retry_available',
+          syncMessage: `${result.message} Retrying in ${Math.ceil(backoffDelay / 1000)}s.`,
+          retryAttempt: attempt + 1,
+          nextRetryAt: nowMs + backoffDelay,
+        });
+        return;
       }
-      return;
+    } finally {
+      if (get().isSyncing) {
+        set({ isSyncing: false });
+      }
     }
-
-    if (result.status === 'excavation_complete') {
-      set({
-        confirmedGlobalDepthMeters: EARTH_TOTAL_DEPTH_METERS,
-        unresolvedSubmission: null,
-        isSyncing: false,
-        syncState: 'complete',
-        syncMessage: result.message,
-        dirty: false,
-      });
-      writeGameSave(extractProgress(get()), storage);
-      return;
-    }
-
-    if (result.status === 'conflict') {
-      // Conflicting payload for this submissionId: clear the bad ID, preserve pendingMeters!
-      set({
-        unresolvedSubmission: null,
-        isSyncing: false,
-        syncState: 'retry_available',
-        syncMessage: `${result.message} Your pending meters were preserved.`,
-      });
-      writeGameSave(extractProgress(get()), storage);
-      return;
-    }
-
-    // Retryable failure (network, 5xx, 429, 401): keep unresolvedSubmission + pendingMeters intact
-    set({
-      isSyncing: false,
-      connectionStatus: result.status === 'error' ? 'offline' : get().connectionStatus,
-      syncState: 'retry_available',
-      syncMessage: `${result.message} Click Sync Now to retry safely.`,
-    });
   },
 }));

@@ -1,21 +1,28 @@
 import {
   EARTH_TOTAL_DEPTH_METERS,
-  MAX_SYNC_BATCH_METERS,
+  MAX_LEGACY_SYNC_METERS,
+  MAX_SYNC_RAW_POWER,
   UPGRADES,
   roundFixed,
 } from '../game/config';
 import { clampLevel } from '../game/economy/upgrades';
-import { clampGlobalDepth } from '../game/progression/layers';
-import type { PendingSubmission, PlayerProgressState } from '../game/types';
+import { clampGlobalDepth, getLayerForDepth } from '../game/progression/layers';
+import type {
+  PendingSubmission,
+  PendingSubmissionKind,
+  PlayerProgressState,
+} from '../game/types';
 
-export const SAVE_STORAGE_KEY = 'deeper:save:v1';
-export const CORRUPTED_SAVE_BACKUP_KEY = 'deeper:save:v1:corrupted_backup';
-export const SAVE_SCHEMA_VERSION = 1 as const;
+export const SAVE_STORAGE_KEY = 'deeper:save:v2';
+export const LEGACY_SAVE_STORAGE_KEY_V1 = 'deeper:save:v1';
+export const CORRUPTED_SAVE_BACKUP_KEY = 'deeper:save:v2:corrupted_backup';
+export const SAVE_SCHEMA_VERSION = 2 as const;
+export const LEGACY_SAVE_SCHEMA_VERSION_V1 = 1 as const;
 
-export interface SavePayloadV1 {
+export interface SavePayloadV2 {
   version: typeof SAVE_SCHEMA_VERSION;
   ore: number;
-  pendingMeters: number;
+  pendingRawPower: number;
   totalContributedMeters: number;
   confirmedGlobalDepthMeters: number;
   drillLevel: number;
@@ -28,7 +35,12 @@ export interface SavePayloadV1 {
 
 export type LoadSaveResult =
   | { status: 'missing' }
-  | { status: 'ok'; state: PlayerProgressState }
+  | {
+      status: 'ok';
+      state: PlayerProgressState;
+      migratedFromV1: boolean;
+      migrationNote?: string;
+    }
   | { status: 'invalid'; reason: string; raw: string }
   | { status: 'storage_error'; reason: string };
 
@@ -41,11 +53,64 @@ function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-function parsePendingSubmission(raw: unknown): PendingSubmission | null | 'invalid' {
+function parsePendingSubmissionV2(raw: unknown): PendingSubmission | null | 'invalid' {
   if (raw === null || raw === undefined) {
     return null;
   }
-  if (typeof raw !== 'object') {
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return 'invalid';
+  }
+  const candidate = raw as Record<string, unknown>;
+  if (
+    typeof candidate.submissionId !== 'string' ||
+    candidate.submissionId.trim().length === 0 ||
+    candidate.submissionId.length > 128
+  ) {
+    return 'invalid';
+  }
+
+  const kind: PendingSubmissionKind | null =
+    candidate.kind === 'rawPower' || candidate.kind === 'legacyDeltaMeters'
+      ? candidate.kind
+      : null;
+  if (!kind) {
+    return 'invalid';
+  }
+
+  const maxAmount =
+    kind === 'rawPower' ? MAX_SYNC_RAW_POWER : MAX_LEGACY_SYNC_METERS;
+  if (
+    typeof candidate.amount !== 'number' ||
+    !Number.isInteger(candidate.amount) ||
+    candidate.amount < 1 ||
+    candidate.amount > maxAmount
+  ) {
+    return 'invalid';
+  }
+
+  const playerUid =
+    typeof candidate.playerUid === 'string' ? candidate.playerUid : '';
+  const createdAt = isFiniteNonNegative(candidate.createdAt)
+    ? Math.floor(candidate.createdAt)
+    : 0;
+
+  return {
+    submissionId: candidate.submissionId.trim(),
+    kind,
+    amount: candidate.amount,
+    playerUid,
+    createdAt,
+  };
+}
+
+function parsePendingSubmissionV1(
+  raw: unknown,
+  fallbackUid: string,
+): PendingSubmission | null | 'invalid' {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
     return 'invalid';
   }
   const candidate = raw as Record<string, unknown>;
@@ -60,7 +125,7 @@ function parsePendingSubmission(raw: unknown): PendingSubmission | null | 'inval
     typeof candidate.deltaMeters !== 'number' ||
     !Number.isInteger(candidate.deltaMeters) ||
     candidate.deltaMeters < 1 ||
-    candidate.deltaMeters > MAX_SYNC_BATCH_METERS
+    candidate.deltaMeters > MAX_LEGACY_SYNC_METERS
   ) {
     return 'invalid';
   }
@@ -70,17 +135,22 @@ function parsePendingSubmission(raw: unknown): PendingSubmission | null | 'inval
 
   return {
     submissionId: candidate.submissionId.trim(),
-    deltaMeters: candidate.deltaMeters,
+    kind: 'legacyDeltaMeters',
+    amount: candidate.deltaMeters,
+    playerUid: fallbackUid,
     createdAt,
   };
 }
 
-export function serializeSave(state: PlayerProgressState): SavePayloadV1 {
+export function serializeSave(state: PlayerProgressState): SavePayloadV2 {
   return {
     version: SAVE_SCHEMA_VERSION,
     ore: roundFixed(Math.max(0, Number.isFinite(state.ore) ? state.ore : 0)),
-    pendingMeters: roundFixed(
-      Math.max(0, Number.isFinite(state.pendingMeters) ? state.pendingMeters : 0),
+    pendingRawPower: roundFixed(
+      Math.max(
+        0,
+        Number.isFinite(state.pendingRawPower) ? state.pendingRawPower : 0,
+      ),
     ),
     totalContributedMeters: Math.max(
       0,
@@ -102,7 +172,9 @@ export function serializeSave(state: PlayerProgressState): SavePayloadV1 {
     unresolvedSubmission: state.unresolvedSubmission
       ? {
           submissionId: state.unresolvedSubmission.submissionId,
-          deltaMeters: Math.floor(state.unresolvedSubmission.deltaMeters),
+          kind: state.unresolvedSubmission.kind,
+          amount: Math.floor(state.unresolvedSubmission.amount),
+          playerUid: state.unresolvedSubmission.playerUid,
           createdAt: Math.floor(state.unresolvedSubmission.createdAt),
         }
       : null,
@@ -110,7 +182,7 @@ export function serializeSave(state: PlayerProgressState): SavePayloadV1 {
   };
 }
 
-export function parseAndValidateSave(raw: string): LoadSaveResult {
+export function parseAndValidateSaveV2(raw: string): LoadSaveResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -133,7 +205,7 @@ export function parseAndValidateSave(raw: string): LoadSaveResult {
 
   if (
     !isFiniteNonNegative(obj.ore) ||
-    !isFiniteNonNegative(obj.pendingMeters) ||
+    !isFiniteNonNegative(obj.pendingRawPower) ||
     !isFiniteNonNegative(obj.totalContributedMeters) ||
     !isFiniteNonNegative(obj.confirmedGlobalDepthMeters) ||
     !isFiniteNonNegative(obj.drillLevel) ||
@@ -148,7 +220,7 @@ export function parseAndValidateSave(raw: string): LoadSaveResult {
     };
   }
 
-  const pendingSub = parsePendingSubmission(obj.unresolvedSubmission);
+  const pendingSub = parsePendingSubmissionV2(obj.unresolvedSubmission);
   if (pendingSub === 'invalid') {
     return {
       status: 'invalid',
@@ -159,7 +231,7 @@ export function parseAndValidateSave(raw: string): LoadSaveResult {
 
   const state: PlayerProgressState = {
     ore: roundFixed(obj.ore),
-    pendingMeters: roundFixed(obj.pendingMeters),
+    pendingRawPower: roundFixed(obj.pendingRawPower),
     totalContributedMeters: Math.floor(obj.totalContributedMeters),
     confirmedGlobalDepthMeters: Math.min(
       EARTH_TOTAL_DEPTH_METERS,
@@ -173,7 +245,100 @@ export function parseAndValidateSave(raw: string): LoadSaveResult {
     playerUid: typeof obj.playerUid === 'string' ? obj.playerUid : null,
   };
 
-  return { status: 'ok', state };
+  return { status: 'ok', state, migratedFromV1: false };
+}
+
+/**
+ * Lightweight one-time migration from Phase 1 save schema (deeper:save:v1)
+ * into Phase 2A schema (deeper:save:v2).
+ * - Crust (1x): pendingRawPower = pendingMeters (exact).
+ * - Mantle/Core (>1x): pendingRawPower = pendingMeters * savedLayerResistance
+ *   (approximate conversion using saved layer resistance).
+ * - Preserves any unresolved Phase 1 submission as kind='legacyDeltaMeters'.
+ */
+export function migrateSaveV1ToV2(raw: string): LoadSaveResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { status: 'invalid', reason: 'Malformed JSON in Phase 1 save', raw };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { status: 'invalid', reason: 'Phase 1 save payload is not an object', raw };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  if (obj.version !== LEGACY_SAVE_SCHEMA_VERSION_V1) {
+    return {
+      status: 'invalid',
+      reason: `Expected Phase 1 save version 1, got ${String(obj.version)}`,
+      raw,
+    };
+  }
+
+  if (
+    !isFiniteNonNegative(obj.ore) ||
+    !isFiniteNonNegative(obj.pendingMeters) ||
+    !isFiniteNonNegative(obj.totalContributedMeters) ||
+    !isFiniteNonNegative(obj.confirmedGlobalDepthMeters) ||
+    !isFiniteNonNegative(obj.drillLevel) ||
+    !isFiniteNonNegative(obj.droneLevel) ||
+    !isFiniteNonNegative(obj.capacitorLevel) ||
+    !isFiniteNonNegative(obj.lastAccountedAt)
+  ) {
+    return {
+      status: 'invalid',
+      reason: 'Phase 1 save contains invalid or negative numeric fields',
+      raw,
+    };
+  }
+
+  const playerUid = typeof obj.playerUid === 'string' ? obj.playerUid : null;
+  const legacySub = parsePendingSubmissionV1(
+    obj.unresolvedSubmission,
+    playerUid ?? '',
+  );
+  if (legacySub === 'invalid') {
+    return {
+      status: 'invalid',
+      reason: 'Phase 1 save contains invalid unresolvedSubmission',
+      raw,
+    };
+  }
+
+  const confirmedDepth = Math.min(
+    EARTH_TOTAL_DEPTH_METERS,
+    Math.floor(obj.confirmedGlobalDepthMeters),
+  );
+  const savedLayer = getLayerForDepth(confirmedDepth);
+  const convertedRawPower =
+    savedLayer.resistance === 1
+      ? roundFixed(obj.pendingMeters)
+      : roundFixed(obj.pendingMeters * savedLayer.resistance);
+
+  const state: PlayerProgressState = {
+    ore: roundFixed(obj.ore),
+    pendingRawPower: convertedRawPower,
+    totalContributedMeters: Math.floor(obj.totalContributedMeters),
+    confirmedGlobalDepthMeters: confirmedDepth,
+    drillLevel: clampLevel(obj.drillLevel, UPGRADES.drill.maxLevel),
+    droneLevel: clampLevel(obj.droneLevel, UPGRADES.drone.maxLevel),
+    capacitorLevel: clampLevel(obj.capacitorLevel, UPGRADES.capacitor.maxLevel),
+    lastAccountedAt: Math.floor(obj.lastAccountedAt),
+    unresolvedSubmission: legacySub,
+    playerUid,
+  };
+
+  return {
+    status: 'ok',
+    state,
+    migratedFromV1: true,
+    migrationNote:
+      savedLayer.resistance === 1
+        ? 'Migrated from v1 (Crust 1x exact)'
+        : `Migrated from v1 (${savedLayer.name} ${savedLayer.resistance}x approximation)`,
+  };
 }
 
 function getDefaultStorage(): Storage | null {
@@ -194,20 +359,34 @@ export function loadGameSave(storage?: Storage | null): LoadSaveResult {
   }
 
   try {
-    const raw = target.getItem(SAVE_STORAGE_KEY);
-    if (raw === null) {
-      return { status: 'missing' };
-    }
-    const result = parseAndValidateSave(raw);
-    if (result.status === 'invalid') {
-      // Preserve corrupted/unsupported save under a backup key instead of silently destroying it
-      try {
-        target.setItem(CORRUPTED_SAVE_BACKUP_KEY, raw);
-      } catch {
-        // Ignore backup write failures
+    const rawV2 = target.getItem(SAVE_STORAGE_KEY);
+    if (rawV2 !== null) {
+      const result = parseAndValidateSaveV2(rawV2);
+      if (result.status === 'invalid') {
+        try {
+          target.setItem(CORRUPTED_SAVE_BACKUP_KEY, rawV2);
+        } catch {
+          // Ignore backup failures
+        }
       }
+      return result;
     }
-    return result;
+
+    // One-time migration from Phase 1 save (deeper:save:v1)
+    const rawV1 = target.getItem(LEGACY_SAVE_STORAGE_KEY_V1);
+    if (rawV1 !== null) {
+      const migrated = migrateSaveV1ToV2(rawV1);
+      if (migrated.status === 'invalid') {
+        try {
+          target.setItem(CORRUPTED_SAVE_BACKUP_KEY, rawV1);
+        } catch {
+          // Ignore backup failures
+        }
+      }
+      return migrated;
+    }
+
+    return { status: 'missing' };
   } catch (err) {
     const reason =
       err instanceof Error ? err.message : 'Unable to read localStorage';
@@ -259,7 +438,9 @@ export function createActiveTabController(
   if (typeof BroadcastChannel !== 'undefined') {
     try {
       channel = new BroadcastChannel(TAB_CHANNEL_NAME);
-      channel.onmessage = (event: MessageEvent<{ type?: string; tabId?: string }>) => {
+      channel.onmessage = (
+        event: MessageEvent<{ type?: string; tabId?: string }>,
+      ) => {
         if (event.data?.type === 'claim' && event.data.tabId !== tabId) {
           onLeadershipLost();
         }

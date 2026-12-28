@@ -1,3 +1,5 @@
+import type { PendingSubmissionKind } from '../game/types';
+
 export interface WorldApiResponse {
   id: string;
   total_depth_meters: number;
@@ -8,30 +10,49 @@ export interface WorldApiResponse {
 export type DigSubmitResult =
   | {
       status: 'ok';
+      submissionId: string;
+      acceptedRawPower: number;
       acceptedDeltaMeters: number;
       alreadyApplied: boolean;
       world: WorldApiResponse;
     }
   | { status: 'excavation_complete'; message: string }
   | { status: 'conflict'; message: string }
-  | { status: 'rate_limited'; message: string }
+  | { status: 'bad_request'; message: string }
+  | { status: 'rate_limited'; retryAfterMs: number | null; message: string }
   | { status: 'unauthorized'; message: string }
+  | { status: 'invalid_ack'; message: string }
   | { status: 'error'; retryable: true; message: string };
 
 export type FetchLike = typeof fetch;
+
+function parseRetryAfterMs(headerValue: string | null): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.round(seconds * 1000);
+  }
+  const parsedDate = Date.parse(trimmed);
+  if (Number.isFinite(parsedDate)) {
+    const diff = parsedDate - Date.now();
+    return diff > 0 ? diff : null;
+  }
+  return null;
+}
 
 export async function fetchWorldFromServer(
   fetchImpl: FetchLike = fetch,
 ): Promise<WorldApiResponse> {
   const res = await fetchImpl('/api/world', { method: 'GET' });
   if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`World read failed (${res.status}): ${text.slice(0, 120)}`);
+    throw new Error(`World read failed (${res.status})`);
   }
   const data = (await res.json()) as Partial<WorldApiResponse>;
   if (
     typeof data.total_depth_meters !== 'number' ||
-    !Number.isFinite(data.total_depth_meters)
+    !Number.isFinite(data.total_depth_meters) ||
+    data.total_depth_meters < 0
   ) {
     throw new Error('Invalid world response payload');
   }
@@ -45,17 +66,26 @@ export async function fetchWorldFromServer(
 
 export interface SubmitDigBatchParams {
   submissionId: string;
-  deltaMeters: number;
+  kind: PendingSubmissionKind;
+  amount: number;
   idToken: string;
   fetchImpl?: FetchLike;
+  keepalive?: boolean;
 }
 
 export async function submitDigBatch({
   submissionId,
-  deltaMeters,
+  kind,
+  amount,
   idToken,
   fetchImpl = fetch,
+  keepalive = false,
 }: SubmitDigBatchParams): Promise<DigSubmitResult> {
+  const requestBody =
+    kind === 'rawPower'
+      ? { submissionId, rawPower: amount }
+      : { submissionId, deltaMeters: amount };
+
   try {
     const res = await fetchImpl('/api/dig', {
       method: 'POST',
@@ -63,68 +93,104 @@ export async function submitDigBatch({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
       },
-      body: JSON.stringify({
-        submissionId,
-        deltaMeters,
-      }),
+      body: JSON.stringify(requestBody),
+      ...(keepalive ? { keepalive: true } : {}),
     });
 
-    const payload = (await res.json().catch(() => ({}))) as {
-      ok?: boolean;
-      error?: string;
-      code?: string;
-      acceptedDeltaMeters?: number;
-      alreadyApplied?: boolean;
-      world?: WorldApiResponse;
-    };
+    const payload = (await res.json().catch(() => null)) as {
+      ok?: unknown;
+      submissionId?: unknown;
+      error?: unknown;
+      code?: unknown;
+      acceptedRawPower?: unknown;
+      acceptedDeltaMeters?: unknown;
+      alreadyApplied?: unknown;
+      world?: Partial<WorldApiResponse>;
+    } | null;
 
-    if (res.ok && payload.ok && payload.world) {
-      const accepted =
-        typeof payload.acceptedDeltaMeters === 'number' &&
-        Number.isFinite(payload.acceptedDeltaMeters)
-          ? payload.acceptedDeltaMeters
-          : deltaMeters;
+    if (res.ok) {
+      // Strictly validate all acknowledgment fields; never assume requested amount was accepted
+      if (
+        !payload ||
+        payload.ok !== true ||
+        payload.submissionId !== submissionId ||
+        typeof payload.acceptedRawPower !== 'number' ||
+        !Number.isInteger(payload.acceptedRawPower) ||
+        payload.acceptedRawPower < 0 ||
+        payload.acceptedRawPower > amount ||
+        typeof payload.acceptedDeltaMeters !== 'number' ||
+        !Number.isInteger(payload.acceptedDeltaMeters) ||
+        payload.acceptedDeltaMeters < 0 ||
+        !payload.world ||
+        typeof payload.world.total_depth_meters !== 'number' ||
+        !Number.isFinite(payload.world.total_depth_meters) ||
+        payload.world.total_depth_meters < 0
+      ) {
+        return {
+          status: 'invalid_ack',
+          message: 'Server returned an incomplete contribution acknowledgment.',
+        };
+      }
+
       return {
         status: 'ok',
-        acceptedDeltaMeters: accepted,
+        submissionId: payload.submissionId,
+        acceptedRawPower: payload.acceptedRawPower,
+        acceptedDeltaMeters: payload.acceptedDeltaMeters,
         alreadyApplied: Boolean(payload.alreadyApplied),
-        world: payload.world,
+        world: {
+          id: payload.world.id ?? 'earth',
+          total_depth_meters: payload.world.total_depth_meters,
+          updated_at: payload.world.updated_at ?? new Date().toISOString(),
+        },
       };
     }
+
+    const errMessage =
+      typeof payload?.error === 'string' && payload.error.trim().length > 0
+        ? payload.error
+        : `Sync failed (${res.status})`;
 
     if (res.status === 401) {
       return {
         status: 'unauthorized',
-        message: payload.error ?? 'Authentication expired. Please retry.',
+        message: errMessage,
       };
     }
 
-    if (res.status === 429 || payload.code === 'RATE_LIMITED') {
+    if (res.status === 400) {
+      return {
+        status: 'bad_request',
+        message: errMessage,
+      };
+    }
+
+    if (res.status === 429 || payload?.code === 'RATE_LIMITED') {
       return {
         status: 'rate_limited',
-        message: payload.error ?? 'Rate limited. Please wait a moment and retry.',
+        retryAfterMs: parseRetryAfterMs(res.headers.get('Retry-After')),
+        message: errMessage,
       };
     }
 
-    if (res.status === 409 && payload.code === 'EXCAVATION_COMPLETE') {
+    if (res.status === 409 && payload?.code === 'EXCAVATION_COMPLETE') {
       return {
         status: 'excavation_complete',
-        message: payload.error ?? 'Global excavation is complete!',
+        message: errMessage,
       };
     }
 
     if (res.status === 409) {
       return {
         status: 'conflict',
-        message:
-          payload.error ?? 'Submission ID conflicted with an existing record.',
+        message: errMessage,
       };
     }
 
     return {
       status: 'error',
       retryable: true,
-      message: payload.error ?? `Sync failed (${res.status})`,
+      message: errMessage,
     };
   } catch (err) {
     const message =

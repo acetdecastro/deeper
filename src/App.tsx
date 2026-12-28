@@ -9,25 +9,34 @@ import { Workshop } from './components/Workshop';
 import { auth } from './firebase';
 import {
   AUTO_SAVE_INTERVAL_MS,
+  FIRST_SYNC_DELAY_MS,
   SIMULATION_TICK_MS,
   WORLD_POLL_INTERVAL_MS,
 } from './game/config';
 import { getDerivedStats } from './game/economy/upgrades';
+import { calculateSyncBatchRawPower } from './game/engine/simulation';
 import { getLayerForDepth } from './game/progression/layers';
 import {
   createActiveTabController,
   type ActiveTabController,
 } from './services/persistence';
 import { fetchWorldFromServer } from './services/sync';
-import { useGameStore } from './stores/gameStore';
+import {
+  useGameStore,
+  type AuthContext,
+  type SyncTrigger,
+} from './stores/gameStore';
 
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [uiNowMs, setUiNowMs] = useState<number>(() => Date.now());
   const signingInRef = useRef(false);
   const tabControllerRef = useRef<ActiveTabController | null>(null);
+  const firstEligibleAtRef = useRef<number | null>(null);
+  const offlineReturnSyncPendingRef = useRef(false);
 
   const ore = useGameStore((s) => s.ore);
-  const pendingMeters = useGameStore((s) => s.pendingMeters);
+  const pendingRawPower = useGameStore((s) => s.pendingRawPower);
   const totalContributedMeters = useGameStore((s) => s.totalContributedMeters);
   const confirmedGlobalDepthMeters = useGameStore(
     (s) => s.confirmedGlobalDepthMeters,
@@ -44,17 +53,54 @@ export default function App() {
   const isSyncing = useGameStore((s) => s.isSyncing);
   const isSecondaryTab = useGameStore((s) => s.isSecondaryTab);
   const hydrated = useGameStore((s) => s.hydrated);
+  const firstSessionSyncDone = useGameStore((s) => s.firstSessionSyncDone);
+  const nextAutoSyncAt = useGameStore((s) => s.nextAutoSyncAt);
+  const manualCooldownUntil = useGameStore((s) => s.manualCooldownUntil);
+  const nextRetryAt = useGameStore((s) => s.nextRetryAt);
 
   const dig = useGameStore((s) => s.dig);
   const purchaseUpgrade = useGameStore((s) => s.purchaseUpgrade);
   const dismissOfflineSummary = useGameStore((s) => s.dismissOfflineSummary);
   const syncContributions = useGameStore((s) => s.syncContributions);
 
-  // 1. Hydrate local save + claim single-active-tab lock
+  const getAuthContext = useCallback(
+    async (forceRefresh = false): Promise<AuthContext> => {
+      let currentUser = auth.currentUser;
+      if (!currentUser) {
+        const cred = await signInAnonymously(auth);
+        currentUser = cred.user;
+        setUser(currentUser);
+        useGameStore.getState().setPlayerUid(currentUser.uid);
+      }
+      const idToken = await currentUser.getIdToken(forceRefresh);
+      return { uid: currentUser.uid, idToken };
+    },
+    [],
+  );
+
+  const triggerSync = useCallback(
+    (trigger: SyncTrigger) => {
+      void syncContributions(getAuthContext, { trigger });
+    },
+    [getAuthContext, syncContributions],
+  );
+
+  // 1. Hydrate local save (including v1 -> v2 migration) + claim single-active-tab lock
   useEffect(() => {
     const store = useGameStore.getState();
     if (!store.hydrated) {
       store.hydrateGame(Date.now());
+      const afterHydrate = useGameStore.getState();
+      if (
+        afterHydrate.offlineSummary ||
+        afterHydrate.unresolvedSubmission ||
+        calculateSyncBatchRawPower(
+          afterHydrate.pendingRawPower,
+          afterHydrate.confirmedGlobalDepthMeters,
+        ) >= 1
+      ) {
+        offlineReturnSyncPendingRef.current = true;
+      }
     }
 
     const controller = createActiveTabController(() => {
@@ -77,6 +123,10 @@ export default function App() {
       if (currentUser) {
         setUser(currentUser);
         useGameStore.getState().setPlayerUid(currentUser.uid);
+        if (offlineReturnSyncPendingRef.current && !document.hidden) {
+          offlineReturnSyncPendingRef.current = false;
+          triggerSync('offline_return');
+        }
         return;
       }
 
@@ -86,6 +136,10 @@ export default function App() {
         const cred = await signInAnonymously(auth);
         setUser(cred.user);
         useGameStore.getState().setPlayerUid(cred.user.uid);
+        if (offlineReturnSyncPendingRef.current && !document.hidden) {
+          offlineReturnSyncPendingRef.current = false;
+          triggerSync('offline_return');
+        }
       } catch {
         // Keep local gameplay fully functional if auth is temporarily unreachable
       } finally {
@@ -94,9 +148,9 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, []);
+  }, [triggerSync]);
 
-  // 3. Active simulation loop (5 Hz / 200ms using elapsed delta) + visibility/pagehide persistence
+  // 3. Active simulation loop (5 Hz / 200ms delta), auto-save (5s), visibility/pagehide persistence & background sync
   useEffect(() => {
     if (!hydrated || isSecondaryTab) return;
 
@@ -142,18 +196,30 @@ export default function App() {
     const handleVisibilityChange = () => {
       if (document.hidden) {
         stopLoops();
-        useGameStore.getState().saveGame();
+        const state = useGameStore.getState();
+        state.saveGame();
+        // Best-effort non-blocking background sync if eligible & auth already available
+        if (auth.currentUser && !state.isSecondaryTab && !state.isSyncing) {
+          triggerSync('background');
+        }
       } else {
         const now = Date.now();
         useGameStore.getState().reconcileOfflineProgress(now);
         lastTickMs = now;
         startLoops();
+        if (auth.currentUser) {
+          triggerSync('offline_return');
+        }
       }
     };
 
     const handlePageHide = () => {
       stopLoops();
-      useGameStore.getState().saveGame();
+      const state = useGameStore.getState();
+      state.saveGame();
+      if (auth.currentUser && !state.isSecondaryTab && !state.isSyncing) {
+        triggerSync('background');
+      }
     };
 
     if (!document.hidden) {
@@ -168,9 +234,70 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [hydrated, isSecondaryTab]);
+  }, [hydrated, isSecondaryTab, triggerSync]);
 
-  // 4. Visibility-aware 5-second global world polling (Phase 0 contract preserved)
+  // 4. Automated synchronization scheduler (30s first sync, 5-min auto sync, backoff retries, network recovery)
+  useEffect(() => {
+    if (!hydrated || isSecondaryTab) return;
+
+    const schedulerId = window.setInterval(() => {
+      const now = Date.now();
+      setUiNowMs(now);
+
+      if (document.hidden) return;
+      const state = useGameStore.getState();
+      if (state.isSecondaryTab || state.isSyncing || !auth.currentUser) return;
+
+      const hasEligible =
+        Boolean(state.unresolvedSubmission) ||
+        calculateSyncBatchRawPower(
+          state.pendingRawPower,
+          state.confirmedGlobalDepthMeters,
+        ) >= 1;
+
+      if (!hasEligible) {
+        firstEligibleAtRef.current = null;
+        return;
+      }
+
+      // Trigger retry when backoff elapses
+      if (state.nextRetryAt !== null) {
+        if (now >= state.nextRetryAt) {
+          triggerSync('network_recovery');
+        }
+        return;
+      }
+
+      // First meaningful session contribution: ~30s after first eligible progress
+      if (!state.firstSessionSyncDone) {
+        if (firstEligibleAtRef.current === null) {
+          firstEligibleAtRef.current = now;
+        } else if (now - firstEligibleAtRef.current >= FIRST_SYNC_DELAY_MS) {
+          triggerSync('first_session');
+        }
+        return;
+      }
+
+      // Normal 5-minute automatic sync
+      if (state.nextAutoSyncAt !== null && now >= state.nextAutoSyncAt) {
+        triggerSync('auto');
+      }
+    }, 1000);
+
+    const handleOnline = () => {
+      if (!document.hidden && auth.currentUser) {
+        triggerSync('network_recovery');
+      }
+    };
+
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.clearInterval(schedulerId);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [hydrated, isSecondaryTab, triggerSync]);
+
+  // 5. Visibility-aware 5-second global world polling (Phase 0 contract preserved)
   const pollWorld = useCallback(async () => {
     try {
       const data = await fetchWorldFromServer();
@@ -221,18 +348,6 @@ export default function App() {
     };
   }, [pollWorld]);
 
-  const handleSyncNow = useCallback(async () => {
-    await syncContributions(async () => {
-      if (auth.currentUser) {
-        return auth.currentUser.getIdToken();
-      }
-      const cred = await signInAnonymously(auth);
-      setUser(cred.user);
-      useGameStore.getState().setPlayerUid(cred.user.uid);
-      return cred.user.getIdToken();
-    });
-  }, [syncContributions]);
-
   const handleTakeOverTab = useCallback(() => {
     tabControllerRef.current?.claimLeadership();
     const store = useGameStore.getState();
@@ -245,6 +360,13 @@ export default function App() {
   const layer = getLayerForDepth(confirmedGlobalDepthMeters);
   const effectiveMetersPerTap = stats.digPowerPerTap / layer.resistance;
   const shortUid = user ? user.uid.slice(0, 8) : '--------';
+
+  // Compute the next scheduled auto-sync timestamp for countdown display
+  const nextScheduledSyncAt = !firstSessionSyncDone
+    ? firstEligibleAtRef.current !== null
+      ? firstEligibleAtRef.current + FIRST_SYNC_DELAY_MS
+      : null
+    : nextAutoSyncAt;
 
   return (
     <main className="min-h-screen bg-neutral-100 text-neutral-900 font-mono px-3 py-4 sm:py-6">
@@ -296,7 +418,8 @@ export default function App() {
 
         <PersonalStats
           ore={ore}
-          pendingMeters={pendingMeters}
+          pendingRawPower={pendingRawPower}
+          confirmedGlobalDepthMeters={confirmedGlobalDepthMeters}
           totalContributedMeters={totalContributedMeters}
           stats={stats}
           resistance={layer.resistance}
@@ -317,8 +440,9 @@ export default function App() {
         />
 
         <SyncPanel
-          pendingMeters={pendingMeters}
+          pendingRawPower={pendingRawPower}
           confirmedGlobalDepthMeters={confirmedGlobalDepthMeters}
+          resistance={layer.resistance}
           unresolvedSubmission={unresolvedSubmission}
           connectionStatus={connectionStatus}
           syncState={syncState}
@@ -326,7 +450,11 @@ export default function App() {
           isSyncing={isSyncing}
           isComplete={layer.isComplete}
           disabled={isSecondaryTab}
-          onSyncNow={() => void handleSyncNow()}
+          nowMs={uiNowMs}
+          nextScheduledSyncAt={nextScheduledSyncAt}
+          manualCooldownUntil={manualCooldownUntil}
+          nextRetryAt={nextRetryAt}
+          onSyncNow={() => triggerSync('manual')}
         />
       </div>
     </main>

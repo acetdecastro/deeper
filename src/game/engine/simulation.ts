@@ -1,13 +1,19 @@
 import {
   EARTH_TOTAL_DEPTH_METERS,
-  MAX_SYNC_BATCH_METERS,
+  MAX_SYNC_RAW_POWER,
+  RETRY_BACKOFF_DELAYS_MS,
+  RETRY_JITTER_RATIO,
   WELCOME_BACK_THRESHOLD_SECONDS,
   addFixed,
   roundFixed,
   subtractFixedNonNegative,
 } from '../config';
 import { getDerivedStats } from '../economy/upgrades';
-import { clampGlobalDepth, getLayerForDepth } from '../progression/layers';
+import {
+  clampGlobalDepth,
+  estimateMetersFromRawPower,
+  getLayerForDepth,
+} from '../progression/layers';
 import type {
   OfflineEarningsResult,
   OfflineSummary,
@@ -18,7 +24,7 @@ export function createInitialPlayerState(nowMs: number): PlayerProgressState {
   const safeNow = Number.isFinite(nowMs) && nowMs >= 0 ? Math.floor(nowMs) : 0;
   return {
     ore: 0,
-    pendingMeters: 0,
+    pendingRawPower: 0,
     totalContributedMeters: 0,
     confirmedGlobalDepthMeters: 0,
     drillLevel: 0,
@@ -33,77 +39,69 @@ export function createInitialPlayerState(nowMs: number): PlayerProgressState {
 export interface DigActionResult {
   nextState: PlayerProgressState;
   oreEarned: number;
-  metersDug: number;
-  resistance: number;
+  rawPowerEarned: number;
 }
 
-export function applyManualDig(
-  state: PlayerProgressState,
-  confirmedGlobalDepthMeters: number = state.confirmedGlobalDepthMeters,
-): DigActionResult {
+/**
+ * Manual dig accumulates personal ore and RAW excavation power.
+ * Geological resistance is never applied on the client during accumulation.
+ */
+export function applyManualDig(state: PlayerProgressState): DigActionResult {
   const stats = getDerivedStats(state);
-  const layer = getLayerForDepth(confirmedGlobalDepthMeters);
-
   const oreEarned = roundFixed(stats.orePerTap);
-  const metersDug = roundFixed(stats.digPowerPerTap / layer.resistance);
+  const rawPowerEarned = roundFixed(stats.digPowerPerTap);
 
   const nextState: PlayerProgressState = {
     ...state,
     ore: addFixed(state.ore, oreEarned),
-    pendingMeters: addFixed(state.pendingMeters, metersDug),
+    pendingRawPower: addFixed(state.pendingRawPower, rawPowerEarned),
   };
 
   return {
     nextState,
     oreEarned,
-    metersDug,
-    resistance: layer.resistance,
+    rawPowerEarned,
   };
 }
 
+/**
+ * Passive tick accumulates personal ore and RAW excavation power.
+ * Geological resistance is never applied on the client during accumulation.
+ */
 export function applyPassiveTick(
   state: PlayerProgressState,
   elapsedSeconds: number,
-  confirmedGlobalDepthMeters: number = state.confirmedGlobalDepthMeters,
 ): DigActionResult {
   if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) {
-    const layer = getLayerForDepth(confirmedGlobalDepthMeters);
     return {
       nextState: state,
       oreEarned: 0,
-      metersDug: 0,
-      resistance: layer.resistance,
+      rawPowerEarned: 0,
     };
   }
 
   const stats = getDerivedStats(state);
-  const layer = getLayerForDepth(confirmedGlobalDepthMeters);
-
   if (stats.orePerSecond <= 0 && stats.digPowerPerSecond <= 0) {
     return {
       nextState: state,
       oreEarned: 0,
-      metersDug: 0,
-      resistance: layer.resistance,
+      rawPowerEarned: 0,
     };
   }
 
   const oreEarned = roundFixed(stats.orePerSecond * elapsedSeconds);
-  const metersDug = roundFixed(
-    (stats.digPowerPerSecond * elapsedSeconds) / layer.resistance,
-  );
+  const rawPowerEarned = roundFixed(stats.digPowerPerSecond * elapsedSeconds);
 
   const nextState: PlayerProgressState = {
     ...state,
     ore: addFixed(state.ore, oreEarned),
-    pendingMeters: addFixed(state.pendingMeters, metersDug),
+    pendingRawPower: addFixed(state.pendingRawPower, rawPowerEarned),
   };
 
   return {
     nextState,
     oreEarned,
-    metersDug,
-    resistance: layer.resistance,
+    rawPowerEarned,
   };
 }
 
@@ -113,7 +111,7 @@ export function calculateOfflineEarnings(
   orePerSecond: number,
   digPowerPerSecond: number,
   maxOfflineSeconds: number,
-  currentResistance: number,
+  currentResistance: number = 1,
 ): OfflineEarningsResult {
   if (
     !Number.isFinite(lastSavedAt) ||
@@ -128,7 +126,8 @@ export function calculateOfflineEarnings(
       elapsedSeconds: 0,
       effectiveSeconds: 0,
       oreEarned: 0,
-      metersDug: 0,
+      rawPowerEarned: 0,
+      estimatedMeters: 0,
       capped: false,
     };
   }
@@ -143,16 +142,17 @@ export function calculateOfflineEarnings(
 
   const oreEarned =
     safeOrePerSec > 0 ? roundFixed(safeOrePerSec * effectiveSeconds) : 0;
-  const metersDug =
-    safeDigPerSec > 0
-      ? roundFixed((safeDigPerSec * effectiveSeconds) / currentResistance)
-      : 0;
+  const rawPowerEarned =
+    safeDigPerSec > 0 ? roundFixed(safeDigPerSec * effectiveSeconds) : 0;
+  const estimatedMeters =
+    rawPowerEarned > 0 ? roundFixed(rawPowerEarned / currentResistance) : 0;
 
   return {
     elapsedSeconds: rawElapsedSeconds,
     effectiveSeconds,
     oreEarned,
-    metersDug,
+    rawPowerEarned,
+    estimatedMeters,
     capped,
   };
 }
@@ -184,18 +184,22 @@ export function reconcileOfflineState(
   const nextState: PlayerProgressState = {
     ...state,
     ore: addFixed(state.ore, earnings.oreEarned),
-    pendingMeters: addFixed(state.pendingMeters, earnings.metersDug),
+    pendingRawPower: addFixed(state.pendingRawPower, earnings.rawPowerEarned),
     lastAccountedAt: Math.max(state.lastAccountedAt, safeNow),
   };
 
-  const hasEarnings = earnings.oreEarned > 0 || earnings.metersDug > 0;
+  const hasEarnings = earnings.oreEarned > 0 || earnings.rawPowerEarned > 0;
   const summary: OfflineSummary | null =
     earnings.elapsedSeconds > WELCOME_BACK_THRESHOLD_SECONDS && hasEarnings
       ? {
           timeAwaySeconds: earnings.elapsedSeconds,
           effectiveDurationSeconds: earnings.effectiveSeconds,
           oreEarned: earnings.oreEarned,
-          metersDug: earnings.metersDug,
+          rawPowerEarned: earnings.rawPowerEarned,
+          estimatedMeters: estimateMetersFromRawPower(
+            earnings.rawPowerEarned,
+            confirmedGlobalDepthMeters,
+          ),
           capReached: earnings.capped,
           maxOfflineHours: stats.maxOfflineHours,
         }
@@ -208,32 +212,51 @@ export function reconcileOfflineState(
   };
 }
 
-export function calculateSyncBatchMeters(
-  pendingMeters: number,
+/**
+ * Returns the whole raw power amount eligible to submit to POST /api/dig.
+ * Returns 0 when Earth excavation is complete or when pendingRawPower cannot
+ * yet produce at least 1 whole meter at the current known resistance.
+ */
+export function calculateSyncBatchRawPower(
+  pendingRawPower: number,
   confirmedGlobalDepthMeters: number,
-  maxBatchMeters: number = MAX_SYNC_BATCH_METERS,
+  maxBatchRawPower: number = MAX_SYNC_RAW_POWER,
 ): number {
-  if (!Number.isFinite(pendingMeters) || pendingMeters < 1) {
+  if (!Number.isFinite(pendingRawPower) || pendingRawPower < 1) {
     return 0;
   }
-  const wholePending = Math.floor(pendingMeters);
-  const remainingGlobal = Math.max(
-    0,
-    EARTH_TOTAL_DEPTH_METERS - Math.floor(clampGlobalDepth(confirmedGlobalDepthMeters)),
-  );
-  if (remainingGlobal <= 0) {
+  const clampedDepth = clampGlobalDepth(confirmedGlobalDepthMeters);
+  if (clampedDepth >= EARTH_TOTAL_DEPTH_METERS) {
     return 0;
   }
-  const safeMaxBatch = Math.max(1, Math.floor(maxBatchMeters));
-  return Math.min(wholePending, safeMaxBatch, remainingGlobal);
+
+  const layer = getLayerForDepth(clampedDepth);
+  const wholePower = Math.floor(pendingRawPower);
+  if (wholePower < layer.resistance) {
+    return 0;
+  }
+
+  const safeMaxBatch = Math.max(1, Math.floor(maxBatchRawPower));
+  return Math.min(wholePower, safeMaxBatch);
 }
 
-export function applySyncConfirmation(
+/**
+ * Applies a server-confirmed rawPower contribution.
+ * Deducts ONLY acceptedRawPower (preserving unconsumed remainder, fractional
+ * raw power, and newly earned power during the in-flight request) and adds
+ * acceptedDeltaMeters to lifetime confirmed contribution.
+ */
+export function applyRawPowerSyncConfirmation(
   state: PlayerProgressState,
+  acceptedRawPower: number,
   acceptedDeltaMeters: number,
   authoritativeGlobalDepthMeters: number,
 ): PlayerProgressState {
-  const safeAccepted =
+  const safeAcceptedPower =
+    Number.isFinite(acceptedRawPower) && acceptedRawPower > 0
+      ? Math.floor(acceptedRawPower)
+      : 0;
+  const safeAcceptedMeters =
     Number.isFinite(acceptedDeltaMeters) && acceptedDeltaMeters > 0
       ? Math.floor(acceptedDeltaMeters)
       : 0;
@@ -241,12 +264,33 @@ export function applySyncConfirmation(
 
   return {
     ...state,
-    pendingMeters: subtractFixedNonNegative(state.pendingMeters, safeAccepted),
-    totalContributedMeters: state.totalContributedMeters + safeAccepted,
+    pendingRawPower: subtractFixedNonNegative(
+      state.pendingRawPower,
+      safeAcceptedPower,
+    ),
+    totalContributedMeters: state.totalContributedMeters + safeAcceptedMeters,
     confirmedGlobalDepthMeters: Math.max(
       state.confirmedGlobalDepthMeters,
       clampedGlobal,
     ),
     unresolvedSubmission: null,
   };
+}
+
+/**
+ * Exponential backoff delay with bounded random jitter (30s -> 60s -> 120s -> 300s).
+ */
+export function calculateRetryDelayMs(
+  attemptNumber: number,
+  randomFn: () => number = Math.random,
+): number {
+  const index = Math.min(
+    Math.max(0, Math.floor(attemptNumber)),
+    RETRY_BACKOFF_DELAYS_MS.length - 1,
+  );
+  const base = RETRY_BACKOFF_DELAYS_MS[index];
+  const rawRandom = randomFn();
+  const r = Number.isFinite(rawRandom) ? Math.min(1, Math.max(0, rawRandom)) : 0.5;
+  const jitterOffset = (r * 2 - 1) * RETRY_JITTER_RATIO;
+  return Math.max(1000, Math.round(base * (1 + jitterOffset)));
 }

@@ -20,6 +20,13 @@ export interface LayerStatus {
   isComplete: boolean;
 }
 
+export interface RawPowerExcavationResult {
+  acceptedRawPower: number;
+  acceptedDeltaMeters: number;
+  remainingRawPower: number;
+  endingDepthMeters: number;
+}
+
 export type UpgradeId = 'drill' | 'drone' | 'capacitor';
 
 export interface UpgradeConfig {
@@ -45,15 +52,19 @@ export interface DerivedPlayerStats {
   maxOfflineSeconds: number;
 }
 
+export type PendingSubmissionKind = 'rawPower' | 'legacyDeltaMeters';
+
 export interface PendingSubmission {
   submissionId: string;
-  deltaMeters: number;
+  kind: PendingSubmissionKind;
+  amount: number;
+  playerUid: string;
   createdAt: number;
 }
 
 export interface PlayerProgressState {
   ore: number;
-  pendingMeters: number;
+  pendingRawPower: number;
   totalContributedMeters: number;
   confirmedGlobalDepthMeters: number;
   drillLevel: number;
@@ -68,7 +79,8 @@ export interface OfflineEarningsResult {
   elapsedSeconds: number;
   effectiveSeconds: number;
   oreEarned: number;
-  metersDug: number;
+  rawPowerEarned: number;
+  estimatedMeters: number;
   capped: boolean;
 }
 
@@ -76,7 +88,8 @@ export interface OfflineSummary {
   timeAwaySeconds: number;
   effectiveDurationSeconds: number;
   oreEarned: number;
-  metersDug: number;
+  rawPowerEarned: number;
+  estimatedMeters: number;
   capReached: boolean;
   maxOfflineHours: number;
 }

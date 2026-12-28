@@ -1,9 +1,11 @@
 import { formatDistance, formatOre, formatSmallNumber } from '../game/format';
+import { estimateMetersFromRawPower } from '../game/progression/layers';
 import type { DerivedPlayerStats } from '../game/types';
 
 interface PersonalStatsProps {
   ore: number;
-  pendingMeters: number;
+  pendingRawPower: number;
+  confirmedGlobalDepthMeters: number;
   totalContributedMeters: number;
   stats: DerivedPlayerStats;
   resistance: number;
@@ -11,12 +13,17 @@ interface PersonalStatsProps {
 
 export function PersonalStats({
   ore,
-  pendingMeters,
+  pendingRawPower,
+  confirmedGlobalDepthMeters,
   totalContributedMeters,
   stats,
   resistance,
 }: PersonalStatsProps) {
   const effectiveMetersPerTap = stats.digPowerPerTap / resistance;
+  const estimatedPendingMeters = estimateMetersFromRawPower(
+    pendingRawPower,
+    confirmedGlobalDepthMeters,
+  );
 
   return (
     <section className="border border-neutral-300 bg-white p-4 space-y-2">
@@ -30,10 +37,13 @@ export function PersonalStats({
           <dd className="text-base font-bold tabular-nums">{formatOre(ore)}</dd>
         </div>
 
-        <div className="bg-neutral-50 border border-neutral-200 p-2">
-          <dt className="text-[11px] text-neutral-500">Pending Depth</dt>
+        <div
+          className="bg-neutral-50 border border-neutral-200 p-2"
+          title={`Raw power: ${formatSmallNumber(pendingRawPower)} (at ${resistance}x resistance)`}
+        >
+          <dt className="text-[11px] text-neutral-500">Est. Pending Depth</dt>
           <dd className="text-base font-bold tabular-nums">
-            {formatDistance(pendingMeters)}
+            ~{formatDistance(estimatedPendingMeters)}
           </dd>
         </div>
 
@@ -61,12 +71,12 @@ export function PersonalStats({
         <div>
           <dt className="text-[11px] text-neutral-500">Effective / Tap</dt>
           <dd className="font-semibold tabular-nums">
-            {formatSmallNumber(effectiveMetersPerTap)} m
+            ~{formatSmallNumber(effectiveMetersPerTap)} m
           </dd>
         </div>
 
         <div>
-          <dt className="text-[11px] text-neutral-500">Lifetime Contributed</dt>
+          <dt className="text-[11px] text-neutral-500">Confirmed Contributed</dt>
           <dd className="font-semibold tabular-nums">
             {formatDistance(totalContributedMeters)}
           </dd>

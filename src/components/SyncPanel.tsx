@@ -1,12 +1,14 @@
-import { MAX_SYNC_BATCH_METERS } from '../game/config';
-import { calculateSyncBatchMeters } from '../game/engine/simulation';
-import { formatDistance } from '../game/format';
+import { MAX_SYNC_RAW_POWER } from '../game/config';
+import { calculateSyncBatchRawPower } from '../game/engine/simulation';
+import { formatDistance, formatSmallNumber } from '../game/format';
+import { estimateMetersFromRawPower } from '../game/progression/layers';
 import type { PendingSubmission } from '../game/types';
 import type { ConnectionStatus, SyncState } from '../stores/gameStore';
 
 interface SyncPanelProps {
-  pendingMeters: number;
+  pendingRawPower: number;
   confirmedGlobalDepthMeters: number;
+  resistance: number;
   unresolvedSubmission: PendingSubmission | null;
   connectionStatus: ConnectionStatus;
   syncState: SyncState;
@@ -14,7 +16,19 @@ interface SyncPanelProps {
   isSyncing: boolean;
   isComplete: boolean;
   disabled: boolean;
+  nowMs: number;
+  nextScheduledSyncAt: number | null;
+  manualCooldownUntil: number;
+  nextRetryAt: number | null;
   onSyncNow: () => void;
+}
+
+function formatCountdown(targetMs: number | null, nowMs: number): string | null {
+  if (targetMs === null) return null;
+  const remainingSec = Math.max(0, Math.ceil((targetMs - nowMs) / 1000));
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 function getSyncStateLabel(
@@ -24,15 +38,18 @@ function getSyncStateLabel(
 ): string {
   if (isComplete || syncState === 'complete') return 'Excavation complete';
   if (syncState === 'syncing') return 'Syncing...';
-  if (syncState === 'retry_available') return 'Retry available';
+  if (syncState === 'conflict') return 'Sync conflict';
+  if (syncState === 'identity_mismatch') return 'Session mismatch';
+  if (syncState === 'retry_available') return 'Retry scheduled';
   if (connectionStatus === 'offline') return 'Offline — Local progress active';
   if (connectionStatus === 'connecting') return 'Connecting...';
-  return 'Connected';
+  return 'Auto-sync active';
 }
 
 export function SyncPanel({
-  pendingMeters,
+  pendingRawPower,
   confirmedGlobalDepthMeters,
+  resistance,
   unresolvedSubmission,
   connectionStatus,
   syncState,
@@ -40,18 +57,45 @@ export function SyncPanel({
   isSyncing,
   isComplete,
   disabled,
+  nowMs,
+  nextScheduledSyncAt,
+  manualCooldownUntil,
+  nextRetryAt,
   onSyncNow,
 }: SyncPanelProps) {
-  const readyBatchMeters = unresolvedSubmission
-    ? unresolvedSubmission.deltaMeters
-    : calculateSyncBatchMeters(
-        pendingMeters,
+  const estimatedPendingMeters = estimateMetersFromRawPower(
+    pendingRawPower,
+    confirmedGlobalDepthMeters,
+  );
+  const eligibleRawPower = unresolvedSubmission
+    ? unresolvedSubmission.amount
+    : calculateSyncBatchRawPower(
+        pendingRawPower,
         confirmedGlobalDepthMeters,
-        MAX_SYNC_BATCH_METERS,
+        MAX_SYNC_RAW_POWER,
       );
 
-  const canSync = !disabled && !isSyncing && !isComplete && readyBatchMeters >= 1;
+  const cooldownSeconds = Math.max(
+    0,
+    Math.ceil((manualCooldownUntil - nowMs) / 1000),
+  );
+  const hasEligible = Boolean(unresolvedSubmission) || eligibleRawPower >= 1;
+  const canSync =
+    !disabled &&
+    !isSyncing &&
+    cooldownSeconds === 0 &&
+    syncState !== 'identity_mismatch' &&
+    ((!isComplete && hasEligible) || Boolean(unresolvedSubmission));
+
   const statusLabel = getSyncStateLabel(syncState, connectionStatus, isComplete);
+  const retryCountdown =
+    nextRetryAt !== null && nextRetryAt > nowMs
+      ? formatCountdown(nextRetryAt, nowMs)
+      : null;
+  const autoCountdown =
+    !isComplete && !isSyncing && hasEligible && nextScheduledSyncAt !== null
+      ? formatCountdown(nextScheduledSyncAt, nowMs)
+      : null;
 
   return (
     <section className="border border-neutral-300 bg-white p-4 space-y-3">
@@ -62,18 +106,29 @@ export function SyncPanel({
         <span className="text-[11px] text-neutral-600">{statusLabel}</span>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 text-xs">
-        <div>
-          <div className="text-[11px] text-neutral-500">Pending Local</div>
-          <div className="font-semibold tabular-nums">
-            {formatDistance(pendingMeters)}
-          </div>
+      <div className="space-y-1 text-xs">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-neutral-600">Pending contribution:</span>
+          <span className="font-bold tabular-nums">
+            ~{formatDistance(estimatedPendingMeters)}
+          </span>
         </div>
-        <div>
-          <div className="text-[11px] text-neutral-500">Ready to Submit</div>
-          <div className="font-semibold tabular-nums">
-            {readyBatchMeters.toLocaleString()} m
-          </div>
+
+        <div className="flex items-baseline justify-between gap-2 text-[11px] text-neutral-500">
+          <span>
+            {retryCountdown
+              ? `Retry in ${retryCountdown}`
+              : autoCountdown
+                ? `Auto-sync in ${autoCountdown}`
+                : isComplete
+                  ? 'Excavation complete'
+                  : hasEligible
+                    ? 'Auto-sync ready'
+                    : `Need ${resistance} raw power for 1 m`}
+          </span>
+          <span className="tabular-nums">
+            Raw: {formatSmallNumber(pendingRawPower)} ({resistance}x)
+          </span>
         </div>
       </div>
 
@@ -83,13 +138,15 @@ export function SyncPanel({
         disabled={!canSync}
         className="w-full py-2.5 px-4 text-xs font-bold uppercase tracking-wider bg-neutral-800 text-white touch-manipulation cursor-pointer hover:bg-neutral-700 active:bg-neutral-600 disabled:bg-neutral-300 disabled:text-neutral-500 disabled:cursor-not-allowed"
       >
-        {isComplete
+        {isComplete && !unresolvedSubmission
           ? 'Excavation Complete'
           : isSyncing
             ? 'Syncing...'
-            : unresolvedSubmission
-              ? `Retry Sync (${unresolvedSubmission.deltaMeters.toLocaleString()} m)`
-              : `Sync Now (${readyBatchMeters.toLocaleString()} m)`}
+            : cooldownSeconds > 0
+              ? `Sync Now (${cooldownSeconds}s)`
+              : unresolvedSubmission
+                ? 'Retry Sync Now'
+                : 'Sync Now'}
       </button>
 
       {syncMessage && (
@@ -98,9 +155,10 @@ export function SyncPanel({
         </p>
       )}
 
-      {isComplete && pendingMeters > 0 && (
+      {isComplete && pendingRawPower > 0 && (
         <p className="text-[11px] text-neutral-600">
-          Earth excavation is complete. Remaining local depth ({formatDistance(pendingMeters)}) is tracked personally.
+          Earth excavation is complete. Remaining local progress (~
+          {formatDistance(estimatedPendingMeters)}) is tracked personally.
         </p>
       )}
     </section>

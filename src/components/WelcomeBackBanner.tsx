@@ -23,8 +23,11 @@ export function WelcomeBackBanner({
       </div>
 
       <div className="bg-white border border-neutral-200 p-2.5 space-y-1 font-semibold tabular-nums">
-        <div>+{formatOre(summary.oreEarned)} ore</div>
-        <div>+{formatDistance(summary.metersDug)} pending contribution</div>
+        <div>+{formatOre(summary.oreEarned)} personal ore</div>
+        <div>
+          ~{formatDistance(summary.estimatedMeters)} estimated pending
+          contribution
+        </div>
       </div>
 
       <div className="text-neutral-600 space-y-0.5">
