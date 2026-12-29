@@ -19,7 +19,7 @@ export interface Account {
   busy: boolean;
   message: string;
   collision: boolean;
-  canSwitch: boolean;
+  confirmDiscard: boolean;
   google: () => void;
   retryGuest?: () => void;
   signOut: () => void;

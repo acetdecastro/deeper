@@ -529,6 +529,11 @@ export function createActiveTabController(
     claimLeadership,
     restoration: () => restoring,
     canChange,
+    // An open confirmation must not survive a handoff and reacquisition.
+    captureGrant() {
+      const grant = release;
+      return () => grant === release && canChange();
+    },
     link,
     disconnect,
     sessionChanged,

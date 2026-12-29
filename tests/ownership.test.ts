@@ -104,6 +104,8 @@ async function owner(session?: Session) {
 
 it('commits unsaved new-tab and explicit handoffs before resuming, ignoring delayed duplicates', async () => {
   const a = await owner();
+  const originalGrant = a.controller.captureGrant();
+  expect(originalGrant()).toBe(true);
   const b = await tab();
   b.claim();
   wake();
@@ -125,6 +127,8 @@ it('commits unsaved new-tab and explicit handoffs before resuming, ignoring dela
   wake();
   await drain();
   expect(a.acquired).toHaveBeenCalledTimes(2);
+  expect(originalGrant()).toBe(false);
+  expect(a.controller.captureGrant()()).toBe(true);
   expect(a.state().isSecondaryTab).toBe(false);
   expect(saved()).toMatchObject({ ore: 4, pendingRawPower: 4 });
 });
