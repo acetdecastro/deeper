@@ -1,6 +1,14 @@
+import { createInitialPlayerState } from '../game/engine/simulation';
 import type { PlayerProgressState } from '../game/types';
 import { openCommitLedger, type Revision } from './commitLedger';
-import { loadGameSave, SAVE_STORAGE_KEY, writeGameSave, type LoadSaveResult } from './persistence';
+import {
+  isForeignSave,
+  parseAndValidateSaveV2,
+  loadGameSave,
+  SAVE_STORAGE_KEY,
+  writeGameSave,
+  type LoadSaveResult,
+} from './persistence';
 
 const key = 'deeper:commit';
 type Ledger = Awaited<ReturnType<typeof openCommitLedger>>;
@@ -95,10 +103,14 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     return saved;
   }
 
-  function write(state: PlayerProgressState, storage?: Storage | null) {
+  function write(
+    state: PlayerProgressState,
+    storage?: Storage | null,
+    signedOut?: 'complete' | 'pending',
+  ) {
     if (!ledger) return writeGameSave(state, storage);
     const revision = { writer: ledger.writer, sequence: ++sequence };
-    const result = writeGameSave(state, storage, revision);
+    const result = writeGameSave(state, storage, revision, signedOut);
     if (result.ok) {
       const pending = ledger.advance(revision).then(
         () => true,
@@ -117,11 +129,70 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     localStorage.setItem(key, String(sequence));
   }
 
+  function verifyWrite() {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!ledger || !raw || isForeignSave(raw)) throw new Error('Cannot verify local save');
+    return raw;
+  }
+
+  async function publishMarker(phase: 'pending' | 'complete') {
+    if (!ledger || !write(createInitialPlayerState(Date.now()), undefined, phase).ok)
+      throw new Error('Cannot write sign-out checkpoint');
+    await publish();
+    verifyWrite();
+  }
+
+  async function park(uid: string) {
+    const raw = verifyWrite();
+    const saved = parseAndValidateSaveV2(raw);
+    if (
+      saved.status !== 'ok' ||
+      saved.state.playerUid !== uid ||
+      (saved.state.unresolvedSubmission && saved.state.unresolvedSubmission.playerUid !== uid)
+    ) {
+      throw new Error('Cannot verify submission ownership');
+    }
+    await ledger!.miner(uid, raw);
+    verifyWrite();
+  }
+
+  async function restore(uid: string, pending?: Revision): Promise<LoadSaveResult> {
+    if (!ledger) throw new Error('No ownership grant');
+    const { minimum } = ledger;
+    const raw = await ledger.miner(uid);
+    if (raw === undefined) {
+      if (pending) throw new Error('Missing sign-out checkpoint');
+      return { status: 'missing' };
+    }
+    const saved = parseAndValidateSaveV2(raw);
+    if (
+      saved.status !== 'ok' ||
+      saved.state.playerUid !== uid ||
+      (saved.state.unresolvedSubmission && saved.state.unresolvedSubmission.playerUid !== uid)
+    ) {
+      throw new Error('Cannot verify parked save');
+    }
+    // The outgoing owner parks its final revision and immediately writes
+    // the pending marker under the same writer. An older snapshot for the
+    // same UID is not evidence of ownership of this interrupted switch.
+    // At a crash the ledger may still be committing the marker, in which
+    // case it must point to that exact parked save.
+    if (
+      pending &&
+      (saved.revision?.writer !== pending.writer ||
+        saved.revision.sequence + 1 !== pending.sequence ||
+        minimum?.writer !== pending.writer ||
+        (minimum.sequence !== pending.sequence && minimum.sequence !== saved.revision.sequence))
+    )
+      throw new Error('Unrelated sign-out checkpoint');
+    return saved;
+  }
+
   function close() {
     ledger?.close();
     ledger = undefined;
     latest = undefined;
   }
 
-  return { observe, load, write, publish, close };
+  return { observe, load, write, publish, publishMarker, park, restore, verifyWrite, close };
 }

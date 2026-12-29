@@ -11,7 +11,10 @@ import {
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
-import { returning } from './startup';
+import { useAccount } from './services/useAccount';
+import { returning, signedOutMarker } from './startup';
+import { auth } from './firebase';
+import type { RestoreIntent } from './services/ownership';
 
 const Launch = lazy(() => import('./launch/Launch'));
 
@@ -38,6 +41,7 @@ function Entry() {
   const [phase, setPhase] = useState<Phase>('checking');
   const [unavailable, setUnavailable] = useState(false);
   const requested = useRef(false);
+  const intent = useRef<RestoreIntent | undefined>(undefined);
   const inspection = useRef<Promise<boolean> | null>(null);
   const gameplay = phase === 'gameplay' || (phase === 'entering' && unavailable);
 
@@ -66,9 +70,33 @@ function Entry() {
     };
   }, [phase]);
 
-  function start() {
+  const account = useAccount(start);
+  function guest() {
+    // Both the illustrated and download-fallback buttons request guest play.
+    // Neither can grant access to a previously signed-out Google miner.
+    let marker;
+    try {
+      marker = signedOutMarker();
+    } catch {
+      // Retain the normal guarded inspection and storage retry.
+    }
+    if (marker?.pending) {
+      // Remember the identity already visible at the click. A cold start may
+      // still be waiting for Firebase to restore its persisted user.
+      start({
+        revision: marker.revision,
+        uid: auth.currentUser?.uid ?? null,
+        action: 'resumeGuest',
+      });
+    } else {
+      start(marker && { revision: marker.revision, uid: null, action: 'guest' });
+    }
+  }
+
+  function start(entry?: RestoreIntent) {
     if (requested.current) return;
     requested.current = true;
+    intent.current = entry;
     setPhase('starting');
   }
 
@@ -107,7 +135,7 @@ function Entry() {
 
   return (
     <>
-      {(gameplay || phase === 'entering') && <App entering={!gameplay} />}
+      {(gameplay || phase === 'entering') && <App intent={intent.current} entering={!gameplay} />}
       {!gameplay &&
         (unavailable ? (
           <main className={panel}>
@@ -119,7 +147,7 @@ function Entry() {
               type="button"
               className={action + ' guest-fallback'}
               disabled={phase === 'starting'}
-              onClick={start}
+              onClick={guest}
             >
               START DIGGING
             </button>
@@ -143,7 +171,8 @@ function Entry() {
               }
             >
               <Launch
-                start={start}
+                account={account}
+                start={guest}
                 finish={() => setPhase('gameplay')}
                 entering={phase === 'entering'}
                 checking={phase === 'starting'}

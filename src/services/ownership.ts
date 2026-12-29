@@ -1,3 +1,6 @@
+import { createInitialPlayerState } from '../game/engine/simulation';
+import type { Revision } from './commitLedger';
+import type { LoadSaveResult } from './persistence';
 import type { useGameStore } from '../stores/gameStore';
 import { watchLegacyOwnership } from './legacyOwnership';
 
@@ -7,6 +10,8 @@ export const HANDOFF_SYNC_GRACE_MS = 5_000;
 type Recovery = 'legacy' | 'legacySaved' | 'conflict';
 export type TabStatus =
   | Recovery
+  | 'authWaiting'
+  | 'changed'
   | 'secondary'
   | 'unreadable'
   | 'waiting'
@@ -14,10 +19,42 @@ export type TabStatus =
   | 'failed'
   | 'unavailable';
 
+// Captured at the deliberate action, before inspection, popup or lock waits.
+// Only a fresh provider result can resume a completed sign-out as a miner.
+export type RestoreIntent = {
+  revision: Revision;
+  uid: string | null;
+  action: 'guest' | 'popup' | 'resume' | 'resumeGuest';
+};
+
+type Identity = { uid: string; isAnonymous: boolean } | null;
+
+function authorized(saved: LoadSaveResult, intent: RestoreIntent, user: Identity) {
+  if (
+    saved.status !== 'ok' ||
+    !saved.signedOut ||
+    !saved.revision ||
+    saved.revision.writer !== intent.revision.writer ||
+    saved.revision.sequence !== intent.revision.sequence ||
+    intent.uid !== (user?.uid ?? null)
+  )
+    return false;
+  if (intent.action === 'guest') return !user;
+  if (!user?.uid) return false;
+  if (intent.action === 'popup') return !user.isAnonymous;
+  if (!saved.signOutPending) return false;
+  return intent.action === 'resumeGuest' ? user.isAnonymous : !user.isAnonymous;
+}
+
 export function createActiveTabController(
   store: typeof useGameStore,
   report: (status: TabStatus) => void,
   onAcquired: () => void,
+  session?: {
+    current: () => Identity;
+    intent?: RestoreIntent;
+    missing?: (uid: string) => void;
+  },
 ) {
   const state = store.getState;
   state().setSecondaryTab(true);
@@ -26,6 +63,12 @@ export function createActiveTabController(
   let release: (() => void) | undefined;
   let disposed = false;
   let saving = false;
+  let signedOut = false;
+  let changed = false;
+  let acquired = false;
+  let entry = session?.intent;
+  let restoring = false;
+  let linking = false;
 
   const visibility = state().saveVisibility;
   let recovery: Recovery | undefined;
@@ -62,8 +105,96 @@ export function createActiveTabController(
     release = undefined;
   }
 
-  function activate(confirmedLegacy = false) {
-    if (!state().hydrateGame(Date.now(), undefined, confirmedLegacy)) {
+  function retire() {
+    changed = true;
+    cancel();
+    state().retireIdentity();
+    report('changed');
+    relinquish();
+  }
+
+  // The grant and the exact V2 payload must both belong to this session.
+  // In particular, a queued takeover is never permission to start a new miner.
+  async function activate(confirmedLegacy = false) {
+    const saved = visibility.load(undefined, confirmedLegacy);
+    const intent = entry;
+    if (saved.status !== 'ok' || !saved.signedOut) {
+      // Another tab may have consumed the checkpoint while this tab waited.
+      if (!acquired && session?.intent?.action === 'resumeGuest') return retire();
+      return hydrate(saved, confirmedLegacy, false);
+    }
+
+    const current = () => session?.current() ?? null;
+    if (acquired || !intent || !authorized(saved, intent, current())) return retire();
+    const { uid } = intent;
+    const pending = intent.action === 'resumeGuest' || intent.action === 'resume';
+    const grant = release;
+    restoring = true;
+    try {
+      // Never queue behind an identity transition while holding the game
+      // lock. Keep both grants through the archive read and active write.
+      await navigator.locks.request('deeper:identity', { ifAvailable: true }, async (lock) => {
+        const live = () => grant === release && !changed && !disposed;
+        const valid = () => !legacy.present() && authorized(visibility.load(), intent, current());
+        if (!live()) return;
+        if (!lock || !valid()) return retire();
+        const archive: LoadSaveResult = uid
+          ? await visibility.restore(uid, pending ? intent.revision : undefined)
+          : { status: 'missing' };
+        if (!live()) return;
+        if (!valid()) return retire();
+        hydrate(archive, confirmedLegacy, true);
+      });
+    } catch {
+      if (grant === release && !changed && !disposed) {
+        if (pending) {
+          store.setState({
+            saveError:
+              'Use the original browser session and allow site storage, then retry. Don’t clear your site data.',
+          });
+        }
+        report('unreadable');
+        relinquish();
+      }
+    } finally {
+      restoring = false;
+    }
+  }
+
+  function hydrate(saved: LoadSaveResult, confirmedLegacy: boolean, resuming: boolean) {
+    const user = session?.current();
+    if (session && saved.status === 'ok') {
+      const owner = saved.state.playerUid || saved.state.unresolvedSubmission?.playerUid;
+      // A UID-less legacy/offline guest belongs to guest play. It is never
+      // implicit consent to import that economy into an existing Google miner.
+      const pending = saved.state.unresolvedSubmission;
+      if (owner && owner !== user?.uid) session.missing?.(owner);
+      if (
+        (owner && owner !== user?.uid) ||
+        (pending?.playerUid && pending.playerUid !== owner) ||
+        (!owner && user && !user.isAnonymous)
+      )
+        return retire();
+      if (owner && pending && !pending.playerUid) pending.playerUid = owner;
+    }
+    if (user && saved.status === 'missing') {
+      saved = {
+        status: 'ok',
+        migratedFromV1: false,
+        state: {
+          ...createInitialPlayerState(Date.now()),
+          playerUid: user.uid,
+        },
+      };
+    }
+    if (!state().hydrateGame(Date.now(), undefined, confirmedLegacy, saved)) {
+      report('unreadable');
+      relinquish();
+      return;
+    }
+    if (resuming && state().saveError) {
+      // No input or submission until the active slot replaced the signed-out
+      // marker. The archive and its simulation cursor remain authoritative.
       report('unreadable');
       relinquish();
       return;
@@ -77,6 +208,7 @@ export function createActiveTabController(
     if (confirmedLegacy && !confirmLegacy(true)) return;
     recovery = undefined;
     state().setSecondaryTab(false);
+    acquired = true;
     onAcquired();
     // Another claimant may have signalled while the last owner was saving.
     void checkQueue();
@@ -99,15 +231,21 @@ export function createActiveTabController(
     if (recovery === 'conflict') {
       if (!persist() || !confirmLegacy(true)) return;
       recovery = undefined;
+      if (changed) {
+        void handoff();
+        return;
+      }
       state().setSecondaryTab(false);
       state().reconcileOfflineProgress();
       void checkQueue();
       return;
     }
-    activate(true);
+    if (changed) return retire();
+    void activate(true);
   }
 
   function persist() {
+    if (state().identityRetired) return false;
     const result = visibility.write(state());
     if (!result.ok) {
       store.setState({ saveError: `Could not save progress (${result.error}).` });
@@ -118,27 +256,122 @@ export function createActiveTabController(
     return true;
   }
 
+  async function drainSync() {
+    await new Promise<void>((resolve) => {
+      // The deadline only cancels external waits. The sync's finally block
+      // must retire the operation before we can write or release the lock.
+      const timer = setTimeout(() => state().cancelSyncForHandoff(), HANDOFF_SYNC_GRACE_MS);
+      const unsubscribe = store.subscribe((current) => {
+        if (!current.isSyncing) {
+          clearTimeout(timer);
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+  }
+
+  function canChange() {
+    return (
+      !!release &&
+      !disposed &&
+      !saving &&
+      !recovery &&
+      !changed &&
+      !linking &&
+      !state().isSecondaryTab &&
+      !legacy.present()
+    );
+  }
+
+  async function link<T>(popup: () => Promise<T>) {
+    if (!canChange()) throw new Error('Cannot link in this tab');
+    linking = true;
+    try {
+      return await popup();
+    } finally {
+      linking = false;
+      void checkQueue();
+    }
+  }
+
+  // Once Firebase has signed out, even a failed final publication must
+  // never re-publish the miner. Retry only the empty completion revision.
+  async function finishSignOut() {
+    try {
+      await visibility.publishMarker('complete');
+      retire();
+      return true;
+    } catch {
+      store.setState({ saveError: 'Cannot confirm sign-out. Check local storage and retry.' });
+      report('failed');
+      return false;
+    }
+  }
+
+  // A failed checkpoint retains the owner and its in-memory state.
+  // Hold the game lock from the checkpoint through the signed-out revision.
+  async function disconnect(uid: string, leave: () => Promise<void>) {
+    if (!canChange() || state().playerUid !== uid) return false;
+    saving = true;
+    state().setSecondaryTab(true);
+    report('saving');
+    try {
+      if (state().isSyncing) await drainSync();
+      if (recovery || !persist()) throw new Error();
+      await visibility.publish();
+      await visibility.park(uid);
+      if (recovery || legacy.present() || session?.current()?.uid !== uid) throw new Error();
+      await visibility.publishMarker('pending');
+      if (recovery || legacy.present() || session?.current()?.uid !== uid) throw new Error();
+      await leave();
+      signedOut = true;
+      state().retireIdentity();
+      return await finishSignOut();
+    } catch {
+      if (recovery) report(recovery);
+      else if (changed) {
+        saving = false;
+        await handoff();
+      } else {
+        // The prior checkpoint remains recoverable even if a blank revision
+        // landed before a publish or Firebase failure. Restore it under lock.
+        if (!disposed && persist()) {
+          state().setSecondaryTab(false);
+          state().reconcileOfflineProgress();
+          void checkQueue();
+        }
+      }
+      return false;
+    } finally {
+      saving = false;
+      if (disposed && release) relinquish();
+    }
+  }
+
+  // Cross-tab Firebase propagation is never an ownership grant.
+  function sessionChanged() {
+    changed = true;
+    if (!release || restoring) retire();
+    else if (!recovery && !saving) void handoff();
+  }
+
   // Only the holder can run this final write. Pause all inputs and timers first.
   // A submission already sent may still commit or leave a durable retry ID.
   async function handoff() {
     if (!release || saving) return;
+    if (restoring) return relinquish();
+    if (signedOut) {
+      saving = true;
+      await finishSignOut();
+      saving = false;
+      if (disposed) relinquish();
+      return;
+    }
     saving = true;
     report('saving');
     state().setSecondaryTab(true);
-    if (state().isSyncing) {
-      await new Promise<void>((resolve) => {
-        // The deadline only cancels external waits. The sync's finally block
-        // must retire the operation before we can write or release the lock.
-        const timer = setTimeout(() => state().cancelSyncForHandoff(), HANDOFF_SYNC_GRACE_MS);
-        const unsubscribe = store.subscribe((current) => {
-          if (!current.isSyncing) {
-            clearTimeout(timer);
-            unsubscribe();
-            resolve();
-          }
-        });
-      });
-    }
+    if (state().isSyncing) await drainSync();
     if (recovery) {
       saving = false;
       if (disposed) relinquish();
@@ -167,6 +400,7 @@ export function createActiveTabController(
       report(recovery);
       return;
     }
+    if (changed) return retire();
     report('secondary');
     relinquish();
   }
@@ -175,9 +409,14 @@ export function createActiveTabController(
   // grant again after awaiting, even for a delayed message from a previous turn.
   async function checkQueue() {
     const grant = release;
-    if (!grant || state().isSecondaryTab) return;
+    if (!grant || linking || state().isSecondaryTab) return;
     const { pending } = await navigator.locks.query();
-    if (grant === release && !state().isSecondaryTab && pending?.some((l) => l.name === lockName)) {
+    if (
+      grant === release &&
+      !linking &&
+      !state().isSecondaryTab &&
+      pending?.some((l) => l.name === lockName)
+    ) {
       void handoff();
     }
   }
@@ -205,9 +444,10 @@ export function createActiveTabController(
   window.addEventListener('focus', checkQueue);
 
   function claimLeadership() {
-    if (disposed) return;
+    if (disposed || (changed && !release)) return;
     if (release) {
-      if (recovery) confirmRecovery();
+      if (signedOut) void handoff();
+      else if (recovery) confirmRecovery();
       else if (state().isSecondaryTab) void handoff();
       return;
     }
@@ -216,6 +456,12 @@ export function createActiveTabController(
       return;
     }
     if (request) return;
+    // App waits for authStateReady before the first claim. Bind once, before
+    // queueing. A later identity change or retry cannot select a new archive.
+    if (entry?.action === 'resumeGuest' && entry.uid === null) {
+      const user = session?.current();
+      entry = user ? { ...entry, uid: user.uid } : { ...entry, action: 'guest' };
+    }
     const claim = new AbortController();
     let granted = false;
     request = claim;
@@ -280,6 +526,10 @@ export function createActiveTabController(
   }
   return {
     claimLeadership,
+    canChange,
+    link,
+    disconnect,
+    sessionChanged,
     cleanup() {
       disposed = true;
       cancel();

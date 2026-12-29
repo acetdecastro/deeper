@@ -1,5 +1,9 @@
 import { hasCommitHistory } from './services/commitLedger';
-import { SAVE_STORAGE_KEY, LEGACY_SAVE_STORAGE_KEY_V1 } from './services/persistence';
+import {
+  parseAndValidateSaveV2,
+  SAVE_STORAGE_KEY,
+  LEGACY_SAVE_STORAGE_KEY_V1,
+} from './services/persistence';
 import { fetchWorldFromServer } from './services/sync';
 
 export function hasSaveSignal(storage: Pick<Storage, 'getItem'>) {
@@ -14,7 +18,21 @@ export async function returning() {
   // Check the ledger even for an existing save. A blocked open must not
   // move us into unbounded ownership acquisition. Unknown status rejects.
   const committed = await hasCommitHistory();
+  if (signedOut() && !localStorage.getItem('deeper:active_tab')) return false;
   return existing || committed || hasSaveSignal(localStorage);
+}
+
+export function signedOutMarker() {
+  const bytes = localStorage.getItem(SAVE_STORAGE_KEY);
+  if (!bytes) return;
+  const saved = parseAndValidateSaveV2(bytes);
+  if (saved.status === 'ok' && saved.signedOut && saved.revision) {
+    return { revision: saved.revision, pending: !!saved.signOutPending };
+  }
+}
+
+export function signedOut() {
+  return !!signedOutMarker();
 }
 
 type World = Awaited<ReturnType<typeof fetchWorldFromServer>>;

@@ -44,24 +44,43 @@ export type ProfileUpdateResult =
   | { status: 'cooldown'; retryAfterSeconds: number; message: string }
   | { status: 'error'; message: string };
 
+function validProfile(value: unknown): value is MinerProfile {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const p = value as Partial<MinerProfile>;
+  return (
+    typeof p.publicPlayerId === 'string' && p.publicPlayerId.trim().length > 0 &&
+    typeof p.displayName === 'string' && p.displayName.trim().length > 0 &&
+    (p.countryCode === null || (typeof p.countryCode === 'string' && /^[A-Z]{2}$/.test(p.countryCode))) &&
+    typeof p.totalMeters === 'number' && Number.isSafeInteger(p.totalMeters) && p.totalMeters >= 0 &&
+    typeof p.rerollCooldownSeconds === 'number' && Number.isSafeInteger(p.rerollCooldownSeconds) &&
+    p.rerollCooldownSeconds >= 0
+  );
+}
+
 export async function fetchProfile(
   idToken: string,
   fetchImpl: FetchLike = fetch,
 ): Promise<MinerProfile | null> {
-  const res = await fetchImpl('/api/profile', {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`Profile read failed (${res.status})`);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const res = await fetchImpl('/api/profile', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${idToken}` },
+      signal: controller.signal,
+    });
+    if (res.status !== 200) throw new Error(`Profile read failed (${res.status})`);
+    const data: unknown = await res.json();
+    controller.signal.throwIfAborted();
+    // Only this explicit negative response permits replacing a guest identity.
+    if (data && typeof data === 'object' && 'exists' in data && 'profile' in data) {
+      if (data.exists === false && data.profile === null && Object.keys(data).length === 2) return null;
+      if (data.exists === true && validProfile(data.profile)) return data.profile;
+    }
+    throw new Error('Invalid miner profile response');
+  } finally {
+    clearTimeout(timer);
   }
-  const data = (await res.json()) as {
-    exists?: boolean;
-    profile?: MinerProfile | null;
-  };
-  return data.exists && data.profile ? data.profile : null;
 }
 
 export async function postRerollCallsign(

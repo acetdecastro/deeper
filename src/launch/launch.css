@@ -23,7 +23,7 @@
   inset: 0;
   user-select: none;
 }
-.launch-controls :is(h1, p, button) {
+.launch-controls > :is(h1, p, button) {
   margin: 0;
   position: absolute;
   transform: translateX(-50%);
@@ -54,8 +54,23 @@
   font-family: 'Jersey 25', sans-serif;
   color: #fff6df;
 }
+.launch-controls .launch-provider {
+  min-height: 0;
+  padding: 0;
+  overflow: visible;
+}
+.launch-provider > button {
+  width: 100%;
+  height: 100%;
+}
+.launch-controls .disclosure,
+.launch-controls .launch-provider {
+  position: absolute;
+  transform: translateX(-50%);
+}
 .launch-controls .disclosure {
-  white-space: normal;
+  line-height: 1.05;
+  text-wrap: balance;
   color: #e4dfeb;
 }
 .launch-depth,

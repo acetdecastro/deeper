@@ -1,0 +1,78 @@
+/* Roboto Medium, subset to the single Google label. No external font or identity requests. */
+@font-face {
+  font-family: 'Google button';
+  src: url('/assets/google/roboto-medium-signin.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+button.google-signin {
+  box-sizing: border-box;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  color: #1f1f1f;
+  background: white;
+  border-radius: 4px;
+  border: 1px solid #747775;
+  min-height: 44px;
+  font:
+    500 14px/1 'Google button',
+    Arial,
+    sans-serif;
+  letter-spacing: 0.25px;
+}
+button.google-signin img {
+  image-rendering: auto;
+  flex: none;
+}
+button.google-signin:enabled:active > img {
+  translate: none;
+}
+button.google-signin:enabled:is(:hover, :focus-visible) {
+  background: #f2f2f2;
+}
+button.google-signin:focus-visible {
+  outline: 3px solid #35f5ed;
+  outline-offset: 3px;
+}
+button.google-signin:disabled {
+  color: #5f6368;
+  cursor: default;
+  background: #e8eaed;
+}
+.account-message {
+  color: #ffdb73;
+}
+.account-confirm .steel {
+  width: 100%;
+  margin-top: 8px;
+}
+.miner-profile .account-status {
+  color: #35f5ed;
+  font-size: 17px;
+}
+.account-controls {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-block: 1px solid #414b69;
+}
+.account-controls .account-message:empty {
+  position: absolute;
+}
+.account-controls > button {
+  width: min(100%, 216px);
+}
+.account-controls p {
+  color: #d0deef;
+}
+.account-confirm h2 {
+  justify-content: center;
+}

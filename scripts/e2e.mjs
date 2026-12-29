@@ -1,3 +1,4 @@
+import { verifyAccounts } from './auth-e2e.mjs';
 import { verifyTransfer } from './transfer-e2e.mjs';
 import { verifyLaunch } from './launch-e2e.mjs';
 import { verifyCommitVisibility } from './visibility-e2e.mjs';
@@ -247,6 +248,7 @@ try {
   await verifyNotices(notices.page);
   await notices.page.context().close();
   await live.page.context().close();
+  await verifyAccounts(launchContext, origin);
   assert.deepEqual(errors, []);
 
   fixture("UPDATE world_state SET total_depth_meters=34995 WHERE id='earth'");

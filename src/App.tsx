@@ -1,7 +1,8 @@
 import { SaveWarning, TabNotice } from './components/TabNotice';
 import type { Renderer } from './components/GameCanvas';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signInAnonymously } from 'firebase/auth';
+import { getAuthContext } from './services/account';
+import { useAccount } from './services/useAccount';
 import { BottomNav, type AppTab } from './components/BottomNav';
 import { Icon } from './components/Icon';
 import { DigTab, SyncPanel } from './components/DigTab';
@@ -23,16 +24,23 @@ import {
   createActiveTabController,
   type ActiveTabController,
   type TabStatus,
+  type RestoreIntent,
 } from './services/ownership';
 import { worldRequest, launchDepth } from './startup';
-import { useGameStore, type AuthContext, type SyncTrigger } from './stores/gameStore';
+import { useGameStore, type SyncTrigger } from './stores/gameStore';
 
 const ACTIVITY_POLL_INTERVAL_MS = 60_000;
 
 const desktopQuery = '(min-width: 1180px) and (min-height: 650px)';
 const viewPreference = 'deeper:ui:cinematic';
 
-export default function App({ entering = false }) {
+export default function App({
+  entering = false,
+  intent,
+}: {
+  entering?: boolean;
+  intent?: RestoreIntent;
+}) {
   const [wide, setWide] = useState(() => matchMedia(desktopQuery).matches);
   const [cinematic, setCinematic] = useState(() => {
     try {
@@ -78,9 +86,11 @@ export default function App({ entering = false }) {
   }, [immersive, setMode]);
   const [activeTab, setActiveTab] = useState<AppTab>('dig');
   const [uiNowMs, setUiNowMs] = useState<number>(() => Date.now());
-  const signingInRef = useRef(false);
   const [tabStatus, setTabStatus] = useState<TabStatus | null>(null);
   const tabControllerRef = useRef<ActiveTabController | null>(null);
+  const [recoverUid, setRecoverUid] = useState<string>();
+  const account = useAccount(() => window.location.reload(), tabControllerRef, recoverUid);
+  const playerUid = useGameStore((s) => s.playerUid);
   const firstEligibleAtRef = useRef<number | null>(null);
   const offlineReturnSyncPendingRef = useRef(false);
   const profileFetchedUidRef = useRef<string | null>(null);
@@ -129,21 +139,6 @@ export default function App({ entering = false }) {
   const loadActivity = useGameStore((s) => s.loadActivity);
   const loadCommunity = useGameStore((s) => s.loadCommunity);
 
-  const getAuthContext = useCallback(
-    async (forceRefresh = false, signal?: AbortSignal): Promise<AuthContext> => {
-      let currentUser = auth.currentUser;
-      if (!currentUser) {
-        const cred = await signInAnonymously(auth);
-        signal?.throwIfAborted();
-        currentUser = cred.user;
-        useGameStore.getState().setPlayerUid(currentUser.uid);
-      }
-      const idToken = await currentUser.getIdToken(forceRefresh);
-      return { uid: currentUser.uid, idToken };
-    },
-    [],
-  );
-
   const triggerSync = useCallback(
     (trigger: SyncTrigger) => {
       void syncContributions(getAuthContext, { trigger });
@@ -154,65 +149,62 @@ export default function App({ entering = false }) {
   // Initial acquisition and explicit takeover share the same commit barrier.
   useEffect(() => {
     let firstLoad = true;
-    const controller = createActiveTabController(useGameStore, setTabStatus, () => {
-      if (auth.currentUser) useGameStore.getState().setPlayerUid(auth.currentUser.uid);
-      if (!firstLoad) return;
-      firstLoad = false;
-      const loaded = useGameStore.getState();
-      const initial = launchDepth();
-      if (initial) loaded.updateGlobalDepth(initial.total_depth_meters, initial.updated_at);
-      if (
-        loaded.offlineSummary ||
-        loaded.unresolvedSubmission ||
-        calculateSyncBatchRawPower(loaded.pendingRawPower, loaded.confirmedGlobalDepthMeters) >= 1
-      ) {
-        if (auth.currentUser && !document.hidden) triggerSync('offline_return');
-        else offlineReturnSyncPendingRef.current = true;
-      }
-    });
+    const controller = createActiveTabController(
+      useGameStore,
+      setTabStatus,
+      () => {
+        if (auth.currentUser) useGameStore.getState().setPlayerUid(auth.currentUser.uid);
+        if (!firstLoad) return;
+        firstLoad = false;
+        const loaded = useGameStore.getState();
+        const initial = launchDepth();
+        if (initial) loaded.updateGlobalDepth(initial.total_depth_meters, initial.updated_at);
+        if (
+          loaded.offlineSummary ||
+          loaded.unresolvedSubmission ||
+          calculateSyncBatchRawPower(loaded.pendingRawPower, loaded.confirmedGlobalDepthMeters) >= 1
+        ) {
+          if (auth.currentUser && !document.hidden) triggerSync('offline_return');
+          else offlineReturnSyncPendingRef.current = true;
+        }
+      },
+      { current: () => auth.currentUser, intent, missing: setRecoverUid },
+    );
     tabControllerRef.current = controller;
-    queueMicrotask(controller.claimLeadership);
+    // A slow Firebase restore must not be taken as evidence of a new guest.
+    const waiting = () => setTabStatus('authWaiting');
+    const timer = window.setTimeout(waiting, 5000);
+    void auth
+      .authStateReady()
+      .then(controller.claimLeadership, waiting)
+      .finally(() => clearTimeout(timer));
 
     return () => {
+      clearTimeout(timer);
       controller.cleanup();
       tabControllerRef.current = null;
     };
-  }, [triggerSync]);
+  }, [triggerSync, intent]);
 
-  // 2. Automatic Firebase Anonymous Auth + per-UID profile fetch
+  // Only a hydrated owner may request a private profile. A successful link
+  // has the same UID and needs neither a second fetch nor a store reset.
   useEffect(() => {
-    const onSignedIn = (uid: string) => {
-      useGameStore.getState().setPlayerUid(uid);
-      if (profileFetchedUidRef.current !== uid) {
-        profileFetchedUidRef.current = uid;
+    if (!playerUid || isSecondaryTab || auth.currentUser?.uid !== playerUid) return;
+    const refresh = () => {
+      if (useGameStore.getState().isSecondaryTab) return;
+      if (profileFetchedUidRef.current !== playerUid || useGameStore.getState().profileError) {
+        profileFetchedUidRef.current = playerUid;
         void loadProfile(getAuthContext);
       }
-      if (offlineReturnSyncPendingRef.current && !document.hidden) {
-        offlineReturnSyncPendingRef.current = false;
-        triggerSync('offline_return');
-      }
     };
-
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      if (currentUser) {
-        onSignedIn(currentUser.uid);
-        return;
-      }
-
-      if (signingInRef.current) return;
-      signingInRef.current = true;
-      try {
-        const cred = await signInAnonymously(auth);
-        onSignedIn(cred.user.uid);
-      } catch {
-        // Keep local gameplay fully functional when auth is temporarily unreachable
-      } finally {
-        signingInRef.current = false;
-      }
-    });
-
-    return () => unsubscribe();
-  }, [getAuthContext, loadProfile, triggerSync]);
+    refresh();
+    window.addEventListener('online', refresh);
+    if (offlineReturnSyncPendingRef.current && !document.hidden) {
+      offlineReturnSyncPendingRef.current = false;
+      triggerSync('offline_return');
+    }
+    return () => window.removeEventListener('online', refresh);
+  }, [isSecondaryTab, playerUid, loadProfile, triggerSync]);
 
   // 3. Active simulation loop (5 Hz), auto-save (5s), visibility/pagehide persistence & background sync
   useEffect(() => {
@@ -525,7 +517,16 @@ export default function App({ entering = false }) {
 
       {isSecondaryTab
         ? tabStatus && (
-            <TabNotice status={tabStatus} saveError={saveError} onTakeOver={handleTakeOverTab} />
+            <TabNotice
+              recovery={recoverUid ? account : undefined}
+              status={tabStatus}
+              saveError={saveError}
+              onTakeOver={
+                tabStatus === 'changed' || tabStatus === 'authWaiting'
+                  ? () => window.location.reload()
+                  : handleTakeOverTab
+              }
+            />
           )
         : showDig && (
             <WelcomeBackBanner
@@ -569,6 +570,7 @@ export default function App({ entering = false }) {
 
         {showWorld && (
           <WorldTab
+            account={account}
             sync={!wide && <SyncPanel {...syncProps} />}
             layer={layer}
             totalUniqueDiggers={totalUniqueDiggers}

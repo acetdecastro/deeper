@@ -23,6 +23,7 @@ export default defineConfig({
       ...(local && {
         '/identitytoolkit.googleapis.com/': 'http://127.0.0.1:9099',
         '/securetoken.googleapis.com/': 'http://127.0.0.1:9099',
+        '/emulator/auth/': 'http://127.0.0.1:9099',
       }),
       '/api': {
         target: local ? 'http://127.0.0.1:8787' : 'http://127.0.0.1:8080',

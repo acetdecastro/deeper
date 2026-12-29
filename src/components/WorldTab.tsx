@@ -1,3 +1,5 @@
+import { AccountAction, AccountMessage } from './AccountAction';
+import type { Account } from '../services/account';
 import { PanelToggle } from './PanelToggle';
 import { Icon } from './Icon';
 import { EARTH_TOTAL_DEPTH_METERS } from '../game/config';
@@ -12,6 +14,7 @@ import type { LayerStatus } from '../game/types';
 import type { ActivityEvent, LeaderboardEntry, MinerProfile } from '../services/community';
 
 interface WorldTabProps {
+  account: Account;
   sync: React.ReactNode;
   layer: LayerStatus;
   totalUniqueDiggers: number;
@@ -33,6 +36,7 @@ interface WorldTabProps {
 }
 
 export function WorldTab({
+  account,
   sync,
   layer,
   totalUniqueDiggers,
@@ -209,14 +213,15 @@ export function WorldTab({
         </section>
 
         {/* Miner Profile & Identity Controls */}
-        <section className="card current-player space-y-3">
+        <section className="card current-player miner-profile space-y-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-neutral-600 border-b border-neutral-200 pb-1.5">
+            <span className="avatar" aria-hidden="true" />
             Miner Profile
           </h2>
 
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div>
-              <div className="text-[10px] uppercase text-neutral-500">Callsign</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 wrap-anywhere">
+              <div className="account-status">{account.linked ? 'Google connected' : 'Guest'}</div>
               <div className="text-sm font-bold">
                 {profile
                   ? `${currentFlag ? `${currentFlag} ` : ''}${profile.displayName}`
@@ -224,27 +229,38 @@ export function WorldTab({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={onRerollCallsign}
-              disabled={profileLoading || rerollCooldownSec > 0}
-              className="steel"
-            >
-              {rerollCooldownSec > 0 ? `Reroll (${rerollCooldownSec}s)` : 'Reroll Callsign'}
-            </button>
+            <div className="text-right">
+              <div className="text-neutral-500 text-xs">Confirmed</div>
+              {formatDistance(confirmedPersonalMeters)}
+            </div>
           </div>
 
+          <div className="account-controls">
+            <p>
+              Your miner profile and confirmed contributions follow your Google account. Ore and
+              upgrades stay on this device.
+            </p>
+            <AccountAction account={account} />
+            <AccountMessage account={account} />
+          </div>
+
+          <button
+            type="button"
+            onClick={onRerollCallsign}
+            disabled={account.busy || profileLoading || rerollCooldownSec > 0}
+            className="steel w-full reroll"
+          >
+            {rerollCooldownSec > 0 ? `Reroll (${rerollCooldownSec}s)` : 'Reroll Callsign'}
+          </button>
+
           <div className="space-y-1 text-xs">
-            <label
-              htmlFor="country-select"
-              className="block text-[10px] uppercase text-neutral-500"
-            >
+            <label htmlFor="country-select" className="block text-neutral-500">
               Optional Country Flag
             </label>
             <select
               id="country-select"
               value={profile?.countryCode ?? ''}
-              disabled={profileLoading}
+              disabled={account.busy || profileLoading}
               onChange={(e) => {
                 const val = e.target.value;
                 onChangeCountry(val === '' ? null : val);
@@ -267,8 +283,7 @@ export function WorldTab({
           )}
 
           <p className="text-[11px] text-neutral-500 leading-relaxed">
-            Your callsign and selected flag are public on the leaderboard and activity feed. Your
-            anonymous miner identity is tied to this browser&apos;s storage.
+            Your callsign and selected flag are public on the leaderboard and activity feed.
           </p>
         </section>
       </div>
