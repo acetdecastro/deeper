@@ -1,0 +1,230 @@
+{
+  "seeds": [17, 83, 401],
+  "days": 365,
+  "profiles": {
+    "casual": {
+      "minutes": [2, 5],
+      "sessions": [1, 1],
+      "rate": [0.65, 2.1],
+      "review": 35,
+      "buy": 0.58,
+      "strategy": "balanced",
+      "sync": 300,
+      "visit": 0.38
+    },
+    "regular": {
+      "minutes": [10, 15],
+      "sessions": [2, 4],
+      "rate": [1.6, 3.8],
+      "review": 12,
+      "buy": 0.85,
+      "strategy": "balanced",
+      "sync": 300,
+      "visit": 0.74
+    },
+    "dedicated": {
+      "minutes": [30, 60],
+      "sessions": [5, 8],
+      "rate": [3, 5.5],
+      "review": 8,
+      "buy": 0.98,
+      "strategy": "long",
+      "sync": 120,
+      "visit": 0.93
+    },
+    "extreme": {
+      "minutes": [120, 180],
+      "sessions": [8, 12],
+      "rate": [6, 6],
+      "review": 5,
+      "buy": 1,
+      "strategy": "long",
+      "sync": 60,
+      "visit": 0.98
+    },
+    "passive": {
+      "minutes": [1, 3],
+      "sessions": [3, 5],
+      "rate": [0.4, 1.25],
+      "review": 10,
+      "buy": 0.95,
+      "strategy": "rig",
+      "sync": 300,
+      "visit": 0.83
+    }
+  },
+  "mix": {
+    "casual": 0.55,
+    "regular": 0.3,
+    "dedicated": 0.07,
+    "extreme": 0.01,
+    "passive": 0.07
+  },
+  "variants": {
+    "current": {},
+    "steeper": {
+      "growth": 1.2
+    },
+    "lighter-drill": {
+      "drill": 0.75
+    },
+    "lighter-rig": {
+      "drone": 0.5
+    },
+    "half-offline": {
+      "offline": 0.5
+    },
+    "hard-core": {
+      "resistance": [1, 10, 200]
+    },
+    "conversion": {
+      "conversion": 0.5
+    },
+    "longer": {
+      "growth": 1.18,
+      "offline": 0.5,
+      "resistance": [2, 20, 250]
+    },
+    "gentle-entry": {
+      "drone": 0.5,
+      "resistance": [1, 6, 50],
+      "growth": 1.17
+    },
+    "overdrive": {
+      "growth": 1.1,
+      "drill": 1.25,
+      "drone": 1.75
+    }
+  },
+  "cases": [
+    {
+      "name": "stable",
+      "sizes": [1, 10, 50, 100, 500, 1000, 5000, 10000, 25000, 50000]
+    },
+    {
+      "name": "organic",
+      "size": 1000,
+      "pattern": "organic"
+    },
+    {
+      "name": "launch",
+      "pattern": "decline",
+      "sizes": [100, 1000]
+    },
+    {
+      "name": "viral",
+      "size": 10000,
+      "pattern": "viral"
+    },
+    {
+      "name": "spike",
+      "size": 10000,
+      "pattern": "spike"
+    },
+    {
+      "name": "club",
+      "size": 10,
+      "behavior": "dedicated"
+    },
+    {
+      "name": "passive-heavy",
+      "size": 100,
+      "mix": {
+        "passive": 0.9,
+        "casual": 0.1
+      }
+    },
+    {
+      "name": "abandon",
+      "pattern": "abandon",
+      "sizes": [10, 100]
+    },
+    {
+      "name": "late",
+      "size": 100,
+      "pattern": "late"
+    },
+    {
+      "name": "newcomer",
+      "size": 1,
+      "behaviors": "all",
+      "starts": [0, 35000, 2900000],
+      "days": 7
+    },
+    {
+      "name": "personal",
+      "size": 1,
+      "behaviors": "all"
+    },
+    {
+      "name": "strategy",
+      "size": 1,
+      "behaviors": "all",
+      "strategies": ["none", "drill", "rig", "capacitor", "balanced", "roi", "long", "inefficient"],
+      "days": 7
+    },
+    {
+      "name": "lifecycle",
+      "sizes": [10, 100, 1000],
+      "resets": ["fresh", "retained", "recognition", "mixed"]
+    },
+    {
+      "name": "sensitivity",
+      "sizes": [10, 100, 1000],
+      "variants": "all"
+    },
+    {
+      "name": "entry-options",
+      "size": 1,
+      "behaviors": "all",
+      "starts": [2900000],
+      "variants": ["current", "longer", "gentle-entry"],
+      "days": 7
+    },
+    {
+      "name": "slow-tail",
+      "size": 1,
+      "strategy": "none",
+      "behavior": "casual"
+    },
+    {
+      "name": "irregular",
+      "sizes": [10, 100, 1000],
+      "pattern": "rotation"
+    },
+    {
+      "name": "two-casual",
+      "size": 2,
+      "behavior": "casual"
+    },
+    {
+      "name": "strategy-week",
+      "size": 1,
+      "behaviors": "all",
+      "strategies": ["balanced", "long", "rig"],
+      "variants": ["longer", "gentle-entry"],
+      "days": 7
+    },
+    {
+      "name": "ceiling",
+      "size": 1,
+      "behavior": "regular",
+      "days": 365,
+      "strategy": "balanced",
+      "variants": ["longer"]
+    },
+    {
+      "name": "headroom",
+      "size": 1,
+      "behavior": "extreme",
+      "days": 7,
+      "variants": ["current", "overdrive"]
+    },
+    {
+      "name": "cost-tail",
+      "size": 1,
+      "behavior": "regular",
+      "variants": ["steeper", "lighter-rig", "half-offline", "hard-core"]
+    }
+  ]
+}
