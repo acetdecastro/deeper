@@ -1,0 +1,230 @@
+<p>60-day horizon · Times exclude missed crossings. Service, recognition and carryover panels are distinct experiments. See the review bundle for player data and full curves.</p>
+</main>
+<style>.grid{margin-bottom:16px}.plot{width:100%}.em{background:#edf8f6}.key{flex-wrap:wrap}article p{margin:10px 0}#view{min-width:0}</style>
+<script type="application/json" id="payload">/*RESULTS*/</script>
+<script>
+/*HELPERS*/
+palette.push('#bd3153');
+const models = ['C', 'quick', 'fast', 'bounded', 'C2'];
+const unique = (a, k) => [...new Set(a.map((r) => r[k]))];
+function select(id, title, values, initial, format = (x) => x) {
+  $('filters').insertAdjacentHTML(
+    'beforeend',
+    '<label>' +
+      title +
+      '<select id="' +
+      id +
+      '">' +
+      values.map((x) => '<option value="' + x + '">' + format(x) + '</option>').join('') +
+      '</select></label>',
+  );
+  $(id).value = initial;
+}
+select('pattern', 'Attendance', unique(rows, 'event'), 'launch');
+select(
+  'size',
+  'Players',
+  unique(
+    rows.filter((x) => x.event === 'launch'),
+    'size',
+  ),
+  5000,
+  num,
+);
+select('arrival', 'First arrivals', unique(rows, 'window'), 10, (w) =>
+  w < 0 ? 'Distributed' : w === 0 ? 'Together' : time(w * 1000),
+);
+select('service', 'Service', unique(data.network, 'service'), 'combined');
+select('study', 'Recognition N', [10, 100, 1000], 100);
+const card = (title, note, html, wide = false) =>
+  '<article class="' +
+  (wide ? 'wide' : '') +
+  '"><h2>' +
+  title +
+  '</h2><p>' +
+  note +
+  '</p>' +
+  html +
+  '</article>';
+function plot(series, k) {
+  const max = Math.max(1, ...series.flatMap((x) => x.curve.map((p) => p[k])));
+  const X = (t) => 70 + (400 * Math.log10(1 + t / 6000)) / 6;
+  const Y = (v) => 178 - (154 * v) / max;
+  const grid = [0, 0.5, 1]
+    .map(
+      (v) =>
+        '<path stroke="#dce5ea" d="M70 ' +
+        Y(v * max) +
+        'H470"/><text x="63" text-anchor="end" y="' +
+        (4 + Y(v * max)) +
+        '">' +
+        (k === 3 ? dist(v * max) : num(v * max)) +
+        '</text>',
+    )
+    .join('');
+  const lines = series
+    .map(
+      (x, i) =>
+        '<polyline stroke="' +
+        palette[i] +
+        '" stroke-width="2.3" fill="none" points="' +
+        x.curve.map((p) => X(p[0]) + ',' + Y(p[k])).join(' ') +
+        '"/>',
+    )
+    .join('');
+  return (
+    '<svg role="img" aria-label="' +
+    (k === 3 ? 'Depth' : 'Scale') +
+    ' by elapsed time" viewBox="0 0 500 210" class="plot" font-size="12" fill="#425e6e">' +
+    grid +
+    lines +
+    [6000, 60000, 3600000, 86400000, 5184000000]
+      .map((t) => '<text y="200" text-anchor="middle" x="' + X(t) + '">' + time(t) + '</text>')
+      .join('') +
+    '</svg>' +
+    key(models)
+  );
+}
+const median = (a) => {
+  const b = a.filter((v) => v != null).sort((a, b) => a - b);
+  return b.length ? (b[Math.floor(b.length / 2)] + b[Math.floor((b.length - 1) / 2)]) / 2 : null;
+};
+const group = (a, k, fn) =>
+  Array.from(
+    Map.groupBy(a, (x) => x[k]),
+    ([v, b]) => [v, ...fn((f) => median(b.map(f)), b)],
+  );
+function render() {
+  let event = $('pattern').value;
+  let subset = rows.filter((x) => x.event === event);
+  function limit(id, k) {
+    const set = unique(subset, k);
+    for (const opt of $(id).options) opt.disabled = !set.includes(+opt.value);
+    if (!set.includes(+$(id).value)) $(id).value = set.at(-1);
+    subset = subset.filter((x) => x[k] === +$(id).value);
+  }
+  limit('size', 'size');
+  limit('arrival', 'window');
+  const n = +$('size').value,
+    w = +$('arrival').value;
+  const order = (a, b) => models.indexOf(a.kind) - models.indexOf(b.kind);
+  const curves = data.curves
+    .filter((x) => x.event === event && x.size === n && x.window === w)
+    .sort(order);
+  const r = subset.sort(order).at(-1);
+  const range = (a) => a.map(time).join('  /  ');
+  const loadSize = n === 50000 && w === 0 ? n : n >= 5000 ? 5000 : n >= 1000 ? 1000 : 100;
+  const service = data.network.filter(
+    (x) => x.size === loadSize && x.window === w && x.service === $('service').value,
+  );
+  const strategy = data.strategy.filter(
+    (x) => x.size === 100 && x.hours === 24 && x.event !== 'paired',
+  );
+  $('view').innerHTML =
+    '<div class="grid">' +
+    card(
+      'Opening and completion',
+      'Five values per crossing · min / P10 / median / P90 / max. Both = Crust 12–24 h and finish 14–30 d. ' +
+        (r.sample < n ? 'After day one, ' + r.sample + ' weighted histories. ' : 'Full roster. ') +
+        (r.n === 1 ? 'Single seed only.' : 'Paired seeds.'),
+      table(
+        ['Model', 'Complete', 'Crust exit', 'Finish', 'Both'],
+        subset.map((x) => [
+          x.kind,
+          x.finished + ' / ' + x.n,
+          range(x.crust),
+          range(x.finish),
+          x.both + ' / ' + x.n,
+        ]),
+        4,
+      ),
+      true,
+    ) +
+    card('Population multiplier', 'Seed 1001 · sampled quotes, logarithmic time', plot(curves, 1)) +
+    card('Shared depth', 'Seed 1001 · crossing samples, logarithmic time', plot(curves, 3)) +
+    card(
+      'First visit · ' + num(loadSize) + ' scheduled',
+      'Static mix at the selected arrival window. Medians of seed estimates. Visible means acknowledged before departure. Peak uses a sliding second.',
+      table(
+        [
+          'Delay',
+          'Seeds',
+          'Accepted',
+          'Visible',
+          '500 raw',
+          'First ACK',
+          'Upgrade',
+          'Requests',
+          'Peak/s',
+        ],
+        group(service, 'delay', (m, b) => [
+          b.length,
+          pct(m((x) => x.accepted / x.n)),
+          pct(m((x) => x.visible / x.n)),
+          pct(m((x) => x.effort500 / x.n)),
+          time(m((x) => x.visibleMs[2])),
+          time(m((x) => x.buyMs[2])),
+          num(m((x) => x.requests)),
+          num(m((x) => x.peak)),
+        ]).map(([d, ...v]) => [time(d), ...v]),
+      ),
+      true,
+    ) +
+    card(
+      'Recognition · ' + $('study').value + ' scheduled',
+      'Distributed C2 · pooled people. Early joins within six hours. Top tier by rule. Instant = all five meter tiers on receipt one.',
+      table(
+        ['Group', 'Players', 'm / M raw', 'Instant', 'Meter V', 'Effort V', 'Hybrid V'],
+        data.recognition
+          .filter((x) => x.size === +$('study').value)
+          .map((x) => [
+            x.group,
+            x.n,
+            num(x.yield),
+            pct(x.burst),
+            ...x.badges.map((a) => pct(a[4])),
+          ]),
+      ),
+      true,
+    ) +
+    card(
+      'Wait one day',
+      '100 scheduled · median delayed / immediate yield, then worst individual gain across seeds. Fixed price tape.',
+      table(
+        ['Pattern', 'Ratio', 'Max', 'Returns'],
+        group(strategy, 'event', (m, b) => [
+          m((x) => x.ratio).toFixed(3),
+          Math.max(...b.map((x) => x.maxRatio)).toFixed(2),
+          m((x) => x.returnRatio).toFixed(3),
+        ]),
+      ),
+    ) +
+    card(
+      'Third expedition',
+      '100 returning · median Crust / finish. Roll transfers old outstanding work. Archive keeps it separate.',
+      table(
+        ['Kit', 'Work', 'Crust', 'Finish'],
+        data.chains
+          .filter((x) => x.event === 'chain' && x.generation === 3 && x.seed === 1001)
+          .map((x) => {
+            const a = data.chains.filter(
+              (y) =>
+                y.event === 'chain' &&
+                y.generation === 3 &&
+                y.policy === x.policy &&
+                y.roll === x.roll,
+            );
+            return [
+              x.policy,
+              x.roll ? 'Roll' : 'Archive',
+              time(median(a.map((y) => y.crust))),
+              time(median(a.map((y) => y.finish))),
+            ];
+          }),
+      ),
+    ) +
+    '</div>';
+}
+$('filters').onchange = render;
+render();
+</script></html>

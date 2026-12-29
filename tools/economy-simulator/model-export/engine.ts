@@ -251,14 +251,14 @@ class Queue {
     return p;
   }
 }
-function plan(p: P, d: number, n: number, seed: number) {
+function plan(p: P, d: number, n: number, seed: number, windowMs = Infinity) {
   const r = rng(seed ^ Math.imul(p.id + 1, 1234567) ^ Math.imul(d + 1, 0x9e3779b1));
   p.r = rng(seed ^ Math.imul(p.id + 1, 16807) ^ Math.imul(d + 1, 127));
   const { minutes, sessions } = p.p;
   p.count = sessions[0] + Math.floor(r() * (1 + sessions[1] - sessions[0]));
   p.span = Math.floor(DAY / p.count);
   p.duration = Math.floor((60000 * (minutes[0] + r() * (minutes[1] - minutes[0]))) / p.count);
-  p.offset = n === 1 ? 0 : Math.floor(r() * (p.span - p.duration));
+  p.offset = n === 1 ? 0 : Math.floor(r() * Math.min(windowMs, p.span - p.duration));
   p.day = d * DAY;
   p.slot = 0;
   p.at = p.day + p.offset;
@@ -350,7 +350,10 @@ function accrue(p: P, t: number, cost: number, e: Economy, exact: boolean) {
 export interface StudyHooks {
   step: number;
   fractional: boolean;
+  bits?: number;
+  openingPending?(p: P): number;
   firstDelay?: number;
+  arrivalWindow?(day: number, id: number): number;
   geo: ReturnType<typeof geology>;
   init(p: P): void;
   openingOre(p: P): number;
@@ -402,7 +405,7 @@ export function simulate(s: Scenario, exact = false, study?: StudyHooks) {
         rng(s.seed ^ Math.imul(i + 1, 104729) ^ Math.imul(day + 1, 99991))() >= p.p.visit
       )
         continue;
-      plan(p, day, s.size, s.seed);
+      plan(p, day, s.size, s.seed, study?.arrivalWindow?.(day, i));
       q.push(p);
     }
     while (q.a.length && depth < END) {
@@ -515,6 +518,7 @@ export function simulate(s: Scenario, exact = false, study?: StudyHooks) {
               request,
               g,
               study?.fractional,
+              study?.bits,
             );
             const retired = r.rejected + r.acceptedRawPower;
             p.manualPool = Math.max(0, p.manualPool - retired * amount);
@@ -567,7 +571,7 @@ export function simulate(s: Scenario, exact = false, study?: StudyHooks) {
     seen.some(
       (p) =>
         Math.abs((study?.openingOre(p) ?? 0) + p.manual + p.passive - p.spent - p.ore) > 0.0001 ||
-        Math.abs(p.manual + p.passive - p.pending - p.credit.life + p.prior - p.rejected) > 0.001,
+        Math.abs((study?.openingPending?.(p) ?? 0) + p.manual + p.passive - p.pending - p.credit.life + p.prior - p.rejected) > 0.001,
     )
   )
     throw Error('Conservation failure');
