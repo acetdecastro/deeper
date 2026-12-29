@@ -21,6 +21,7 @@ export const SAVE_SCHEMA_VERSION = 2 as const;
 export const LEGACY_SAVE_SCHEMA_VERSION_V1 = 1 as const;
 
 export interface SavePayloadV2 {
+  signedOut?: true;
   revision?: Revision;
   version: typeof SAVE_SCHEMA_VERSION;
   ore: number;
@@ -40,6 +41,7 @@ export type LoadSaveResult =
   | {
       status: 'ok';
       state: PlayerProgressState;
+      signedOut?: true;
       migratedFromV1: boolean;
       revision?: Revision;
       migrationNote?: string;
@@ -251,6 +253,14 @@ export function parseAndValidateSaveV2(raw: string): LoadSaveResult {
   if (obj.revision !== undefined && !isRevision(obj.revision)) {
     return { status: 'storage_error', reason: 'Invalid save revision' };
   }
+  if (obj.signedOut !== undefined) {
+    if (obj.signedOut !== true || !obj.revision || state.playerUid || state.ore ||
+      state.pendingRawPower || state.unresolvedSubmission || state.totalContributedMeters ||
+      state.drillLevel || state.droneLevel || state.capacitorLevel) {
+      return { status: 'storage_error', reason: 'Invalid signed-out save' };
+    }
+    return { status: 'ok', state, signedOut: true, migratedFromV1: false, revision: obj.revision };
+  }
   return { status: 'ok', state, migratedFromV1: false, revision: obj.revision };
 }
 
@@ -411,6 +421,7 @@ export function writeGameSave(
   state: PlayerProgressState,
   storage?: Storage | null,
   revision?: Revision,
+  signedOut?: true,
 ): SaveWriteResult {
   const target = storage === undefined ? getDefaultStorage() : storage;
   if (!target) {
@@ -418,7 +429,7 @@ export function writeGameSave(
   }
 
   try {
-    const payload = JSON.stringify({ ...serializeSave(state), revision });
+    const payload = JSON.stringify({ ...serializeSave(state), revision, signedOut });
     target.setItem(SAVE_STORAGE_KEY, payload);
     lastWrite = payload;
     return { ok: true };

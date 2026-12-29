@@ -1,6 +1,13 @@
 import type { PlayerProgressState } from '../game/types';
 import { openCommitLedger, type Revision } from './commitLedger';
-import { loadGameSave, SAVE_STORAGE_KEY, writeGameSave, type LoadSaveResult } from './persistence';
+import {
+  isForeignSave,
+  parseAndValidateSaveV2,
+  loadGameSave,
+  SAVE_STORAGE_KEY,
+  writeGameSave,
+  type LoadSaveResult,
+} from './persistence';
 
 const key = 'deeper:commit';
 type Ledger = Awaited<ReturnType<typeof openCommitLedger>>;
@@ -95,10 +102,10 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     return saved;
   }
 
-  function write(state: PlayerProgressState, storage?: Storage | null) {
+  function write(state: PlayerProgressState, storage?: Storage | null, signedOut?: true) {
     if (!ledger) return writeGameSave(state, storage);
     const revision = { writer: ledger.writer, sequence: ++sequence };
-    const result = writeGameSave(state, storage, revision);
+    const result = writeGameSave(state, storage, revision, signedOut);
     if (result.ok) {
       const pending = ledger.advance(revision).then(
         () => true,
@@ -117,11 +124,46 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     localStorage.setItem(key, String(sequence));
   }
 
+  function verifyWrite() {
+    const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!ledger || !raw || isForeignSave(raw)) throw new Error('Cannot verify local save');
+    return raw;
+  }
+
+  async function park(uid: string) {
+    const raw = verifyWrite();
+    const saved = parseAndValidateSaveV2(raw);
+    if (
+      saved.status !== 'ok' ||
+      saved.state.playerUid !== uid ||
+      (saved.state.unresolvedSubmission && saved.state.unresolvedSubmission.playerUid !== uid)
+    ) {
+      throw new Error('Cannot verify submission ownership');
+    }
+    await ledger!.miner(uid, raw);
+    verifyWrite();
+  }
+
+  async function restore(uid: string): Promise<LoadSaveResult> {
+    if (!ledger) throw new Error('No ownership grant');
+    const raw = await ledger.miner(uid);
+    if (raw === undefined) return { status: 'missing' };
+    const saved = parseAndValidateSaveV2(raw);
+    if (
+      saved.status !== 'ok' ||
+      saved.state.playerUid !== uid ||
+      (saved.state.unresolvedSubmission && saved.state.unresolvedSubmission.playerUid !== uid)
+    ) {
+      throw new Error('Cannot verify parked save');
+    }
+    return saved;
+  }
+
   function close() {
     ledger?.close();
     ledger = undefined;
     latest = undefined;
   }
 
-  return { observe, load, write, publish, close };
+  return { observe, load, write, publish, park, restore, verifyWrite, close };
 }

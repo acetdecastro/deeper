@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Account } from '../services/account';
+import { AccountAction, AccountMessage } from '../components/AccountAction';
 import { worldRequest } from '../startup';
 import { layout, type Layout } from './layout';
 import { brand } from './scenery';
@@ -33,13 +35,13 @@ function Actions({
   entering,
   checking,
   start,
-  provider,
+  account,
 }: {
   l: Layout;
   entering: boolean;
   checking: boolean;
   start: () => void;
-  provider?: ReactNode;
+  account: Account;
 }) {
   const [depth, setDepth] = useState<number>();
   const [pressed, setPressed] = useState(false);
@@ -49,10 +51,12 @@ function Actions({
   const [measured, setWidth] = useState(0);
   useEffect(() => {
     let alive = true;
-    void document.fonts
-      .load('24px "Jersey 10"')
+    void Promise.all([
+      document.fonts.load('24px "Jersey 10"'),
+      document.fonts.load('16px "Jersey 25"'),
+    ])
       .then((faces) => {
-        if (alive) setFonts(faces.length > 0);
+        if (alive) setFonts(faces.every((family) => family.length > 0));
       })
       .catch(() => {});
     const image = new Image();
@@ -92,7 +96,9 @@ function Actions({
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         });
-  const side = l.split ? w : Math.min(l.w - 16, 460);
+  const { side, googleY, googleWidth, googleHeight, footerGap } = l;
+  const footerY = googleY + googleHeight;
+
   return (
     <>
       <h1 style={{ left: l.logoX, top: l.logoTop, width: l.logoWidth, height: l.logoHeight }}>
@@ -151,8 +157,8 @@ function Actions({
       <button
         type="button"
         className="launch-start"
-        disabled={entering || checking}
-        onClick={start}
+        disabled={entering || checking || account.busy}
+        onClick={account.linked ? account.google : start}
         onPointerDown={(e) => {
           if (e.isPrimary && e.button === 0) {
             setPressed(true);
@@ -192,31 +198,55 @@ function Actions({
       </button>
       <p
         className="launch-help"
-        style={{ left: x, top: y + h + 15, fontSize: Math.min(l.label, side / 12.8), width: side }}
+        style={{
+          left: x,
+          top: y + h + r.guest[1] - r.primary[1] - r.primary[3],
+          fontSize: Math.min(l.label, side / 12.8),
+          width: side,
+        }}
       >
         {checking ? (
           <span role="status">Checking saved progress…</span>
+        ) : account.linked ? (
+          'Resume your Google miner'
         ) : (
           'Play instantly as a guest'
         )}
       </p>
-      {provider}
-      <p
+      <div
+        className={account.linked ? 'launch-provider shell' : 'launch-provider'}
+        style={{ left: x, top: googleY, width: googleWidth, height: googleHeight }}
+      >
+        <AccountAction account={account} disabled={entering || checking} />
+      </div>
+      <div
         className="launch-help disclosure"
         style={{
           left: x,
-          top: y + h + (provider ? 100 : l.split ? 54 : 44),
-          fontSize: l.copy,
+          top: footerY + footerGap,
           width: side,
+          fontSize: fonts ? l.copy : Math.min(l.copy, side / (l.split ? 15 : 26)),
         }}
       >
-        Guest progress is saved on this device.
-      </p>
+        <AccountMessage account={account} />
+        {!account.message &&
+          !account.busy &&
+          (account.linked ? (
+            'Ore and upgrades stay on this device.'
+          ) : (
+            <>
+              Keep your miner profile and contributions across devices.
+              <br />
+              Guest progress is saved on this device.
+            </>
+          ))}
+      </div>
     </>
   );
 }
 
 export default function Launch({
+  account,
   entering,
   checking,
   start,
@@ -226,6 +256,7 @@ export default function Launch({
   checking: boolean;
   start: () => void;
   finish: () => void;
+  account: Account;
 }) {
   const root = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
@@ -271,7 +302,15 @@ export default function Launch({
     <div ref={root} className="first-descent" role="region" aria-label="The First Descent">
       <canvas ref={canvas} aria-hidden="true" />
       <div ref={controls} className="launch-controls" aria-busy={entering}>
-        {view && <Actions l={view} checking={checking} entering={entering} start={start} />}
+        {view && (
+          <Actions
+            l={view}
+            account={account}
+            checking={checking}
+            entering={entering}
+            start={start}
+          />
+        )}
       </div>
     </div>
   );

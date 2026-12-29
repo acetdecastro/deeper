@@ -10,12 +10,22 @@ const ledger = vi.hoisted(() => ({
   minimum: null as Revision | null,
   fail: false,
   barrier: null as Promise<void> | null,
+  parked: new Map<string, string>(),
+  archiveFailure: false,
+  restoreBarrier: null as Promise<void> | null,
 }));
 vi.mock('../src/services/commitLedger', async (original) => ({
   ...(await original<typeof import('../src/services/commitLedger')>()),
   openCommitLedger: async () => ({
     writer: ++ledger.writer,
     minimum: ledger.minimum,
+    async miner(uid: string, bytes?: string) {
+      if (bytes !== undefined) {
+        if (ledger.archiveFailure) throw Error('quota');
+        ledger.parked.set(uid, bytes);
+      } else if (ledger.restoreBarrier) await ledger.restoreBarrier;
+      return ledger.parked.get(uid);
+    },
     async advance(revision: Revision) {
       if (ledger.barrier) await ledger.barrier;
       if (ledger.fail) throw Error('aborted');
@@ -41,7 +51,15 @@ const wake = () =>
 const drain = () => new Promise((resolve) => setImmediate(resolve));
 beforeEach(() => {
   data.clear();
-  Object.assign(ledger, { writer: 0, minimum: null, fail: false, barrier: null });
+  ledger.parked.clear();
+  Object.assign(ledger, {
+    writer: 0,
+    minimum: null,
+    fail: false,
+    barrier: null,
+    archiveFailure: false,
+    restoreBarrier: null,
+  });
   const storage = {
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => data.set(k, v),
@@ -58,12 +76,13 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function tab() {
+type Session = Parameters<typeof createActiveTabController>[3];
+async function tab(session?: Session) {
   vi.resetModules();
   const { useGameStore: store } = await import('../src/stores/gameStore');
   const acquired = vi.fn();
   const status = vi.fn();
-  const controller = createActiveTabController(store, status, acquired);
+  const controller = createActiveTabController(store, status, acquired, session);
   cleanup.push(controller.cleanup);
   return {
     store,
@@ -72,10 +91,11 @@ async function tab() {
     close: controller.cleanup,
     acquired,
     status,
+    controller,
   };
 }
-async function owner() {
-  const t = await tab();
+async function owner(session?: Session) {
+  const t = await tab(session);
   t.claim();
   await drain();
   expect(t.state().isSecondaryTab).toBe(false);
@@ -673,4 +693,241 @@ it('warns and retries ordinary saves when the revision transaction fails', async
   await drain();
   expect(a.state().saveError).toBeNull();
   expect(ledger.minimum).toEqual(saved().revision);
+});
+
+// Exercise the real ownership queue and save visibility barrier. Only IndexedDB
+// and the final Firebase operation are simulated in these Node tests.
+const session = (uid: string, started = true) => ({
+  current: () => ({ uid, isAnonymous: false }),
+  started,
+});
+
+it('archives the exact pending receipt and grants a different miner a clean economy', async () => {
+  const a = await owner(session('miner'));
+  a.store.setState({ ore: 19, droneLevel: 1, drillLevel: 2, pendingRawPower: 6.5 });
+  const reply = Promise.withResolvers<Response>();
+  const sync = a.state().syncContributions(async () => miner, {
+    generateId: () => 'unsettled',
+    fetchImpl: () => reply.promise,
+  });
+  await drain();
+  const leave = vi.fn(async () => {});
+  const disconnect = a.controller.disconnect('miner', leave);
+  expect(a.state().dig()).toBe(0);
+  expect(leave).not.toHaveBeenCalled();
+  reply.reject(Error('ack lost'));
+  await sync;
+  expect(await disconnect).toBe(true);
+  expect(leave).toHaveBeenCalledOnce();
+  const receipt = { submissionId: 'unsettled', playerUid: 'miner', amount: 6 };
+  expect(JSON.parse(ledger.parked.get('miner')!)).toMatchObject({
+    ore: 19,
+    pendingRawPower: 6.5,
+    unresolvedSubmission: receipt,
+  });
+  expect(saved()).toMatchObject({
+    signedOut: true,
+    revision: ledger.minimum,
+    ore: 0,
+    playerUid: null,
+    unresolvedSubmission: null,
+  });
+  expect(a.state().saveGame()).toBe(false);
+
+  const stale = await tab(session('miner', false));
+  stale.claim();
+  await drain();
+  expect(stale.acquired).not.toHaveBeenCalled();
+  expect(saved().signedOut).toBe(true);
+
+  const b = await owner(session('other'));
+  expect(b.state()).toMatchObject({
+    playerUid: 'other',
+    ore: 0,
+    droneLevel: 0,
+    drillLevel: 0,
+    pendingRawPower: 0,
+    unresolvedSubmission: null,
+  });
+  b.state().dig();
+  expect(await b.controller.disconnect('other', leave)).toBe(true);
+  vi.mocked(Date.now).mockReturnValue(105000);
+  const returned = await owner(session('miner'));
+  const expected = {
+    playerUid: 'miner',
+    ore: 24,
+    pendingRawPower: 11.5,
+    unresolvedSubmission: receipt,
+    droneLevel: 1,
+    drillLevel: 2,
+    lastAccountedAt: 105000,
+  };
+  expect(returned.state()).toMatchObject(expected);
+  returned.close();
+  expect((await owner(session('miner', false))).state()).toMatchObject(expected);
+});
+
+it.each(['storage', 'ledger', 'archive', 'marker', 'provider'])(
+  'protects the active miner if the %s step of sign-out fails and allows recovery',
+  async (failure) => {
+    const a = await owner(session('miner'));
+    a.state().dig();
+    if (failure === 'storage' || failure === 'marker') {
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === SAVE_STORAGE_KEY && (failure === 'storage' || JSON.parse(value).signedOut)) {
+          throw Error('quota');
+        }
+        data.set(key, value);
+      });
+    }
+    ledger.fail = failure === 'ledger';
+    ledger.archiveFailure = failure === 'archive';
+    const leave = vi.fn(async () => {
+      throw Error('provider unavailable');
+    });
+    expect(await a.controller.disconnect('miner', leave)).toBe(false);
+    expect(leave).toHaveBeenCalledTimes(failure === 'provider' ? 1 : 0);
+    expect(a.state()).toMatchObject({
+      playerUid: 'miner',
+      ore: 1,
+      pendingRawPower: 1,
+      identityRetired: false,
+    });
+    expect(saved().signedOut).toBeUndefined();
+    if (failure === 'storage' || failure === 'marker')
+      vi.mocked(localStorage.setItem).mockRestore();
+    ledger.fail = ledger.archiveFailure = false;
+    if (a.state().isSecondaryTab) {
+      a.claim();
+      await drain();
+      a.claim();
+      await drain();
+    }
+    expect(a.state().ore).toBe(1);
+    expect(await a.controller.disconnect('miner', async () => {})).toBe(true);
+    expect(JSON.parse(ledger.parked.get('miner')!).pendingRawPower).toBe(1);
+  },
+);
+
+it('recovers after the original page closes between publishing the marker and completing sign-out', async () => {
+  const a = await owner(session('miner'));
+  a.state().dig();
+  const pending = Promise.withResolvers<void>();
+  const disconnect = a.controller.disconnect('miner', () => pending.promise);
+  await drain();
+  expect(saved().signedOut).toBe(true);
+  const b = await tab(session('miner'));
+  b.claim();
+  a.close();
+  await drain();
+  expect(b.acquired).not.toHaveBeenCalled();
+  pending.reject(Error('interrupted'));
+  await disconnect;
+  await drain();
+  expect(b.state()).toMatchObject({ playerUid: 'miner', ore: 1, pendingRawPower: 1 });
+});
+
+it.each(['changed', 'closed'])(
+  'does not write a blank snapshot if the tab is %s during archive restoration',
+  async (event) => {
+    const a = await owner(session('miner'));
+    a.state().dig();
+    await a.controller.disconnect('miner', async () => {});
+    const marker = data.get(SAVE_STORAGE_KEY);
+    const gate = Promise.withResolvers<void>();
+    ledger.restoreBarrier = gate.promise;
+    const b = await tab(session('miner'));
+    b.claim();
+    await drain();
+    if (event === 'changed') b.controller.sessionChanged();
+    else b.close();
+    gate.resolve();
+    await drain();
+    expect(b.acquired).not.toHaveBeenCalled();
+    expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+    expect((await owner(session('miner'))).state().ore).toBe(1);
+  },
+);
+
+it.each(['save', 'pending', 'legacy'])(
+  'refuses a mismatched %s owner before hydration or an offline write',
+  async (source) => {
+    const a = await owner(source === 'legacy' ? undefined : session('miner'));
+    a.state().dig();
+    a.close();
+    await drain();
+    if (source === 'pending') {
+      data.set(
+        SAVE_STORAGE_KEY,
+        JSON.stringify({
+          ...saved(),
+          unresolvedSubmission: {
+            playerUid: 'other',
+            submissionId: 'pending',
+            kind: 'rawPower',
+            amount: 1,
+            createdAt: 90000,
+          },
+        }),
+      );
+    }
+    const original = data.get(SAVE_STORAGE_KEY);
+    const b = await tab(session(source === 'save' ? 'other' : 'miner'));
+    b.claim();
+    await drain();
+    expect(b.acquired).not.toHaveBeenCalled();
+    expect(b.state().dig()).toBe(0);
+    expect(data.get(SAVE_STORAGE_KEY)).toBe(original);
+  },
+);
+
+it('cannot use legacy recovery to resume an owner whose Firebase session changed', async () => {
+  const a = await owner(session('miner'));
+  a.state().dig();
+  data.set(oldKey, 'legacy-client');
+  deliver(oldKey);
+  expect(a.controller.canChange()).toBe(false);
+  const leave = vi.fn();
+  expect(await a.controller.disconnect('miner', leave)).toBe(false);
+  expect(leave).not.toHaveBeenCalled();
+  a.controller.sessionChanged();
+  a.claim();
+  await drain();
+  expect(a.state().dig()).toBe(0);
+  expect(a.state().saveGame()).toBe(false);
+});
+
+it('defers a competing takeover while the guest links and hands off the same balance once', async () => {
+  const user = { uid: 'miner', isAnonymous: true };
+  const a = await owner({ current: () => user, started: true });
+  const b = await tab(session('miner', false));
+  const popup = Promise.withResolvers<void>();
+  const linking = a.controller.link(() => popup.promise);
+  a.state().dig();
+  b.claim();
+  wake();
+  await drain();
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(a.controller.canChange()).toBe(false);
+  user.isAnonymous = false;
+  popup.resolve();
+  await linking;
+  await drain();
+  expect(b.acquired).toHaveBeenCalledOnce();
+  expect(b.state()).toMatchObject({ playerUid: user.uid, ore: 1, pendingRawPower: 1 });
+});
+
+it('keeps a signed-out checkpoint recoverable when parked bytes belong to another miner', async () => {
+  const a = await owner(session('miner'));
+  a.state().dig();
+  await a.controller.disconnect('miner', async () => {});
+  const marker = data.get(SAVE_STORAGE_KEY);
+  ledger.parked.set('other', ledger.parked.get('miner')!);
+  const b = await tab(session('other'));
+  b.claim();
+  await drain();
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(b.status).toHaveBeenLastCalledWith('unreadable');
+  expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+  expect((await owner(session('miner'))).state().ore).toBe(1);
 });

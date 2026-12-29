@@ -120,6 +120,25 @@ export function hasCommitHistory() {
   });
 }
 
+// Park the exact V2 bytes outside the active slot before publishing an empty
+// signed-out save. The existing store and version also work with older clients
+// which only address "latest". Never read a parked copy over an active save.
+function miner(db: IDBDatabase, uid: string, bytes?: string) {
+  return new Promise<string | undefined>((resolve, reject) => {
+    const tx = db.transaction(name, bytes === undefined ? 'readonly' : 'readwrite');
+    const store = tx.objectStore(name);
+    const slot = 'miner:' + uid;
+    if (bytes !== undefined) store.put(bytes, slot);
+    const read = store.get(slot);
+    tx.oncomplete = () => {
+      if (bytes !== undefined && read.result !== bytes)
+        reject(new Error('Save verification failed'));
+      else resolve(read.result);
+    };
+    tx.onabort = () => reject(new Error('Cannot access this miner’s save'));
+  });
+}
+
 export async function openCommitLedger() {
   const db = await connect();
   try {
@@ -127,6 +146,7 @@ export async function openCommitLedger() {
     return {
       writer,
       minimum,
+      miner: (uid: string, bytes?: string) => miner(db, uid, bytes),
       advance: (revision: Revision) => update(db, revision),
       close: () => db.close(),
     };

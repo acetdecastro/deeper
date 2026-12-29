@@ -55,16 +55,22 @@ export function layout(
   const buttonW = Math.min(
     bw,
     w - left - right - 24,
-    split ? Math.max(140, (w - left - right) * 0.3) : w,
+    split ? Math.max(186, (w - left - right) * 0.3) : w,
   );
   const buttonH = Math.max(48, round((bh * buttonW) / bw));
   const x = split ? Math.min(w - right - buttonW / 2 - 8, round(((bx + bw / 2) * w) / 844)) : cx;
+  // Anchor the secondary action to the approved slot. Reserve the disclosure
+  // before fitting the rig so a short screen never clips a control.
+  const [, googleTop, googleWidth, googleHeight] = uiRef.google;
+  const googleOffset = buttonH + googleTop - by - bh;
+  const side = split ? round(buttonW) : Math.min(w - left - right - 16, 500);
+  // The supporting line takes just over 22 em in Jersey 25.
   const label = Math.max(16, uiRef.guest[2] + 3),
-    copy = Math.max(14, uiRef.save[2] + 3);
-  const y = Math.max(
-    top + 42,
-    Math.min(h - bottom - buttonH - (split ? 88 : 70), blend(by, ui.views[next].primary[1])),
-  );
+    copy = Math.max(14, Math.min(uiRef.save[2] + 3, Math.floor(side / 22.5)));
+  const lines = split ? 4 : side < 320 ? 3 : 2;
+  const disclosureHeight = Math.ceil(copy * 1.05 * lines);
+  const footer = googleOffset + googleHeight + 12 + disclosureHeight;
+  const y = Math.max(top + 42, Math.min(h - bottom - footer, blend(by, ui.views[next].primary[1])));
   const depthY = y - round(((by - uiRef.depth[1]) * buttonH) / bh);
   const logoWidth = round(
     Math.min(uiRef.logo[2], (w - left - right) * (split ? 0.32 : 0.86), h * (split ? 0.67 : 0.42)),
@@ -138,6 +144,14 @@ export function layout(
     tagline,
     tagY,
     label,
+    side,
+    googleY: y + googleOffset,
+    footerGap: Math.min(
+      uiRef.save[1] - googleTop - googleHeight - Math.ceil(copy / 2),
+      h - bottom - y - footer + 8,
+    ),
+    googleWidth: Math.min(googleWidth, round(buttonW)),
+    googleHeight,
     copy,
   };
 }

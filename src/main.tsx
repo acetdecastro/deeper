@@ -11,6 +11,7 @@ import {
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { useAccount } from './services/useAccount';
 import { returning } from './startup';
 
 const Launch = lazy(() => import('./launch/Launch'));
@@ -66,6 +67,7 @@ function Entry() {
     };
   }, [phase]);
 
+  const account = useAccount(start);
   function start() {
     if (requested.current) return;
     requested.current = true;
@@ -107,7 +109,9 @@ function Entry() {
 
   return (
     <>
-      {(gameplay || phase === 'entering') && <App entering={!gameplay} />}
+      {(gameplay || phase === 'entering') && (
+        <App started={requested.current} entering={!gameplay} />
+      )}
       {!gameplay &&
         (unavailable ? (
           <main className={panel}>
@@ -143,6 +147,7 @@ function Entry() {
               }
             >
               <Launch
+                account={account}
                 start={start}
                 finish={() => setPhase('gameplay')}
                 entering={phase === 'entering'}

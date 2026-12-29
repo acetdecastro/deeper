@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
+import type { Account } from '../services/account';
+import { AccountAction, AccountMessage } from './AccountAction';
 import type { TabStatus } from '../services/ownership';
 
 const notices = {
@@ -18,6 +20,16 @@ const notices = {
     'Keep this progress',
   ],
   unreadable: ['Save unavailable', 'Play is paused to protect your previous save.', 'Retry'],
+  authWaiting: [
+    'Checking miner session',
+    'Your save is protected. Wait for your browser to finish checking the account, or reconnect and reload.',
+    'Reload',
+  ],
+  changed: [
+    'Miner session changed',
+    'Play is paused. Reload to check the current miner and saved progress.',
+    'Reload',
+  ],
   secondary: [
     'Active in another tab',
     'Simulation and saving are paused here. If the other tab closed unexpectedly, only saved progress can be recovered.',
@@ -49,7 +61,9 @@ export function TabNotice({
   status,
   saveError,
   onTakeOver,
+  recovery,
 }: {
+  recovery?: Account;
   status: TabStatus;
   saveError: string | null;
   onTakeOver: () => void;
@@ -81,12 +95,20 @@ export function TabNotice({
         {title}
       </h2>
       <p role="alert" id="tab-description">
-        {description}
+        {recovery
+          ? 'This save belongs to another session. Only its original Google account can replace the current session. For a guest, restore the original browser session.'
+          : description}
       </p>
       {saveError && (
         <p role="alert" className="save-error">
           {saveError}
         </p>
+      )}
+      {recovery && !recovery.linked && (
+        <div className="account-controls">
+          <AccountAction account={recovery} />
+          <AccountMessage account={recovery} />
+        </div>
       )}
       {action && (
         <button type="button" onClick={onTakeOver} className="gold">
