@@ -209,6 +209,106 @@ function diffBuffers(a, b) {
   return changed;
 }
 
+// Verified zero-protected (prot=0 against protected-wide.png) world logical regions.
+const OCEAN_REGION = { name: 'left_high_ocean', x: -260, y: -110, w: 60, h: 40 };
+const THERMAL_ONLY_REGIONS = [
+  OCEAN_REGION,
+  { name: 'center_lower_vent', x: -35, y: 130, w: 70, h: 40 },
+];
+
+async function sampleWorldRegion(page, viewKey, region) {
+  const view = coreManifest.views[viewKey];
+  assert.ok(view, `Missing registered Core view ${viewKey}`);
+  const [nw, nh] = view.native;
+  const cx = Math.floor(nw / 2);
+  const cy = Math.floor(nh / 2);
+  return page.evaluate(
+    ({ viewCfg, cx0, cy0, nw0, nh0, reg }) => {
+      const c = document.querySelector('canvas');
+      if (!c) return null;
+      const sx = c.width / (viewCfg.displayWidth - 2 * viewCfg.cropLeft);
+      const sy = c.height / (viewCfg.displayHeight - 2 * viewCfg.cropTop);
+      const px = Math.round((((cx0 + reg.x) * viewCfg.displayWidth) / nw0 - viewCfg.cropLeft) * sx);
+      const py = Math.round((((cy0 + reg.y) * viewCfg.displayHeight) / nh0 - viewCfg.cropTop) * sy);
+      const pw = Math.round(((reg.w * viewCfg.displayWidth) / nw0) * sx);
+      const ph = Math.round(((reg.h * viewCfg.displayHeight) / nh0) * sy);
+      const tmp = document.createElement('canvas');
+      tmp.width = reg.w;
+      tmp.height = reg.h;
+      const ctx = tmp.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(c, px, py, pw, ph, 0, 0, reg.w, reg.h);
+      return Array.from(ctx.getImageData(0, 0, reg.w, reg.h).data);
+    },
+    { viewCfg: view, cx0: cx, cy0: cy, nw0: nw, nh0: nh, reg: region },
+  );
+}
+
+async function loadIronOceanReferencePatch(page, region) {
+  const oceanP = coreManifest.templates.wide.find((p) => p.asset === 'iron-ocean');
+  return page.evaluate(
+    async ({ reg, placed }) => {
+      const img = new Image();
+      img.src = '/assets/deeper/environments/core/iron-ocean.png';
+      await img.decode();
+      const tmp = document.createElement('canvas');
+      tmp.width = reg.w;
+      tmp.height = reg.h;
+      const ctx = tmp.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(
+        img,
+        reg.x - placed.x,
+        reg.y - placed.y,
+        reg.w,
+        reg.h,
+        0,
+        0,
+        reg.w,
+        reg.h,
+      );
+      return Array.from(ctx.getImageData(0, 0, reg.w, reg.h).data);
+    },
+    { reg: region, placed: oceanP },
+  );
+}
+
+function evaluateOceanRegion(sample, ref) {
+  let warm = 0;
+  let totalDiff = 0;
+  const count = sample.length / 4;
+  for (let i = 0; i < sample.length; i += 4) {
+    const r = sample[i];
+    const g = sample[i + 1];
+    const b = sample[i + 2];
+    if (r > 140 && g > 50 && r > b + 60) warm++;
+    totalDiff +=
+      Math.abs(r - ref[i]) + Math.abs(g - ref[i + 1]) + Math.abs(b - ref[i + 2]);
+  }
+  const mae = Number((totalDiff / (count * 3)).toFixed(2));
+  const pass = warm >= 500 && mae <= 20;
+  return { warm, mae, pass };
+}
+
+async function sampleThermalOnlyBuffers(page, viewKey) {
+  const parts = [];
+  for (const reg of THERMAL_ONLY_REGIONS) {
+    parts.push({ name: reg.name, data: await sampleWorldRegion(page, viewKey, reg) });
+  }
+  return parts;
+}
+
+function diffThermalRegions(a, b) {
+  let total = 0;
+  const perRegion = {};
+  for (let i = 0; i < a.length; i++) {
+    const d = diffBuffers(a[i].data, b[i].data);
+    perRegion[a[i].name] = d;
+    total += d;
+  }
+  return { total, perRegion };
+}
+
 async function measureFps(page, label, warmupMs, durationMs, holdDig = false) {
   let oreBefore = 0;
   let oreAfter = 0;
@@ -485,32 +585,86 @@ async function run() {
     }
     passed.push(`All ${REQUIRED_VIEWPORTS.length}/25 responsive viewports verified (non-blank canvas, 0 errors)`);
 
-    // 3. Rendered pixel proof: stalled optional thermal asset NEVER blocks static Core
+    // 3. P1: stalled optional embers NEVER blocks static Core; delayed completion activates thermal in-place
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
-      await page.route('**/environments/core/embers.png', () => {
-        // Intentionally never fulfill or abort: simulates indefinitely stalled optional request.
+      const staticSceneRequests = [];
+      let releaseEmbers;
+      const embersHeld = new Promise((resolve) => {
+        releaseEmbers = resolve;
+      });
+      page.on('request', (req) => {
+        const u = req.url();
+        if (/\/environments\/core\/(iron-ocean|rock-bench-and-cut-face|burial-edge|near-field|retaining-walls|flanks|pressure-ceiling|contact-shade|gauge-cables|miner-staging)/.test(u)) {
+          staticSceneRequests.push(u);
+        }
+      });
+      await page.route('**/environments/core/embers.png', async (route) => {
+        await embersHeld;
+        await route.continue();
       });
       await attachMockApi(page, { depth: 3_482_650 });
-      await seedSave(page, 3_482_650);
+      await seedSave(page, 3_482_650, { droneLevel: 0 });
       await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
       await waitForCoreReady(page);
-      const buf = await sampleCanvasBuffer(page);
-      // Warm orange/amber Iron Ocean center-left ocean pixel band should be rendered (R > G > B)
-      const warmPixels = [];
-      for (let i = 0; i < buf.length; i += 4) {
-        if (buf[i] > 140 && buf[i + 1] > 50 && buf[i] > buf[i + 2] + 60) warmPixels.push(i);
-      }
-      assert.ok(warmPixels.length > 50, `Expected static Iron Ocean warm pixels while embers.png stalled (got ${warmPixels.length})`);
+
+      const oceanRef = await loadIronOceanReferencePatch(page, OCEAN_REGION);
+      const staticSample = await sampleWorldRegion(page, '1440x900', OCEAN_REGION);
+      const staticEval = evaluateOceanRegion(staticSample, oceanRef);
+      assert.equal(
+        staticEval.pass,
+        true,
+        `Expected registered Iron Ocean region to pass while embers.png stalled: ${JSON.stringify(staticEval)}`,
+      );
+      const staticCountBefore = staticSceneRequests.length;
+      const canvasBefore = await page.evaluateHandle(() => document.querySelector('canvas'));
+      const beforeThermal = await sampleThermalOnlyBuffers(page, '1440x900');
+
+      // While embers.png is still held, thermal overlay must not be active in zero-protected regions.
+      await page.waitForTimeout(500);
+      const stillHeld = await sampleThermalOnlyBuffers(page, '1440x900');
+      const heldDiff = diffThermalRegions(beforeThermal, stillHeld);
+
       if (shotsDir) {
         await page.screenshot({ path: path.join(shotsDir, 'core-stalled-optional-static.png') });
       }
+
+      // Now fulfill the delayed optional embers.png texture and verify in-place activation.
+      releaseEmbers();
+      await page.waitForFunction(
+        () => performance.getEntriesByType('resource').some((e) => e.name.includes('/environments/core/embers.png') && e.responseEnd > 0),
+        null,
+        { timeout: 6000 },
+      );
+      await page.waitForTimeout(250);
+      const t0 = await sampleThermalOnlyBuffers(page, '1440x900');
+      await page.waitForTimeout(700);
+      const t1 = await sampleThermalOnlyBuffers(page, '1440x900');
+      const activeDiff = diffThermalRegions(t0, t1);
+      assert.ok(
+        activeDiff.total > 20,
+        `Expected localized thermal animation after delayed embers.png loaded: ${JSON.stringify(activeDiff)}`,
+      );
+      assert.equal(
+        staticSceneRequests.length,
+        staticCountBefore,
+        `Expected 0 static Core PNG refetches after delayed embers.png completion (${staticCountBefore} -> ${staticSceneRequests.length})`,
+      );
+      assert.equal(
+        await page.evaluate((prev) => document.querySelector('canvas') === prev, canvasBefore),
+        true,
+        'Canvas must remain mounted during delayed thermal activation',
+      );
+      const noticeText = await page.evaluate(() => document.body.innerText);
+      assert.equal(noticeText.includes('New layer'), false, 'Breakthrough notice must not replay on delayed thermal activation');
       await ctx.close();
-      passed.push(`P1 verified live: static Iron Ocean rendered (${warmPixels.length} warm ocean pixels) while embers.png stalled indefinitely`);
+      passed.push(
+        `P1 verified live: static Iron Ocean matched (warm=${staticEval.warm}, mae=${staticEval.mae}) while embers stalled (thermalDiff=${heldDiff.total}); after delayed completion thermal activated (diff=${activeDiff.total}, perRegion=${JSON.stringify(activeDiff.perRegion)}), 0 static refetches, no breakthrough replay`,
+      );
     }
 
-    // 4. Rendered pixel proof: thermal animates when enabled vs static under reduced motion
+    // 4. Isolated thermal animation positive control + negative control (thermal off) + reduced motion
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
@@ -518,13 +672,41 @@ async function run() {
       await seedSave(page, 3_482_650, { droneLevel: 0 });
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await waitForCoreReady(page);
-      const a = await sampleCanvasBuffer(page);
+      const a = await sampleThermalOnlyBuffers(page, '1440x900');
       await page.waitForTimeout(700);
-      const b = await sampleCanvasBuffer(page);
-      const changed = diffBuffers(a, b);
-      assert.ok(changed > 20, `Expected live Iron Ocean animation pixel delta > 20 (got ${changed})`);
+      const b = await sampleThermalOnlyBuffers(page, '1440x900');
+      const diff = diffThermalRegions(a, b);
+      assert.ok(
+        diff.total > 20,
+        `Expected isolated thermal-only region delta > 20 (got ${JSON.stringify(diff)})`,
+      );
       await ctx.close();
-      passed.push(`Live animation verified (${changed} sampled pixels changed over 700 ms)`);
+      passed.push(`Isolated thermal animation positive control passed (diff=${diff.total}, perRegion=${JSON.stringify(diff.perRegion)})`);
+    }
+
+    {
+      // Negative control: disabling thermal effects leaves ordinary rig/pilot/companion animation
+      // running, and MUST fail the isolated thermal-only animation assertion (diff == 0).
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await ctx.newPage();
+      await page.addInitScript(() => {
+        globalThis.__deeperCoreThermal = { mode: 'off' };
+      });
+      await attachMockApi(page, { depth: 3_482_650 });
+      await seedSave(page, 3_482_650, { droneLevel: 0 });
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForCoreReady(page);
+      const a = await sampleThermalOnlyBuffers(page, '1440x900');
+      await page.waitForTimeout(700);
+      const b = await sampleThermalOnlyBuffers(page, '1440x900');
+      const diff = diffThermalRegions(a, b);
+      assert.equal(
+        diff.total,
+        0,
+        `Negative control failed: thermal-off must produce 0 diff in thermal-only regions (got ${JSON.stringify(diff)})`,
+      );
+      await ctx.close();
+      passed.push(`Isolated thermal animation negative control verified (thermal-off diff=${diff.total}, fails >20 assertion as expected)`);
     }
 
     {
@@ -544,19 +726,19 @@ async function run() {
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await waitForCoreReady(page);
       assert.equal(thermalRequests.length, 0, 'Reduced motion should skip optional thermal texture requests');
-      const a = await sampleCanvasBuffer(page);
+      const a = await sampleThermalOnlyBuffers(page, '1440x900');
       await page.waitForTimeout(700);
-      const b = await sampleCanvasBuffer(page);
-      const changed = diffBuffers(a, b);
-      assert.equal(changed, 0, `Reduced motion output must remain pixel-stable (got ${changed} diffs)`);
+      const b = await sampleThermalOnlyBuffers(page, '1440x900');
+      const diff = diffThermalRegions(a, b);
+      assert.equal(diff.total, 0, `Reduced motion output must remain pixel-stable (got ${JSON.stringify(diff)})`);
       if (shotsDir) {
         await page.screenshot({ path: path.join(shotsDir, 'core-reduced-motion.png') });
       }
       await ctx.close();
-      passed.push('Reduced motion verified (0 optional thermal requests, 0 pixel diff over 700 ms)');
+      passed.push('Reduced motion verified (0 optional thermal requests, 0 pixel diff in thermal-only regions over 700 ms)');
     }
 
-    // 5. Critical failure -> fallback -> online recovery on same canvas
+    // 5. Critical failure -> negative control fails Iron Ocean assertion -> online recovery passes on same canvas
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
@@ -568,8 +750,16 @@ async function run() {
       await seedSave(page, 3_482_650);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await page.waitForTimeout(500);
+      const oceanRef = await loadIronOceanReferencePatch(page, OCEAN_REGION);
       const canvasBefore = await page.evaluateHandle(() => document.querySelector('canvas'));
       const fallbackBuf = await sampleCanvasBuffer(page);
+      const fallbackOceanSample = await sampleWorldRegion(page, '1440x900', OCEAN_REGION);
+      const fallbackEval = evaluateOceanRegion(fallbackOceanSample, oceanRef);
+      assert.equal(
+        fallbackEval.pass,
+        false,
+        `Negative control failed: procedural fallback unexpectedly passed Iron Ocean assertion: ${JSON.stringify(fallbackEval)}`,
+      );
       if (shotsDir) {
         await page.screenshot({ path: path.join(shotsDir, 'core-asset-fallback.png') });
       }
@@ -585,6 +775,13 @@ async function run() {
       );
       await page.waitForTimeout(450);
       const recoveredBuf = await sampleCanvasBuffer(page);
+      const recoveredOceanSample = await sampleWorldRegion(page, '1440x900', OCEAN_REGION);
+      const recoveredEval = evaluateOceanRegion(recoveredOceanSample, oceanRef);
+      assert.equal(
+        recoveredEval.pass,
+        true,
+        `Expected recovered Iron Ocean to pass registered region assertion: ${JSON.stringify(recoveredEval)}`,
+      );
       const recoveryDiff = diffBuffers(fallbackBuf, recoveredBuf);
       assert.ok(recoveryDiff > 500, `Expected visible scene change from fallback to Iron Ocean (got ${recoveryDiff})`);
       assert.equal(
@@ -593,7 +790,9 @@ async function run() {
         'Canvas must remain mounted during recovery',
       );
       await ctx.close();
-      passed.push(`Critical failure fallback & recovery verified (${recoveryDiff} sampled pixels updated, same canvas)`);
+      passed.push(
+        `Critical failure negative control & recovery verified (fallback warm=${fallbackEval.warm} mae=${fallbackEval.mae} FAIL -> recovered warm=${recoveredEval.warm} mae=${recoveredEval.mae} PASS, diff=${recoveryDiff}, same canvas)`,
+      );
     }
 
     // 6. Mantle-to-Core breakthrough transition pixel proof
