@@ -1,5 +1,6 @@
 import { GoogleAuth } from 'google-auth-library';
 import { localPostgrest, PROJECT_ID } from './auth.js';
+import { decodeLegacyDigError, decodeSettlementError } from './settlementError.js';
 import type {
   LeaderboardSnapshot,
   PublicActivityEvent,
@@ -271,10 +272,11 @@ export async function recordDigRaw(
 
   const text = await res.text();
   if (!res.ok) {
-    if (text.includes('EXCAVATION_COMPLETE') || text.includes('"P0001"')) {
+    const code = decodeLegacyDigError(text);
+    if (code === 'P0001') {
       throw new ExcavationCompleteError();
     }
-    if (res.status === 409 || text.includes('"23505"')) {
+    if (code === '23505') {
       throw new DuplicateSubmissionError(submissionId);
     }
     throw new SqlConnectError(
@@ -311,13 +313,14 @@ export async function recordDigLegacy(
 
   const text = await res.text();
   if (!res.ok) {
-    if (text.includes('LEGACY_PATH_DISABLED') || text.includes('"P0003"')) {
+    const code = decodeLegacyDigError(text);
+    if (code === 'P0003') {
       throw new LegacyPathDisabledError();
     }
-    if (text.includes('EXCAVATION_COMPLETE') || text.includes('"P0001"')) {
+    if (code === 'P0001') {
       throw new ExcavationCompleteError();
     }
-    if (res.status === 409 || text.includes('"23505"')) {
+    if (code === '23505') {
       throw new DuplicateSubmissionError(submissionId);
     }
     throw new SqlConnectError(
@@ -370,11 +373,8 @@ export async function rerollPlayerCallsign(
 
   const text = await res.text();
   if (!res.ok) {
-    const match = text.match(/REROLL_COOLDOWN:(\d+)/);
-    if (match || text.includes('"P0004"')) {
-      const retryAfter = match ? Math.max(1, Number(match[1])) : 60;
-      throw new RerollCooldownError(retryAfter);
-    }
+    const error = decodeSettlementError(text);
+    if (error?.code === 'P0004') throw new RerollCooldownError(error.seconds);
     throw new SqlConnectError(
       `SQL Connect callsign reroll failed (${res.status})`,
       res.status,
@@ -477,4 +477,13 @@ export async function fetchRecentActivity(): Promise<PublicActivityEvent[]> {
     deltaMeters: Number(r.delta_meters),
     createdAt: r.created_at,
   }));
+}
+
+export async function expeditionRpc(
+  name: 'settle_v1' | 'edit_v1' | 'read_v1',
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const res = await postgrestFetch('rpc/' + name, { method: 'POST', body: JSON.stringify(args) });
+  if (!res.ok) throw new SqlConnectError('Expedition RPC failed', res.status, await res.text());
+  return res.json();
 }
