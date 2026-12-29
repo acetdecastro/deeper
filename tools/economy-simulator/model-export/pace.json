@@ -1,0 +1,39 @@
+{
+  "seeds": 30,
+  "firstSeed": 1001,
+  "newcomers": 300,
+  "days": 60,
+  "panels": {
+    "1": 30,
+    "10": 30,
+    "25": 30,
+    "50": 30,
+    "100": 30,
+    "250": 5,
+    "500": 3,
+    "1000": 30,
+    "5000": 2,
+    "10000": 1,
+    "25000": 1,
+    "50000": 1
+  },
+  "models": {
+    "current": {},
+    "A": {
+      "growth": 1.18,
+      "drill": 0.9,
+      "drone": 0.5,
+      "offline": 0.4,
+      "step": 3600,
+      "resistance": [10, 20, 30]
+    },
+    "B": { "inherit": "A", "responsive": true, "resistance": [1, 2, 3] },
+    "C": { "inherit": "B", "fractional": true, "opening": 12, "interval": 0.25, "slew": 4 },
+    "quick": { "inherit": "C", "firstDelay": 5000 },
+    "gate": { "inherit": "C", "gate": true },
+    "fast": { "inherit": "B", "window": 6, "interval": 1, "alpha": 0.8, "slew": 3 },
+    "inflated": { "inherit": "B", "bias": 2 },
+    "slow": { "inherit": "B", "window": 48, "interval": 6, "alpha": 0.25, "slew": 1.25 },
+    "light": { "inherit": "A", "drone": 0.25, "offline": 0.2, "drill": 1 }
+  }
+}
