@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DEEPER · Economy calibration</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #eef2f4;
+      color: #122b40;
+      font:
+        15px/1.55 system-ui,
+        sans-serif;
+    }
+    header {
+      background: #102b41;
+      color: white;
+      position: relative;
+      overflow: hidden;
+    }
+    header:after {
+      content: '';
+      position: absolute;
+      inset: 0 0 0 55%;
+      opacity: 0.33;
+      background: repeating-radial-gradient(
+        ellipse at 72% -10%,
+        transparent 0 12px,
+        #5cb8bc 13px 14px,
+        transparent 15px 24px
+      );
+      transform: skewX(-21deg);
+      pointer-events: none;
+    }
+    main,
+    header > div {
+      width: min(1140px, 94%);
+      margin: auto;
+      padding: 28px 0;
+      position: relative;
+      z-index: 1;
+    }
+    nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    b,
+    small,
+    label {
+      font-weight: 750;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1.2px;
+    }
+    b {
+      color: #ffca75;
+    }
+    h1 {
+      font-size: clamp(30px, 5vw, 55px);
+      letter-spacing: -0.04em;
+      line-height: 1.12;
+      margin: 23px 0 8px;
+    }
+    h2 {
+      font-size: 21px;
+      margin: 0;
+      letter-spacing: -0.025em;
+    }
+    p {
+      margin: 6px 0 13px;
+      color: #516878;
+      font-size: 14px;
+    }
+    header p {
+      color: #cee0eb;
+      max-width: 680px;
+    }
+    button,
+    select {
+      font: 600 14px system-ui;
+      border: 1px solid #bccfd9;
+      background: white;
+      color: #123046;
+      border-radius: 8px;
+      min-height: 44px;
+      padding: 8px 12px;
+      cursor: pointer;
+    }
+    button {
+      background: #ffcf83;
+      border: 0;
+    }
+    section,
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+    article,
+    section {
+      min-width: 0;
+      background: white;
+      border: 1px solid #d9e2e7;
+      border-radius: 14px;
+      padding: 20px;
+    }
+    section {
+      display: flex;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    label {
+      flex: 1;
+      min-width: 132px;
+      color: #445f71;
+    }
+    select {
+      display: block;
+      margin-top: 5px;
+      width: 100%;
+      background: #f8fafb;
+    }
+    .wide {
+      grid-column: 1/-1;
+    }
+    .scroll {
+      overflow: auto;
+    }
+    table {
+      border-collapse: collapse;
+      font-size: 14px;
+      width: 100%;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    td,
+    th {
+      text-align: right;
+      border-bottom: 1px solid #e8eff3;
+      padding: 9px 8px;
+    }
+    th {
+      font-size: 12px;
+      color: #506e80;
+    }
+    td:first-child,
+    th:first-child {
+      text-align: left;
+    }
+    tr.hot {
+      background: #e2f5ef;
+      color: #075853;
+      font-weight: 700;
+    }
+    .legend {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      margin: 15px 0;
+    }
+    .legend span:before {
+      content: '';
+      display: inline-block;
+      background: var(--c);
+      height: 10px;
+      width: 10px;
+      margin-right: 5px;
+      border-radius: 3px;
+    }
+    .stack {
+      display: flex;
+      height: 26px;
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .stack div {
+      color: white;
+      text-align: center;
+      font-size: 12px;
+      line-height: 26px;
+    }
+    .line {
+      display: grid;
+      grid-template-columns: 45px auto;
+      gap: 8px;
+      margin: 9px 0;
+      font-size: 13px;
+      align-items: center;
+    }
+    @media (max-width: 800px) {
+      section,
+      .grid {
+        grid-template-columns: 1fr;
+      }
+      article,
+      section {
+        padding: 14px;
+      }
+      .legend {
+        gap: 9px;
+      }
+      header:after {
+        opacity: 0.12;
+      }
+    }
+  </style>
+  <header>
+    <div>
+      <nav><b>▼ D E E P E R　 /　 5A.3</b><button id="download">↓ Data JSON</button></nav>
+      <h1>What makes a dig count?</h1>
+      <p>
+        Explore opening pace, player effort and order fairness. Synthetic cohorts only · 60-day
+        horizon · Offline research
+      </p>
+    </div>
+  </header>
+  <main>
+    <section id="controls" aria-label="Study parameters"></section>
+    <div id="view" class="grid" aria-live="polite"></div>
+    <p>
+      All times are elapsed. Medians omit missed milestones. The full archive contains player
+      traces, methods, assumptions and the engineering handoff.
+    </p>
+  </main>
+  <script type="application/json" id="data">
+    /*DATA*/
+  </script>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      d = JSON.parse($('data').textContent);
+    const num = (v, n = 1) =>
+      v == null ? '—' : v.toLocaleString('en-US', { maximumFractionDigits: n });
+    const pct = (v) => num(v * 100, 2) + '%';
+    const time = (v) =>
+      v == null
+        ? '—'
+        : v < 60000
+          ? num(v / 1000) + ' s'
+          : v < 3600000
+            ? num(v / 60000) + ' min'
+            : num(v / 3600000) + ' h';
+    function menu(id, label, values, v) {
+      $('controls').insertAdjacentHTML(
+        'beforeend',
+        '<label>' +
+          label +
+          '<select id="' +
+          id +
+          '">' +
+          values.map(([key, val]) => '<option value="' + key + '">' + val + '</option>').join('') +
+          '</select></label>',
+      );
+      $(id).value = v;
+    }
+    const opts = (a) => a.map((v) => [v, v]);
+    menu(
+      'size',
+      'Roster',
+      [
+        [10, 10],
+        [100, 100],
+        [250, '250 viral'],
+        [500, 500],
+        [5000, '5,000'],
+      ],
+      5000,
+    );
+    menu(
+      'start',
+      'Launch',
+      [
+        [0, 'Together'],
+        [-1, 'Distributed'],
+      ],
+      0,
+    );
+    menu('profile', 'Play style', opts(d.strategies.map((x) => x.profile)), 'regular');
+    menu(
+      'pattern',
+      'Order test',
+      opts(['ordered', 'random', 'latency', 'offset', 'stagger']),
+      'latency',
+    );
+    menu('load', 'Burst size', opts([1000, 5000, 50000]), 5000);
+    menu('rate', 'Writes / s', opts([25, 100, 500]), 100);
+    function card(title, sub, html, wide = false) {
+      return (
+        '<article class="' +
+        (wide ? 'wide' : '') +
+        '"><h2>' +
+        title +
+        '</h2><p>' +
+        sub +
+        '</p>' +
+        html +
+        '</article>'
+      );
+    }
+    function table(labels, rows, hot = -1) {
+      return (
+        '<div class="scroll"><table><thead><tr>' +
+        labels.map((x) => '<th>' + x + '</th>').join('') +
+        '</tr></thead><tbody>' +
+        rows
+          .map(
+            (row, i) =>
+              '<tr class="' +
+              (i === hot ? 'hot' : '') +
+              '">' +
+              row.map((x) => '<td>' + x + '</td>').join('') +
+              '</tr>',
+          )
+          .join('') +
+        '</tbody></table></div>'
+      );
+    }
+    function median(a) {
+      a.sort((x, y) => x - y);
+      return (a[Math.floor(a.length / 2)] + a[Math.floor((a.length - 1) / 2)]) / 2;
+    }
+    function render() {
+      const size = +$('size').value,
+        profile = $('profile').value;
+      $('start').disabled = size === 250;
+      if (size === 250) $('start').value = -1;
+      const cell = d.summary.filter((x) => x.size === size && x.window === +$('start').value);
+      const groups = d.progress.filter(
+        (x) => x.profile === profile && x.k === 'final' && x.mode === 'timeline',
+      );
+      const colors = ['#086f69', '#4459a4', '#b55c1e'];
+      const art = groups
+        .map(
+          (x) =>
+            '<div class="line"><span>' +
+            x.label +
+            '</span><div class="stack">' +
+            x.split
+              .map(
+                (a, i) =>
+                  '<div title="' +
+                  pct(a) +
+                  '" style="width:' +
+                  100 * a +
+                  '%;background:' +
+                  colors[i] +
+                  '">' +
+                  (a > 0.095 ? Math.round(a * 100) + '%' : '') +
+                  '</div>',
+              )
+              .join('') +
+            '</div></div>',
+        )
+        .join('');
+      const spec = d.strategies.find((x) => x.profile === profile);
+      const cal = cell.filter((x) => x.mult === 0.35);
+      const service = d.service.filter(
+        (x) =>
+          x.n === +$('load').value &&
+          x.capacity === +$('rate').value &&
+          x.cold === 0 &&
+          x.window === 0,
+      );
+      const orders = d.orders.filter((x) => x.size === 5000 && x.pattern === $('pattern').value);
+      const get = (a, f) => median(a.map(f));
+      $('view').innerHTML =
+        card(
+          'Opening factor · paired worlds',
+          'Median Crust hours by personal economy and price scale. Remaining columns use the proposed kit at 0.35×. Six seeds per row. Both = 12–24 h Crust and 14–30 d total.' +
+            (size === 5000 ? ' Weighted after day one.' : ''),
+          table(
+            [
+              'Factor',
+              'C2 ×1',
+              'Kit ×0.4',
+              'Kit ×0.35',
+              'Mantle d',
+              'Core d',
+              'Finish d',
+              'Done',
+              'Both',
+            ],
+            cal.map((x) => [
+              x.factor + '×',
+              ...[1, 0.4, 0.35].map((m) =>
+                num(cell.find((z) => z.factor === x.factor && z.mult === m).crust[2], 2),
+              ),
+              ...[x.mantle, x.core, x.finish].map((a) => num(a[2], 2)),
+              x.complete + '/6',
+              x.both + '/6',
+            ]),
+            1,
+          ),
+          true,
+        ) +
+        card(
+          'Where production comes from',
+          'Proposed kit · ' +
+            profile +
+            ' · 30 standard schedules. End uses independent distributed 100-player completion clocks.',
+          '<div class="legend">' +
+            ['Manual', 'Online rig', 'Offline']
+              .map((l, i) => '<span style="--c:' + colors[i] + '">' + l + '</span>')
+              .join('') +
+            '</div>' +
+            art,
+        ) +
+        card(
+          'Workshop progression',
+          'Median levels and cumulative raw. Matched players who start with one rig earn ' +
+            num(spec.ratio[2], 2) +
+            '× as much with active digging over 28 days.',
+          table(
+            ['Time', 'Drill', 'Rig', 'Cap', 'Raw'],
+            groups.map((x) => [x.label, ...x.levels, num(x.total[2], 0)]),
+          ),
+        ) +
+        card(
+          'First visit and extended play',
+          'Median time to first purchase of each kind, first two affordable alternatives, and counts buying within 30 minutes (Drill / Rig / Cap). A dash means nobody reached it.',
+          table(
+            ['Schedule', 'Drill', 'Rig', 'Cap', 'Choice', 'Buyers of 30'],
+            d.journeys
+              .filter((x) => x.profile === profile)
+              .map((x) => [
+                x.mode,
+                ...x.first.map((v) => time(v[2])),
+                time(x.choice[2]),
+                x.bought.join(' / '),
+              ]),
+          ),
+          true,
+        ) +
+        card(
+          'Equal work · unequal order',
+          '5,000 × 10 raw. Medians across orders. Offset straddles a pricing boundary. Raw rank uses the proposed price curve.',
+          table(
+            ['Policy', 'First / last', 'First 1%', 'Rank ratio'],
+            ['C2', 'floor', 'smooth', '500ms', '2s', 'rawRank'].map((k) => {
+              const a = orders.filter((x) => x.policy === k);
+              return [
+                k,
+                num(
+                  get(a, (x) => x.ratio),
+                  2,
+                ),
+                pct(get(a, (x) => x.firstShare)),
+                num(
+                  get(a, (x) => x.personalRatio),
+                  2,
+                ),
+              ];
+            }),
+            5,
+          ),
+        ) +
+        card(
+          'Queue pressure',
+          'Simultaneous, warm, mixed profiles. Median of ' +
+            service.length / 3 +
+            ' seed(s). Five percent of first replies dropped.',
+          table(
+            ['Plan', 'Peak/s', 'Seen', '≤15 s', 'P50'],
+            ['plain', 'jitter', 'pressure'].map((k) => {
+              const a = service.filter((x) => x.mode === k);
+              return [
+                k,
+                num(get(a, (x) => x.peak)),
+                pct(get(a, (x) => x.visible / x.n)),
+                pct(get(a, (x) => x.within / x.n)),
+                time(get(a, (x) => x.first[2])),
+              ];
+            }),
+            1,
+          ),
+        ) +
+        card(
+          'Strategy payoffs · ' + profile,
+          'Median cumulative raw at matched time horizons. Dedicated strategies keep buying one item until capped.',
+          table(
+            ['Day', 'Drill', 'Rig', 'Cap', 'Balanced', 'Online ROI', 'Daily ROI'],
+            spec.stages.map((r, i) => [[1, 7, 28][i], ...r.map((x) => num(x, 0))]),
+          ),
+          true,
+        );
+    }
+    $('controls').onchange = render;
+    render();
+    $('download').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([$('data').textContent], { type: 'application/json' }));
+      a.download = 'study.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    };
+  </script>
+</html>
