@@ -1,0 +1,374 @@
+<p>All outcomes are synthetic. Choose stable for daily attendance, newcomer for controlled entry and chain for carryover. Duration ranges include finishers only. Counts are per-run medians. Shares pool actual entrants. A dash means no observation or no eligible denominator.</p>
+</main>
+<style>
+.density{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px;margin:16px 0}
+.density article{border-top:4px solid var(--tone);padding:17px}
+.density h2{font-size:17px}
+.density p{margin:4px 0}
+.pass{color:#046553}.fail{color:#963b18}.density small{letter-spacing:1px}
+.range{height:8px;background:#e8eef0;position:relative;margin:16px 0}
+.range b,.range i{position:absolute;background:var(--tone);height:8px;border-radius:4px}
+.range i{width:4px;height:18px;top:-5px;background:#142c35}
+.density hr{border:0;border-top:1px solid #dae2e6;margin:14px 0}
+#view>.grid>article h2{margin-top:0}
+#view>.grid>article p{margin:8px 0}
+code{font-family:inherit;color:#254c66}
+</style>
+<script type="application/json" id="payload">/*RESULTS*/</script>
+<script>
+/*HELPERS*/
+const fields = {
+  name: 'Study',
+  size: 'Registered',
+  behavior: 'Profile',
+  start: 'Entry depth',
+  strategy: 'Purchases',
+  policy: 'Carryover',
+  generation: 'Expedition',
+};
+const state = {
+  name: 'stable',
+  size: '1000',
+  behavior: 'casual',
+  strategy: 'balanced',
+  start: '2900000',
+  policy: 'fresh',
+};
+const names = {
+  current: 'Current',
+  A: 'A · Fixed',
+  B: 'B · Responsive',
+  C: 'C · Hybrid',
+  quick: 'C · 5 s',
+  gate: 'Hard gates',
+  fast: 'Fast',
+  slow: 'Slow',
+  inflated: '2× estimate',
+  light: 'Low passive',
+};
+const order = Object.keys(names);
+const mean = (x, k) => x.spread[k][2];
+const ratio = (x, y) => (y ? x / y : null);
+const title = (x) => names[x.variant] || x.variant;
+const option = (k, v) => (k === 'start' ? dist(+v) : k === 'size' ? num(+v) : v);
+const day = 86400000;
+function draw() {
+  let valid = rows;
+  const active = document.activeElement.id;
+  $('filters').replaceChildren();
+  for (const [k, label] of Object.entries(fields)) {
+    const opts = [...new Set(valid.map((x) => String(x[k])))];
+    if (['size', 'generation', 'start'].includes(k)) opts.sort((a, b) => a - b);
+    const select = document.createElement('select'),
+      wrap = document.createElement('label');
+    wrap.textContent = label;
+    select.id = k;
+    for (const v of opts) select.add(new Option(option(k, v), v));
+    if (opts.includes(state[k])) select.value = state[k];
+    if (opts.length > 1 || k === 'size') {
+      wrap.append(select);
+      $('filters').append(wrap);
+    }
+    select.onchange = () => {
+      state[k] = select.value;
+      draw();
+    };
+    valid = valid.filter((x) => String(x[k]) === select.value);
+  }
+  if ($(active)) $(active).focus();
+  const v = valid.sort((a, b) => order.indexOf(a.variant) - order.indexOf(b.variant));
+  const horizon = ['newcomer', 'strategy'].includes(state.name);
+  const max = Math.max(day * 30, ...v.map((x) => x.spread.finish[4] || 0));
+  const card = (heading, note, t, wide = true) =>
+    '<article class="' +
+    (wide ? 'wide' : '') +
+    '"><h2>' +
+    heading +
+    '</h2><p>' +
+    note +
+    '</p>' +
+    t +
+    '</article>';
+  const grid = (h, f, choices = v) =>
+    table(
+      ['Model', ...h],
+      choices.map((x) => [title(x), ...f(x)]),
+    );
+  const check = (value, ok, txt) =>
+    value == null
+      ? '<p>— ' + txt + '</p>'
+      : '<p class="' + (ok ? 'pass' : 'fail') + '">' + (ok ? '✓ ' : '✕ ') + txt + '</p>';
+  const distCards = v
+    .map((x, i) => {
+      const [min, lo, m, hi, top] = x.spread.finish;
+      const crust = mean(x, 'mantle'),
+        buy = mean(x, 'firstBuy'),
+        strict = x.total.strict;
+      return (
+        '<article style="--tone:' +
+        palette[i % 4] +
+        '"><small>' +
+        x.runs +
+        ' trials</small><h2>' +
+        title(x) +
+        '</h2><span class="stat">' +
+        (horizon ? pct(strict) : time(m)) +
+        '</span><p>' +
+        (horizon ? 'Confirmed before exit' : x.finished + ' of ' + x.runs + ' finished') +
+        '</p>' +
+        (horizon
+          ? '<p>First credit ' + time(mean(x, 'firstMeter')) + '</p>'
+          : m == null
+            ? '<p>Horizon reached</p>'
+            : '<div class="range"><b style="left:' +
+              (100 * lo) / max +
+              '%;width:' +
+              (100 * (hi - lo)) / max +
+              '%"></b><i style="left:' +
+              (100 * m) / max +
+              '%"></i></div><p>P10–90 · ' +
+              time(lo) +
+              ' – ' +
+              time(hi) +
+              '</p><p>Range · ' +
+              time(min) +
+              ' – ' +
+              time(top) +
+              '</p>') +
+        '<hr>' +
+        (horizon
+          ? ''
+          : check(m, m >= 14 * day && m <= 30 * day, '14–30 d median') +
+            check(min, min >= 7 * day, 'All finishes ≥7 d') +
+            check(crust, crust >= day / 2 && crust <= day, '12–24 h Crust median')) +
+        check(strict, strict >= 0.9, '90% before exit overall') +
+        check(buy, buy >= 60000 && buy <= 180000, '1–3 min first purchase') +
+        check(x.clipped, !x.clipped, 'No rejected raw') +
+        '</article>'
+      );
+    })
+    .join('');
+  const layers = ['Crust', 'Mantle', 'Core'];
+  const ladderRows = [];
+  for (const x of v)
+    for (const [k, l] of Object.entries(x.total.badges))
+      ladderRows.push([
+        title(x),
+        k,
+        ...l.reached.map(pct),
+        pct(l.first[4]),
+        pct(l.burst),
+        time(l.gap),
+      ]);
+  const groupRows = [];
+  for (const x of v)
+    for (const [k, g] of Object.entries(x.groups))
+      groupRows.push([
+        title(x),
+        k,
+        num(g.n),
+        pct(g.strict),
+        pct(g.first),
+        pct(g.miss),
+        pct(ratio(g.meters, x.total.meters)),
+        pct(g.burst),
+        pct(g.badges.hybrid.reached[4]),
+      ]);
+  const chain = rows.filter((x) => x.name === 'chain' && x.policy === (state.policy || 'fresh'));
+  const selected = state.name === 'newcomer' ? state.behavior : 'passive';
+  const late = rows.filter((x) => x.name === 'newcomer' && x.behavior === selected);
+  $('view').innerHTML =
+    '<div id="note">' +
+    (horizon
+      ? 'Fixed observation window · ' + (state.name === 'strategy' ? '14 days' : '3 days')
+      : 'P10–P90 bars share a ' + time(max) + ' scale. The dark marker shows the median.') +
+    ' ' +
+    (v.some((x) => x.runs < 10) ? 'Small sample. Treat ranges as exploratory. ' : '') +
+    'C counts fractional meters. C · 5 s shortens the first eligible wait. Exit receipts are reported separately.</div>' +
+    '<div class="density">' +
+    distCards +
+    '</div><div class="grid">' +
+    card(
+      'Population and access',
+      'Scheduled counts distinct slots through the last observed day. After finish estimates the share of registered slots due later among completed runs.',
+      grid(
+        [
+          'Scheduled',
+          'Entrants',
+          'Contributors',
+          'Max DAU',
+          'Peak online',
+          'After finish',
+          'No credit',
+        ],
+        (x) => [
+          ...['scheduled', 'n', 'contributors', 'dau', 'peak'].map((k) => num(mean(x, k))),
+          pct(x.after),
+          pct(x.total.miss),
+        ],
+      ),
+    ) +
+    card(
+      'Geological exposure',
+      'Unique players with positive active time in each layer can appear in several columns.',
+      grid(['Mantle', 'Core', ...layers], (x) => [
+        time(mean(x, 'mantle')),
+        time(mean(x, 'core')),
+        ...x.exposure.map(pct),
+      ]),
+    ) +
+    card(
+      'Active time by layer',
+      'Share of actual session time',
+      key(layers) +
+        v
+          .map(
+            (x) =>
+              '<p>' +
+              title(x) +
+              ' · ' +
+              x.timeShare.map(pct).join(' / ') +
+              '</p>' +
+              bar(x.timeShare),
+          )
+          .join(''),
+      false,
+    ) +
+    card(
+      'Manual and passive',
+      'Confirmed meters by source, attributed by pending mix',
+      key(['Manual', 'Passive']) +
+        v
+          .map(
+            (x) =>
+              '<p>' +
+              title(x) +
+              ' · ' +
+              pct(x.meterShare) +
+              ' manual</p>' +
+              (x.meterShare == null ? '' : bar([x.meterShare, 1 - x.meterShare])),
+          )
+          .join(''),
+      false,
+    ) +
+    card(
+      'First session',
+      'Medians of observed per-run medians. Time to credit and purchase includes subsequent visits among achievers.',
+      grid(
+        ['Duration', 'Ore', 'Upgrades', 'First buy', 'First credit', 'Before exit', 'By exit'],
+        (x) => [
+          time(mean(x, 'duration')),
+          num(mean(x, 'firstOre')),
+          num(mean(x, 'firstBuys')),
+          time(mean(x, 'firstBuy')),
+          time(mean(x, 'firstMeter')),
+          pct(x.total.strict),
+          pct(x.total.first),
+        ],
+      ),
+    ) +
+    card(
+      'Production and settlement',
+      'Manual share by equipment level. Each cell lists raw / confirmed meters. Stages use the higher drill or rig level.',
+      grid(['All raw', 'All meters', '0–9', '10–49', '50+', 'Trials with loss'], (x) => [
+        pct(x.rawShare),
+        pct(x.meterShare),
+        ...x.staged.map((pair) => pair.map(pct).join(' / ')),
+        x.clipped + ' / ' + x.runs,
+      ]),
+    ) +
+    card(
+      'Unconverted effort and rate changes',
+      'Pooled manual and passive raw are earned locally. All quantities below are per-run medians. Held raw is part of pending. Changes count moves in rounded scale.',
+      grid(['Pending raw','Held raw','Affected players','Rejected raw','Changes','Reversals'],x=>['pending','deferred','held','rejected','changes','reversals'].map(k=>num(mean(x,k))))
+    ) +
+    card(
+      'Badge distribution',
+      'Fixed and lifetime use 1 / 5 / 10 / 25 / 100 m. Effort and hybrid use 1 / 100 / 1k / 10k / 100k accepted raw. Last two rates show tier V in visit one and multi-unlock receipts. Hybrid requires 1 / 2 / 3 / 5 / 10 visits. Lifetime includes prior awards.',
+      table(['Model', 'Rule', 'I', 'II', 'III', 'IV', 'V', 'V early', 'Multi', 'Gap'], ladderRows),
+    ) +
+    (groupRows.length
+      ? card(
+          'Who gets left behind?',
+          'Pooled by behavior, arrival layer and returning status. Cohorts overlap. Burst measures all five fixed awards on the first positive receipt among contributors.',
+          table(
+            [
+              'Model',
+              'Group',
+              'Entries',
+              'Before exit',
+              'By exit',
+              'No credit',
+              'Meter share',
+              'Burst',
+              'Hybrid V',
+            ],
+            groupRows,
+          ),
+        )
+      : '') +
+    card(
+      'Fresh arrival · ' + esc(selected),
+      'Select newcomer to change profile. Three-day horizon, 1,000-person reference rate for B and both C variants.',
+      grid(
+        ['Entry', 'Trials', 'First credit', 'Before exit', 'By exit', 'First upgrade', 'Mean m by day 3'],
+        (x) => [
+          dist(x.start),
+          x.runs,
+          time(mean(x, 'firstMeter')),
+          pct(x.total.strict),
+          pct(x.total.first),
+          time(mean(x, 'firstBuy')),
+          num(ratio(x.total.meters,x.total.n)),
+        ],
+        late,
+      ),
+    ) +
+    card(
+      'Consecutive expeditions · ' + esc(state.policy),
+      'Select chain to change the carryover policy. Only finished expeditions start another generation.',
+      grid(
+        ['Generation', 'Started', 'Finished', 'Center', 'Veteran share', 'New share'],
+        (x) => [
+          x.generation,
+          x.runs,
+          x.finished,
+          time(mean(x, 'finish')),
+          ...['veteran', 'new'].map((k) =>
+            x.groups[k]?.n ? pct(ratio(x.groups[k].meters, x.total.meters)) : '—',
+          ),
+        ],
+        chain,
+      ),
+    ) +
+    '</div>';
+}
+$('csv').onclick = () => {
+  const data = rows.map((x) => [
+    ...Object.keys(fields).map((k) => x[k]),
+    x.variant,
+    x.runs,
+    x.finished,
+    ...x.spread.finish,
+    x.total.strict,
+    x.total.first,
+    x.clipped,
+  ]);
+  const cells = [
+    ...Object.keys(fields),
+    'model',
+    'runs',
+    'finished',
+    'minMs',
+    'p10Ms',
+    'medianMs',
+    'p90Ms',
+    'maxMs',
+    'beforeExit',
+    'byExit',
+    'runsWithRejection',
+  ];
+  save([cells, ...data].map((r) => r.join(',')).join('\n'), 'text/csv', 'comparison.csv');
+};
+draw();
+</script></html>

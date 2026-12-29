@@ -263,16 +263,16 @@ function plan(p: P, d: number, n: number, seed: number) {
   p.slot = 0;
   p.at = p.day + p.offset;
 }
-function choose(p: P, table: number[][], e: Economy) {
+function choose(p: P, table: number[][], e: Economy, step = 7200) {
   const price = p.levels.map((l, i) => table[i][l] ?? Infinity);
   const rate = 1000 / p.period,
     gap = 86400 / p.count - p.duration / 1000;
-  const ret = 7200 * (1 + p.levels[2]);
+  const ret = step * (1 + p.levels[2]);
   const immediate = [rate * e.drill, e.drone, 0];
   const daily = [
     (rate * e.drill * p.duration) / 1000,
     e.drone * (p.duration / 1000 + Math.min(ret, gap) * e.offline),
-    p.levels[1] * e.drone * e.offline * Math.max(0, Math.min(7200, gap - ret)),
+    p.levels[1] * e.drone * e.offline * Math.max(0, Math.min(step, gap - ret)),
   ];
   let scores: number[];
   switch (p.policy) {
@@ -346,13 +346,30 @@ function accrue(p: P, t: number, cost: number, e: Economy, exact: boolean) {
   p.active += dt;
   p.last = t;
 }
-export function simulate(s: Scenario, exact = false) {
+// Optional research observer. With no observer, use the frozen 5A.0 scheduler and rules.
+export interface StudyHooks {
+  step: number;
+  fractional: boolean;
+  firstDelay?: number;
+  geo: ReturnType<typeof geology>;
+  init(p: P): void;
+  openingOre(p: P): number;
+  schedule(day: number, count: number): number;
+  tick(t: number): void;
+  visit(p: P, t: number): void;
+  buy(p: P, t: number): void;
+  receipt(p: P, t: number, raw: number, meters: number, fraction: number): void;
+  pending(p: P, t: number): void;
+  exit(p: P, t: number): void;
+}
+export function simulate(s: Scenario, exact = false, study?: StudyHooks) {
   validate(s);
   const e = s.economy,
-    g = geology(e),
+    g = study?.geo ?? geology(e),
     table = prices(e),
     q = new Queue();
   const players = Array.from({ length: s.size }, (_, i) => player(i, s));
+  if (study) players.forEach((p) => study.init(p));
   let depth = s.start,
     online = 0,
     peak = 0,
@@ -375,7 +392,8 @@ export function simulate(s: Scenario, exact = false) {
     }
   }
   for (let day = 0; day < s.days && depth < END; day++) {
-    const n = Math.round(s.size * attendance(s.pattern, day));
+    const planned = Math.round(s.size * attendance(s.pattern, day));
+    const n = study?.schedule(day, planned) ?? planned;
     days.push(0);
     for (let i = 0; i < n; i++) {
       const p = players[i];
@@ -390,6 +408,7 @@ export function simulate(s: Scenario, exact = false) {
     while (q.a.length && depth < END) {
       const p = q.pop();
       t = p.at;
+      study?.tick(t);
       flush(t);
       const entering = !p.online;
       if (entering) {
@@ -409,7 +428,7 @@ export function simulate(s: Scenario, exact = false) {
               t,
               st.orePerSecond,
               st.digPowerPerSecond,
-              st.maxOfflineSeconds,
+              study ? study.step * (1 + p.levels[2]) : st.maxOfflineSeconds,
             ).rawPowerEarned *
               e.drone *
               e.offline,
@@ -436,6 +455,7 @@ export function simulate(s: Scenario, exact = false) {
                   (b - a)),
           ),
         );
+        study?.visit(p, t);
         p.review = t;
         p.waiting = true;
         p.due = t + 1000;
@@ -447,7 +467,7 @@ export function simulate(s: Scenario, exact = false) {
         p.review += p.p.review * 1000;
         if (p.policy !== 'none' && p.maxAt < 0 && p.r() < p.p.buy) {
           while (true) {
-            const i = choose(p, table, e);
+            const i = choose(p, table, e, study?.step);
             if (i < 0) break;
             const cost = table[i][p.levels[i]];
             if (p.ore < cost) break;
@@ -456,6 +476,7 @@ export function simulate(s: Scenario, exact = false) {
             p.levels[i]++;
             sums[i]++;
             if (!p.buys++) p.upgrade = t - p.first;
+            study?.buy(p, t);
             p.lastBuy = t - p.first;
             if (p.highAt < 0 && Math.max(...p.levels) >= 60) {
               p.highAt = t - p.first;
@@ -465,11 +486,12 @@ export function simulate(s: Scenario, exact = false) {
           }
         }
       }
+      study?.pending(p, t);
       const due = t === p.due;
       const request = g.batch(p.pending, depth);
       if (due && p.waiting && !leaving) {
         if (request) p.waiting = false;
-        p.due = request ? t + FIRST_SYNC_DELAY_MS : t + 1000;
+        p.due = request ? t + (study?.firstDelay ?? FIRST_SYNC_DELAY_MS) : t + 1000;
       } else if (entering || leaving || due || t === p.follow) {
         const follow = t === p.follow;
         p.follow = Infinity;
@@ -485,12 +507,21 @@ export function simulate(s: Scenario, exact = false) {
             p.batch++;
             requests++;
             const amount = p.manualPool / p.pending;
-            const r = settle(p.credit, p.credit.seq + 1, t / 1000, depth, request, g);
+            const r = settle(
+              p.credit,
+              p.credit.seq + 1,
+              t / 1000,
+              depth,
+              request,
+              g,
+              study?.fractional,
+            );
             const retired = r.rejected + r.acceptedRawPower;
             p.manualPool = Math.max(0, p.manualPool - retired * amount);
             p.pending = subtractFixedNonNegative(p.pending, retired);
             p.rejected += r.rejected;
             p.manualMeters += amount * r.acceptedDeltaMeters;
+            study?.receipt(p, t, r.acceptedRawPower, r.acceptedDeltaMeters, amount);
             if (r.acceptedDeltaMeters > 0) {
               if (p.firstMeter < 0) p.firstMeter = t - p.first;
               p.meters += r.acceptedDeltaMeters;
@@ -513,6 +544,7 @@ export function simulate(s: Scenario, exact = false) {
         } else if (due) p.due = t + 1000;
       }
       if (leaving) {
+        study?.exit(p, t);
         p.online = false;
         online--;
         if (++p.slot === p.count) continue;
@@ -522,7 +554,11 @@ export function simulate(s: Scenario, exact = false) {
     }
   }
   if (depth !== END) t = s.days * DAY;
-  for (const p of players) if (p.online) accrue(p, t, g.cost[layer(END)], e, exact);
+  for (const p of players)
+    if (p.online) {
+      accrue(p, t, g.cost[layer(END)], e, exact);
+      study?.exit(p, t);
+    }
   flush(t);
   record(t);
   const seen = players.filter((p) => p.first >= 0);
@@ -530,7 +566,7 @@ export function simulate(s: Scenario, exact = false) {
     seen.reduce((a, p) => a + p.meters, s.start) !== depth ||
     seen.some(
       (p) =>
-        Math.abs(p.manual + p.passive - p.spent - p.ore) > 0.0001 ||
+        Math.abs((study?.openingOre(p) ?? 0) + p.manual + p.passive - p.spent - p.ore) > 0.0001 ||
         Math.abs(p.manual + p.passive - p.pending - p.credit.life + p.prior - p.rejected) > 0.001,
     )
   )
