@@ -62,17 +62,53 @@ export class AudioEngine {
     this.nextOre = shuffleBag(['ore_pickup_01', 'ore_pickup_02'] as const, this.random);
   }
 
+  // Web Audio cannot abort decodeAudioData. Keep at most one outstanding
+  // predecessor per ID alongside a recovery attempt, even for custom loaders
+  // that ignore abort. Only the worker that wins the deadline may publish.
+  private readonly loading = new Map<SoundId, number>();
+
+  private async loadBuffer(ctx: Context, id: SoundId) {
+    const count = this.loading.get(id) ?? 0;
+    if (count >= 2) throw Error('Previous attempts still pending');
+    this.loading.set(id, count + 1);
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    this.abort.signal.addEventListener('abort', cancel, { once: true });
+    const timeout = setTimeout(cancel, 10_000);
+    const { signal } = controller;
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const run = async () => {
+      try {
+        const load = this.options.fetchAsset ?? fetchAsset;
+        const bytes = await load(id, '/assets/deeper/audio/sfx/' + manifest[id].file, signal);
+        if (signal.aborted) throw signal.reason;
+        return await ctx.decodeAudioData(bytes);
+      } finally {
+        if (!this.disposed) {
+          const remaining = this.loading.get(id)! - 1;
+          if (remaining) this.loading.set(id, remaining);
+          else this.loading.delete(id);
+        }
+      }
+    };
+    try {
+      return await Promise.race([run(), cancelled]);
+    } finally {
+      clearTimeout(timeout);
+      this.abort.signal.removeEventListener('abort', cancel);
+    }
+  }
+
   private async preload(ctx: Context) {
     // One pass per deliberate unlock. Failed entries wait for another gesture.
     const queue = preloadOrder.filter(id => !this.buffers.has(id));
-    const load = this.options.fetchAsset ?? fetchAsset;
     const worker = async () => {
       while (!this.disposed && queue.length) {
         const id = queue.shift()!;
         try {
-          const bytes = await load(id, '/assets/deeper/audio/sfx/' + manifest[id].file, this.abort.signal);
-          if (this.disposed) return;
-          const buffer = await ctx.decodeAudioData(bytes);
+          const buffer = await this.loadBuffer(ctx, id);
           if (this.disposed) return;
           this.buffers.set(id, prepareBuffer(id, buffer));
           this.failed.delete(id);
@@ -204,7 +240,11 @@ export class AudioEngine {
     }
   }
 
+  private holdEpoch = 0;
+  get holdGeneration() { return this.holdEpoch; }
+
   private silence(fade: number) {
+    this.holdEpoch++;
     this.sync.invalidate();
     this.holdStart = undefined;
     this.coastUntil = 0;
@@ -366,6 +406,7 @@ export class AudioEngine {
     this.mixer = undefined;
     this.buffers.clear();
     this.failed.clear();
+    this.loading.clear();
     const ctx = this.ctx;
     this.ctx = undefined;
     if (ctx && 'close' in ctx && ctx.state !== 'closed') await ctx.close().catch(() => {});

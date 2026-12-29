@@ -24,7 +24,7 @@ export class GameplayAudio {
   private simulating = false;
   private eligible = false;
   private working = false;
-  private holding = false;
+  private holding?: number;
   private coastUntil = 0;
   private pending?: Promise<boolean>;
   private retryAt = 0;
@@ -99,7 +99,7 @@ export class GameplayAudio {
   }
 
   private resetHold() {
-    this.holding = false;
+    this.holding = undefined;
     this.coastUntil = 0;
   }
 
@@ -229,16 +229,18 @@ export class GameplayAudio {
   }
 
   sustain(repress = false) {
-    if (this.holding || !this.eligible || !this.enabled() || this.complete || !this.engine ||
+    if (this.holding === this.engine?.holdGeneration || !this.eligible || !this.enabled() || this.complete || !this.engine ||
         (repress && performance.now() >= this.coastUntil)) return;
     // A pending resume can complete after the press threshold. Only a
     // subsequent accepted repeat may start a motor that was unavailable.
-    this.holding = attempt(() => this.engine?.startHold()) === true;
+    if (attempt(() => this.engine?.startHold())) this.holding = this.engine.holdGeneration;
   }
 
   release() {
-    if (!this.holding) return;
-    this.holding = false;
+    if (this.holding === undefined) return;
+    const interrupted = this.holding !== this.engine?.holdGeneration;
+    this.holding = undefined;
+    if (interrupted) return;
     this.coastUntil = performance.now() + 80;
     attempt(() => this.engine?.endHold());
   }

@@ -38,10 +38,23 @@ const sizes = [
   [2560, 1080],
 ];
 
+async function measureCurrent(locator, sample) {
+  // First-session sync can unmount Mole during the browser-side imports.
+  // Reacquire only a detached handle, never retry a failed layout assertion.
+  const result = await locator.evaluate(measure, sample);
+  if (result !== null) return result;
+  console.log('Reacquiring detached tutorial hint', sample.width, sample.height, sample.step);
+  await locator.waitFor();
+  const current = await locator.evaluate(measure, sample);
+  assert(current !== null, 'Tutorial hint detached again during measurement');
+  return current;
+}
+
 async function measure(hint, sample) {
   const { projectionFor } = await import('/src/rendering/projection.ts');
   const { rig, clips } = await import('/src/rendering/assets.ts');
   const { origin, tip } = await import('/src/rendering/machine.ts');
+  if (!hint.isConnected) return null;
   const { width, height, top, bottom, side, step, fallback } = sample;
   const check = (pass, message) => {
     if (!pass) throw Error(`${JSON.stringify(sample)} ${message}`);
@@ -244,7 +257,7 @@ async function verifySurfaceChanges(contextFor, origin) {
         const active = window.activeProjection();
         return active && !!active.registration === expected;
       }, registered);
-      const result = await hint.evaluate(measure, {
+      const result = await measureCurrent(hint, {
         width: 640,
         height: 320,
         top: 0,
@@ -316,7 +329,7 @@ export async function verifyTutorialLayout(contextFor, origin) {
           });
           await hint.waitFor();
           results.push(
-            await hint.evaluate(measure, {
+            await measureCurrent(hint, {
               width,
               height,
               top,

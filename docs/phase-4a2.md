@@ -127,3 +127,47 @@ Physical device review is outstanding. Check the first cold touch, touch-release
 ### Handoff for Phase 4A.3
 
 Reuse the same eligibility, ownership, preference and disposal gates. Keep a separate environment bed within the existing mixer and account for any geological transfer against the remaining single borrow, four continuous sources, six guaranteed regular slots and ten physical voices. Recheck worst-case handoff and release pressure with both transfers before enabling environment sounds. No environment assets or listeners ship here.
+
+## 4A.2.1 · stalled loading and interrupted holds
+
+The reviewed baseline was `b4e9589899be06d19c1fe5c28936ec8c4d6fd092`. With four never-settling loaders and 120 s of fake time, it made four requests, cached nothing and returned the same pending unlock. A single stuck load kept the promise pending even with 29 usable sounds. After interruption or suspension the engine cleared its hold while the adapter still considered it active. Six more accepted sustained digs did not restart the loop.
+
+### Asset deadlines
+
+Each of the four workers gives a sound a shared **10 second** wall-clock allowance for fetch, response body and decode. This is deliberately generous for a 223,394 byte local asset set, while allowing healthy entries behind a stall to progress. It bounds four simultaneous stalls to one deadline and all 30 stalled assets to eight waves (approximately 80 s with active timers). A throttled document or a blocked main thread can defer timer delivery. Nothing in gameplay awaits this pass. Context creation and browser permission to resume remain gesture-bound.
+
+The per-attempt AbortController cancels both fetch and body reads and listens for engine disposal. Timeout or disposal releases the worker even if a loader ignores abort. A late fetch cannot start decode. Only the winning worker can prepare or cache a buffer. Native decode has no cancellation API. A still-running operation retains its slot until underlying settlement. Each ID can have at most two unresolved operations, allowing one replacement alongside a stalled predecessor. If both never return, that sound remains unavailable on this engine until one returns or the engine is disposed. This deliberately favors bounded resource use. There is no replacement timer. Further gestures reuse the existing context, shared promise and good buffers, with the existing gameplay backoff.
+
+After the fix, four stalled requests leave 26 cached entries after the first pass. A deliberate retry brings the total to 34 requests and 30 cached entries. The equivalent one-stall case ends at 31 requests. Tests also hold the response body and decoder, resolve expired work late, cap repeated uncooperative loads and dispose without releasing the test gates.
+
+### Live hold recovery
+
+The engine advances a generation counter when silencing the graph. The adapter records the generation of its successful hold. A context transition invalidates that generation without scheduling a restart. Restoration only reconciles current passive work. The next accepted sustained callback can acquire a new generation. A release against an invalidated generation clears it without a stop cue or coast window. Existing eligibility gates still govern visibility, ownership, blocking UI, completion and mute. The engine does not retain or replay missed transient effects. Motor transfer automation, allocation, asset metadata and gains remain unchanged.
+
+The focused browser audio pairs use a post-trim AudioWorklet tap on the real production-built client with test-only observation and local API fixtures. Motor clips keep a touch down across a real context suspension of about 600 ms and resume. Time is on the audio clock, which stops during suspension. Preload clips begin after a 10.8 s wait with four intentionally non-settling asset fetches. A new gesture retries and a hold follows. The baseline preload WAV is silent by design. Matching CSVs show accepted actions and source starts. These examples target exceptional recovery behavior. Original A–I recordings remain the creative baseline.
+
+### Cold activation and CPU
+
+Chromium 156 on Linux used a new process per row below, 390 × 844, local HTTP interception, the game’s normal inputs and an instrumented production build. Times are milliseconds from unlock unless a duration is specified. The first unmute follows a muted hold. The rig uses an eligible save. Each pass used one context and 30 requests.
+
+| Scenario | Native constructor | Synchronous unlock | First decode | End of preload | Slowest request + body | Mean decode duration |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fresh guest | 266.8 | 276.8 | 790.7 | 1895.4 | 219.6 | 94.18 |
+| Returning tap | 112.8 | 116.0 | 427.3 | 1280.9 | 308.8 | 33.93 |
+| Returning hold | 250.1 | 254.7 | 482.4 | 1211.6 | 218.8 | 31.07 |
+| First unmute | 322.0 | 324.6 | 441.0 | 1036.0 | 90.0 | 28.93 |
+| Passive rig | 209.2 | 214.8 | 572.8 | 1902.2 | 293.5 | 51.10 |
+
+The earlier trace recorded 155.5 ms of 163.1 ms in context construction, 458.7 ms to first decode and 1272.4 ms to completion. Here 96–99% of the synchronous cost was native construction. Remaining stack time (2.6–10 ms) includes graph setup, the resume call and instrumentation. Request and decode windows overlap. These timings include local browser routing and scheduling, and do not predict a cellular connection. Keep construction and resume in the gesture for mobile compatibility. Deadline work starts after resume. There is no synchronous preload or extra work on silent launch. The first cold tap earned ore but had no buffer. The first cold hold sounded 10 of 12 actions. None of the missed sounds were replayed.
+
+In a paired 7.5 s hold in the same process, muted versus enabled, Chromium used 106.79% versus 121.17% of a logical core (+14.38 percentage points, prior measurement +13.05). Animation callbacks averaged 56.52 versus 49.05/s. The disabled pass made no audio requests. The warm pass scheduled all 46 impacts, p95 4.6 ms from accepted action to source scheduling. With the rig, 46/46 scheduled, p95 3.3 ms. These short measurements include the renderer, normal game activity and observer overhead. Software scheduling excludes physical output latency.
+
+Idle foreground, simulated hidden and restored CPU were 94.42%, 19.69% and 101.86%. With passive generation they were 127.08%, 14.27% and 116.22%. Both hidden contexts suspended with zero voices, restoring only the eligible rig. Run-to-run variation is substantial. These numbers cannot isolate the CPU of the rig from passive simulation and rendering. Real device, speaker, thermal and battery checks remain open.
+
+### Verification and investigation
+
+Node 24.22.3 passed 480 tests (464 previously), including the 138-test audio run (122 previously), application and lab typechecks, strict checking of the changed audio tests and production build. Client JS grew 918 bytes or 281 gzip bytes against a rebuild of b4e9589. CSS and the 30 runtime AAC hashes match. The built-client activation suite, conversion, audio lab, ten offline renders, two-minute live stress, loop checks, both cancellation paths at 44.1/48 kHz and 432 sound-control layouts passed. The disposable pruned Node 22.21.1 build served the expected HTML and all 30 matching assets. Chromium decoded each HTTP response. No hardware verification was performed.
+
+The four initial red cases reproduced the two defects. During test development, the simulated gain lacked curve scheduling and the body mock returned one-shot data for both loops. Adding the missing mock operation, correct bytes per ID and explicit sample rates fixed these fixture errors. No prior test was removed. A standalone guard subprocess returned null under load. All 11 configuration guards passed unchanged on rerun and during end-to-end startup.
+
+Two complete end-to-end attempts stopped at step 3, first at 768 × 897 with zero-size bounds, then at 1280 × 720 with hidden text. On both b4e9589 and this build the focused 768 × 897 probe found that first-session sync detached the measured hint. Its former handle returned 0 × 0 while its replacement retained a 456 × 62 rectangle at (156, 108). This is consistent with both failures. The second failure was not separately reproduced in isolation. The test helper now checks connectivity after asynchronous imports and reacquires a detached handle once. It still fails on a second detachment, missing element or any failed layout assertion. The final full run passed all 392 tutorial layouts without logging a reacquisition. Tutorial behavior and timing are unchanged.
