@@ -116,6 +116,7 @@ export function settle(
   request: number,
   g: Geo,
   fractionalDepth = false,
+  bits = 20,
 ) {
   if (
     !Number.isSafeInteger(seq) ||
@@ -123,7 +124,7 @@ export function settle(
     !Number.isInteger(request) ||
     request < 1 ||
     request > MAX_SYNC_RAW_POWER ||
-    !Number.isSafeInteger(fractionalDepth ? d * 2 ** 20 : d) ||
+    !Number.isSafeInteger(fractionalDepth ? d * 2 ** bits : d) ||
     d < 0 ||
     d >= END ||
     !Number.isFinite(t) ||

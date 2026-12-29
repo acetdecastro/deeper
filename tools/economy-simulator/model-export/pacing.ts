@@ -109,9 +109,10 @@ export class Control {
   constructor(
     public m: Model,
     prior = 1,
+    public launchPeriod = 60000,
   ) {
     this.scale = this.peak = prior;
-    this.next = m.fractional ? 60000 : m.interval * H;
+    this.next = m.fractional ? this.launchPeriod : m.interval * H;
   }
   visit(id: number, t: number) {
     this.last.set(id, t);
@@ -147,7 +148,7 @@ export class Control {
       this.peak = Math.max(this.scale, this.peak);
       if (this.next <= DAY || this.next % (6 * H) === 0)
         this.path.push([this.next / H, this.last.size, Math.round(this.scale)]);
-      this.next += m.fractional && this.next < H ? 60000 : m.interval * H;
+      this.next += m.fractional && this.next < H ? this.launchPeriod : m.interval * H;
     }
   }
 }
