@@ -179,3 +179,107 @@ it('computes continuous smoothstep lift travel across the 10,560 ms loop without
     expect(y).toBeLessThanOrEqual(54);
   }
 });
+
+it('evicts failed decode cache entries so recovery and fresh loaders succeed while preserving decoded assets', async () => {
+  let failSupportLeft = true;
+  let supportLeftRequests = 0;
+  let farCavernRequests = 0;
+  vi.stubGlobal(
+    'Image',
+    class {
+      private _src = '';
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(value: string) {
+        this._src = value;
+        if (value.endsWith('/environments/mantle/support-left.png')) {
+          supportLeftRequests++;
+          if (!failSupportLeft) {
+            this.naturalWidth = mantleTextures['support-left'].width;
+            this.naturalHeight = mantleTextures['support-left'].height;
+          }
+        } else if (value.endsWith('/environments/mantle/far-cavern.png')) {
+          farCavernRequests++;
+          this.naturalWidth = mantleTextures['far-cavern'].width;
+          this.naturalHeight = mantleTextures['far-cavern'].height;
+        }
+      }
+      get src() {
+        return this._src;
+      }
+      decode() {
+        if (this._src.endsWith('/environments/mantle/support-left.png') && failSupportLeft) {
+          return Promise.reject(new Error('network-down'));
+        }
+        return Promise.resolve();
+      }
+    },
+  );
+
+  const invalidate = vi.fn();
+  const art1 = loadArt(invalidate);
+  art1.environment('far-cavern', 'mantle');
+  art1.environment('support-left', 'mantle');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(art1.has(envAssetKey('mantle', 'far-cavern'))).toBe(true);
+  expect(art1.has(envAssetKey('mantle', 'support-left'))).toBe(false);
+  expect(art1.failed?.has(envAssetKey('mantle', 'support-left'))).toBe(true);
+  expect(supportLeftRequests).toBe(1);
+  expect(farCavernRequests).toBe(1);
+
+  // Repeated environment() call without recovery must NOT issue a per-frame retry storm
+  art1.environment('support-left', 'mantle');
+  expect(supportLeftRequests).toBe(1);
+
+  // Restore network and trigger explicit recovery on existing loader
+  failSupportLeft = false;
+  expect(art1.retryEnvironment?.('mantle')).toBe(true);
+  art1.environment('support-left', 'mantle');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(supportLeftRequests).toBe(2);
+  expect(art1.has(envAssetKey('mantle', 'support-left'))).toBe(true);
+  expect(art1.failed?.has(envAssetKey('mantle', 'support-left'))).toBe(false);
+
+  // Fresh loader reuses already-decoded cache without redundant fetches
+  const art2 = loadArt(vi.fn());
+  art2.environment('far-cavern', 'mantle');
+  art2.environment('support-left', 'mantle');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(art2.has(envAssetKey('mantle', 'far-cavern'))).toBe(true);
+  expect(art2.has(envAssetKey('mantle', 'support-left'))).toBe(true);
+  expect(farCavernRequests).toBe(1);
+  expect(supportLeftRequests).toBe(2);
+});
+
+it('bounds retryEnvironment attempts so persistent failures cannot trigger retry storms', async () => {
+  let requests = 0;
+  vi.stubGlobal(
+    'Image',
+    class {
+      private _src = '';
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(value: string) {
+        this._src = value;
+        if (value.endsWith('/environments/mantle/support-right.png')) requests++;
+      }
+      get src() {
+        return this._src;
+      }
+      decode() {
+        return Promise.reject(new Error('persistent-503'));
+      }
+    },
+  );
+
+  const art = loadArt(vi.fn());
+  for (let i = 0; i < 8; i++) {
+    art.retryEnvironment?.('mantle');
+    art.environment('support-right', 'mantle');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  expect(requests).toBe(4);
+  expect(art.retryEnvironment?.('mantle')).toBe(false);
+});

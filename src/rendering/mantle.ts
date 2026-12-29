@@ -96,7 +96,7 @@ export function mantle(camera: Camera, view: Viewport, art: Art, unlit: boolean)
         case 'beacon':
           x += Math.round(2 * drift);
           if (j === 4) y += travel;
-          if (!reduced) frame = (frame + Math.floor(ms / (j % 2 ? 440 : 660))) % 4;
+          frame = reduced ? 0 : (frame + Math.floor(ms / (j % 2 ? 440 : 660))) % 4;
           break;
         case 'fissure-emission': {
           const offsetMs = FISSURE_OFFSETS[j] ?? 0;
@@ -148,7 +148,7 @@ export function mantle(camera: Camera, view: Viewport, art: Art, unlit: boolean)
           opacity = reduced ? opacity : 0.8 + 0.18 * Math.sin(11 * phase + j);
           break;
         case 'flame':
-          if (!reduced) frame = (Math.floor(ms / 138.95) + j) % 4;
+          frame = reduced ? 0 : (Math.floor(ms / 138.95) + j) % 4;
           break;
         case 'glint': {
           const u = (2 * t + 0.25 + j * 0.38197) % 1;

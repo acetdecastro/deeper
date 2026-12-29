@@ -42,16 +42,25 @@ export const layers: (Layer | typeof pilotAnchor)[] = [...rig.layers, pilotAncho
   (a, b) => a.z - b.z,
 );
 
+const MAX_ENV_ATTEMPTS = 4;
+
 const decoded = new Map<string, Promise<HTMLImageElement | null>>();
+function assetUrl(folder: string, file: string) {
+  return '/assets/deeper/' + folder + '/' + assetPath(file);
+}
 function load(folder: string, file: string) {
-  const url = '/assets/deeper/' + folder + '/' + assetPath(file);
+  const url = assetUrl(folder, file);
   let result = decoded.get(url);
   if (!result) {
     const image = new Image();
     image.src = url;
     result = image.decode().then(
       () => image,
-      () => null,
+      () => {
+        // Evict failed decodes so subsequent recovery retries or fresh loaders can re-fetch.
+        if (decoded.get(url) === result) decoded.delete(url);
+        return null;
+      },
     );
     decoded.set(url, result);
   }
@@ -90,6 +99,7 @@ export function envAssetKey(env: EnvironmentId, id: string): string {
 export type Art = Map<string, HTMLImageElement> & {
   miners(size: number): void;
   environment(id: string, env?: EnvironmentId): void;
+  retryEnvironment?(env: EnvironmentId): boolean;
   failed?: ReadonlySet<string>;
 };
 type Texture = Pick<Layer, 'id' | 'file' | 'w' | 'h' | 'frames'>;
@@ -97,28 +107,59 @@ const fallback = { id: 'rig.piloted', file: 'piloted.png', w: 384, h: 512, frame
 export function loadArt(invalidate: () => void): Art {
   const requested = new Set<number>();
   const started = new Set<string>();
+  const inFlight = new Set<string>();
   const failed = new Set<string>();
+  const attempts = new Map<string, number>();
+  const generations = new Map<string, number>();
+
   const art = Object.assign(new Map<string, HTMLImageElement>(), {
     failed,
     environment(id: string, env: EnvironmentId = 'crust') {
       const key = envAssetKey(env, id);
-      if (started.has(key)) return;
+      if (art.has(key) || inFlight.has(key) || failed.has(key)) return;
       const spec = environmentTextures[env]?.[id];
       if (!spec) {
         failed.add(key);
         return;
       }
-      started.add(key);
+      const prevAttempts = attempts.get(key) ?? 0;
+      if (prevAttempts >= MAX_ENV_ATTEMPTS) {
+        failed.add(key);
+        return;
+      }
+      attempts.set(key, prevAttempts + 1);
+      inFlight.add(key);
+      const gen = (generations.get(key) ?? 0) + 1;
+      generations.set(key, gen);
+
       const { width, height, frames } = spec;
-      load('environments/' + env, id + '.png').then((image) => {
+      const folder = 'environments/' + env;
+      const file = id + '.png';
+      const url = assetUrl(folder, file);
+      load(folder, file).then((image) => {
+        if (generations.get(key) !== gen) return;
+        inFlight.delete(key);
         if (!image || image.naturalWidth !== width * frames || image.naturalHeight !== height) {
+          decoded.delete(url);
           failed.add(key);
           invalidate();
           return;
         }
+        failed.delete(key);
         art.set(key, image);
         invalidate();
       });
+    },
+    retryEnvironment(env: EnvironmentId): boolean {
+      let cleared = false;
+      for (const id of Object.keys(environmentTextures[env])) {
+        const key = envAssetKey(env, id);
+        if (art.has(key) || inFlight.has(key) || !failed.has(key)) continue;
+        if ((attempts.get(key) ?? 0) >= MAX_ENV_ATTEMPTS) continue;
+        failed.delete(key);
+        cleared = true;
+      }
+      return cleared;
     },
     miners(size: number) {
       if (requested.has(size)) return;

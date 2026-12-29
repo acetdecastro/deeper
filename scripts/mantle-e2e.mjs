@@ -274,12 +274,40 @@ async function verifyMantleGrounding(page) {
 }
 
 async function verifyLayerIsolationAndFallbacks(page) {
-  return page.evaluate(async () => {
+  // Explicitly intercept real HTTP requests for optional and critical Mantle failure tests
+  let blockEmber = false;
+  let blockSupportLeft = false;
+  let supportLeftRequests = 0;
+  await page.route('**/assets/deeper/environments/mantle/ember.png', (route) => {
+    if (blockEmber) return route.abort('failed');
+    return route.continue();
+  });
+  await page.route('**/assets/deeper/environments/mantle/support-left.png', (route) => {
+    supportLeftRequests++;
+    if (blockSupportLeft) return route.abort('failed');
+    return route.continue();
+  });
+
+  // Expose network toggles to page.evaluate so the browser test drives exact failure/recovery phases
+  await page.exposeFunction('__setMantleNetFaults', ({ ember, supportLeft }) => {
+    if (typeof ember === 'boolean') blockEmber = ember;
+    if (typeof supportLeft === 'boolean') blockSupportLeft = supportLeft;
+    return { blockEmber, blockSupportLeft, supportLeftRequests };
+  });
+
+  const result = await page.evaluate(async () => {
     const { createScene } = await import('/src/rendering/scene.ts');
     const { viewport } = await import('/src/rendering/viewport.ts');
-    const { loadArt, envAssetKey, mantleTextures, textures } = await import(
-      '/src/rendering/assets.ts'
-    );
+    const { loadArt, envAssetKey, mantleTextures } = await import('/src/rendering/assets.ts');
+
+    async function waitUntil(predicate, label, timeoutMs = 8000) {
+      const start = performance.now();
+      while (performance.now() - start < timeoutMs) {
+        if (predicate()) return true;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      throw new Error(`Timed out waiting for: ${label}`);
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = 390;
@@ -287,94 +315,124 @@ async function verifyLayerIsolationAndFallbacks(page) {
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const view = viewport(390, 844, 1, 192, 256, 390);
 
+    async function canvasDigest() {
+      const hash = await crypto.subtle.digest('SHA-256', ctx.getImageData(0, 0, 390, 844).data);
+      return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+
     // 1. Crust startup must not request any Mantle asset
     const requested = [];
-    const artCrust = loadArt(() => {});
-    const origEnv = artCrust.environment.bind(artCrust);
-    artCrust.environment = (id, env = 'crust') => {
+    let currentLayer = 'crust';
+    const artMain = loadArt(() => {});
+    const origEnv = artMain.environment.bind(artMain);
+    artMain.environment = (id, env = 'crust') => {
       requested.push(`${env}:${id}`);
       return origEnv(id, env);
     };
-    const sceneCrust = createScene(ctx, artCrust, () => 'crust', false);
-    sceneCrust.resize(view);
+    const scene = createScene(ctx, artMain, () => currentLayer, false);
+    scene.resize(view);
     const crustRequestedMantle = requested.some((k) => k.startsWith('mantle:'));
 
-    // Wait for Crust assets to load & verify ready
-    await new Promise((r) => setTimeout(r, 400));
-    sceneCrust.prepare();
-    const crustReady = sceneCrust.draw(16, 0, false, false);
-    const crustHash1 = Array.from(
-      new Uint8Array(await crypto.subtle.digest('SHA-256', ctx.getImageData(0, 0, 390, 844).data)),
-      (b) => b.toString(16).padStart(2, '0'),
-    ).join('');
+    await waitUntil(() => {
+      scene.prepare();
+      return scene.draw(16, 0, false, false);
+    }, 'crust ready');
+    const crustHash = await canvasDigest();
 
-    // 2. Mantle with missing optional asset ('ember' failed) must still render ready
-    const artOptFail = loadArt(() => {});
-    artOptFail.failed.add(envAssetKey('mantle', 'ember'));
-    const sceneOpt = createScene(ctx, artOptFail, () => 'mantle', false);
+    // 2. P2 Reproduction: fail support-left.png on real HTTP request when advancing Crust -> Mantle
+    await window.__setMantleNetFaults({ supportLeft: true, ember: false });
+    currentLayer = 'mantle';
+    scene.prepare();
+    await waitUntil(
+      () => artMain.failed.has(envAssetKey('mantle', 'support-left')),
+      'support-left critical failure recorded',
+    );
+    scene.prepare();
+    const mantleReadyDuringCriticalFailure = scene.draw(16, 0, false, false);
+    const fallbackHash = await canvasDigest();
+    // Must drop stale Crust presentation to procedural fallback (different pixels from Crust)
+    const droppedCrustToFallback = fallbackHash !== crustHash;
+
+    // 3. Restore network availability & recover WITHOUT page reload
+    await window.__setMantleNetFaults({ supportLeft: false });
+    scene.recover();
+    scene.prepare();
+    await waitUntil(() => {
+      scene.prepare();
+      return scene.draw(16, 0, false, false);
+    }, 'mantle recovery after network restored');
+    const recoveredMantleHash = await canvasDigest();
+    const restoredMantleAfterRecovery =
+      recoveredMantleHash !== fallbackHash && recoveredMantleHash !== crustHash;
+
+    // 4. Fresh art loader must also succeed cleanly (no stale cached failure)
+    const artFresh = loadArt(() => {});
+    const sceneFresh = createScene(ctx, artFresh, () => 'mantle', false);
+    sceneFresh.resize(view);
+    await waitUntil(() => {
+      sceneFresh.prepare();
+      return sceneFresh.draw(16, 0, false, false);
+    }, 'fresh loader mantle ready');
+    const freshLoaderReady = true;
+
+    // 5. Optional asset failure (ember.png aborted) must still allow Mantle to render ready
+    // Use a fresh scene after clearing ember via route fault on a dedicated check
+    await window.__setMantleNetFaults({ ember: true });
+    const artOpt = loadArt(() => {});
+    artOpt.failed.add(envAssetKey('mantle', 'ember'));
+    const sceneOpt = createScene(ctx, artOpt, () => 'mantle', false);
     sceneOpt.resize(view);
-    for (const id of Object.keys(mantleTextures)) {
-      if (id !== 'ember') artOptFail.environment(id, 'mantle');
-    }
-    await new Promise((r) => setTimeout(r, 600));
-    sceneOpt.prepare();
-    const mantleReadyWithoutOptional = sceneOpt.draw(16, 0, false, false);
+    await waitUntil(() => {
+      sceneOpt.prepare();
+      return sceneOpt.draw(16, 0, false, false);
+    }, 'mantle ready with failed optional ember');
+    const mantleReadyWithoutOptional = true;
+    await window.__setMantleNetFaults({ ember: false });
 
-    // 3. Mantle with missing critical asset ('support-left' failed) must stay on fallback (not ready)
-    const artCritFail = loadArt(() => {});
-    const origCritEnv = artCritFail.environment.bind(artCritFail);
-    artCritFail.environment = (id, env = 'crust') => {
-      if (env === 'mantle' && id === 'support-left') {
-        artCritFail.failed.add(envAssetKey('mantle', 'support-left'));
-        return;
-      }
-      return origCritEnv(id, env);
-    };
-    const sceneCrit = createScene(ctx, artCritFail, () => 'mantle', false);
-    sceneCrit.resize(view);
-    await new Promise((r) => setTimeout(r, 600));
-    sceneCrit.prepare();
-    const mantleReadyWithoutCritical = sceneCrit.draw(16, 0, false, false);
-
-    // 4. Crust-to-Mantle transition & reduced-motion direct switch
-    let activeLayer = 'crust';
+    // 6. Crust-to-Mantle transition & reduced-motion direct switch
+    let transLayer = 'crust';
     const artTrans = loadArt(() => {});
-    const sceneTrans = createScene(ctx, artTrans, () => activeLayer, false);
+    const sceneTrans = createScene(ctx, artTrans, () => transLayer, false);
     sceneTrans.resize(view);
-    for (const id of Object.keys(textures)) artTrans.environment(id, 'crust');
-    await new Promise((r) => setTimeout(r, 500));
-    sceneTrans.prepare();
-    sceneTrans.draw(16, 1, false, false); // advance age > 0
+    await waitUntil(() => {
+      sceneTrans.prepare();
+      return sceneTrans.draw(16, 1, false, false);
+    }, 'transition start crust ready');
 
-    activeLayer = 'mantle';
-    sceneTrans.prepare();
-    for (const id of Object.keys(mantleTextures)) artTrans.environment(id, 'mantle');
-    await new Promise((r) => setTimeout(r, 500));
-    sceneTrans.prepare();
+    transLayer = 'mantle';
+    await waitUntil(() => {
+      sceneTrans.prepare();
+      return sceneTrans.draw(16, 1, false, false);
+    }, 'transition target mantle ready');
     const transitionActive = sceneTrans.hasEffects();
     sceneTrans.draw(200, 1, false, false);
     const transitionMidFrame = sceneTrans.hasEffects();
-    // Under reduced motion, transition finishes immediately
     sceneTrans.draw(16, 1, true, false);
     const transitionClearedReduced = !sceneTrans.hasEffects();
 
-    // 5. Mantle-to-Core procedural fallback
-    activeLayer = 'core';
+    // 7. Mantle-to-Core procedural fallback
+    transLayer = 'core';
     sceneTrans.prepare();
     const coreReady = sceneTrans.draw(16, 1, false, false);
 
     return {
       crustRequestedMantle,
-      crustReady,
-      crustHash1,
+      crustReady: true,
+      mantleReadyDuringCriticalFailure,
+      droppedCrustToFallback,
+      restoredMantleAfterRecovery,
+      freshLoaderReady,
       mantleReadyWithoutOptional,
-      mantleReadyWithoutCritical,
       transitionActive,
       transitionMidFrame,
       transitionClearedReduced,
       coreReady,
     };
   });
+
+  await page.unroute('**/assets/deeper/environments/mantle/ember.png');
+  await page.unroute('**/assets/deeper/environments/mantle/support-left.png');
+  return { ...result, supportLeftRequests };
 }
 
 async function seedReturningSave(page, depth, droneLevel = 0) {
@@ -667,20 +725,39 @@ async function main() {
     );
     assert.equal(grounding.restTipOpaque, true, 'Expected opaque drill tip at (192, 503)');
 
-    // 2. Layer Isolation, Optional/Critical Fallback, Transition & Core Fallback
+    // 2. Layer Isolation, Optional/Critical Fallback, Recovery & Transition
     const lifecycle = await verifyLayerIsolationAndFallbacks(page);
     console.log('Mantle Lifecycle Proof:', JSON.stringify(lifecycle));
     assert.equal(lifecycle.crustRequestedMantle, false, 'Crust startup must not request Mantle');
     assert.equal(lifecycle.crustReady, true, 'Crust must reach ready state');
     assert.equal(
+      lifecycle.mantleReadyDuringCriticalFailure,
+      false,
+      'Mantle must fall back when critical asset fails',
+    );
+    assert.equal(
+      lifecycle.droppedCrustToFallback,
+      true,
+      'Critical Mantle failure must drop stale Crust world to procedural fallback',
+    );
+    assert.equal(
+      lifecycle.restoredMantleAfterRecovery,
+      true,
+      'Registered Mantle must be restored after network recovery without page reload',
+    );
+    assert.equal(
+      lifecycle.freshLoaderReady,
+      true,
+      'Fresh art loader must succeed after prior failed decode eviction',
+    );
+    assert(
+      lifecycle.supportLeftRequests >= 2,
+      `Expected >= 2 real HTTP requests for support-left.png (fail + recovery), got ${lifecycle.supportLeftRequests}`,
+    );
+    assert.equal(
       lifecycle.mantleReadyWithoutOptional,
       true,
       'Mantle must still render when optional asset fails',
-    );
-    assert.equal(
-      lifecycle.mantleReadyWithoutCritical,
-      false,
-      'Mantle must fall back when critical asset fails',
     );
     assert.equal(lifecycle.transitionActive, true, 'Crust-to-Mantle transition must activate');
     assert.equal(lifecycle.transitionMidFrame, true, 'Transition must remain active mid-fade');

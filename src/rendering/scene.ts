@@ -93,6 +93,18 @@ function environmentReady(env: EnvironmentId, framing: Camera, art: Art, unlit: 
   return true;
 }
 
+function hasCriticalFailure(env: EnvironmentId, framing: Camera, art: Art, unlit: boolean): boolean {
+  if (!art.failed || art.failed.size === 0) return false;
+  const specs = environmentTextures[env];
+  for (const p of framing.placements) {
+    const spec = specs[p.asset];
+    if (unlit && (spec.effects || (env === 'mantle' && p.asset === 'track-shadow'))) continue;
+    const isCritical = env === 'crust' ? true : Boolean(spec.critical);
+    if (isCritical && art.failed.has(envAssetKey(env, p.asset))) return true;
+  }
+  return false;
+}
+
 function countLoadedAssets(env: EnvironmentId, framing: Camera, art: Art): number {
   let count = 0;
   const seen = new Set<string>();
@@ -114,6 +126,7 @@ export function createScene(
   let framing: Camera;
   let world: EnvironmentSurface | undefined;
   let activeLayer: LayerId | undefined;
+  let lastTargetLayer: LayerId | undefined;
   let activeLoadedCount = 0;
   let outgoing: EnvironmentSurface | undefined;
   let transitionStart = -Infinity;
@@ -210,8 +223,20 @@ export function createScene(
       : crust(envCamera, view, art, unlit);
   }
 
+  function recover() {
+    const target = resolveLayerId(layerSelector);
+    if (target === 'crust' || target === 'mantle') {
+      if (art.retryEnvironment?.(target)) {
+        requestedEnvs.delete(target);
+      }
+    }
+  }
+
   function prepare() {
     const target = resolveLayerId(layerSelector);
+    const enteredTarget = lastTargetLayer !== undefined && lastTargetLayer !== target;
+    lastTargetLayer = target;
+
     if (target === 'core') {
       world = undefined;
       outgoing = undefined;
@@ -220,6 +245,10 @@ export function createScene(
       activeLoadedCount = 0;
       if (!scenery) scenery = cavern(view);
       return;
+    }
+
+    if (enteredTarget && art.retryEnvironment?.(target)) {
+      requestedEnvs.delete(target);
     }
 
     const targetCamera = camera(view.width, view.height, target);
@@ -244,6 +273,16 @@ export function createScene(
         outgoing = undefined;
         transitionStart = -Infinity;
       }
+    } else if (!ready && hasCriticalFailure(target, targetCamera, art, unlit)) {
+      // Critical failure for the target layer must drop any stale previous-layer world
+      // and fall back cleanly to the procedural cavern until recovery succeeds.
+      world = undefined;
+      outgoing = undefined;
+      transitionStart = -Infinity;
+      activeLayer = undefined;
+      activeLoadedCount = 0;
+      bit = makeBit(output);
+      if (!scenery) scenery = cavern(view);
     } else if (!world && !scenery) {
       scenery = cavern(view);
     }
@@ -251,6 +290,7 @@ export function createScene(
 
   return {
     prepare,
+    recover,
     activity(recent: ActivityEvent[]) {
       names = ledgeNames(names, recent);
     },
@@ -264,6 +304,7 @@ export function createScene(
       scenery = undefined;
       requestedEnvs.clear();
       const target = resolveLayerId(layerSelector);
+      if (target === 'crust' || target === 'mantle') art.retryEnvironment?.(target);
       framing = camera(view.width, view.height, target === 'mantle' ? 'mantle' : 'crust');
 
       art.miners(32);
