@@ -271,3 +271,169 @@ it.each([
     profile: { ...profile, countryCode: null },
   });
 });
+
+function delayedProfile() {
+  const response = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const done = state().loadProfile(auth, async () => {
+    started.resolve();
+    return response.promise;
+  });
+  return { started: started.promise, release: response.resolve, done };
+}
+
+const snapshot = (totalMeters: number) =>
+  Response.json({ exists: true, profile: { ...profile, totalMeters } });
+
+async function settleRetry(alreadyApplied = false) {
+  const sent: unknown[] = [];
+  await state().syncContributions(auth, {
+    storage,
+    fetchImpl: async (_url, init) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({
+        ok: true,
+        alreadyApplied,
+        submissionId: 'retry',
+        acceptedRawPower: 2,
+        acceptedDeltaMeters: 2,
+        world: { total_depth_meters: 900 },
+        player: { ...profile, totalMeters: 767 },
+      });
+    },
+  });
+  expect(sent).toEqual([{ submissionId: 'retry', rawPower: 2 }]);
+  expect(state()).toMatchObject({
+    profile: { totalMeters: 767 },
+    totalContributedMeters: 767,
+    pendingRawPower: 0,
+    unresolvedSubmission: null,
+  });
+}
+
+function pendingRetry() {
+  store.setState({
+    totalContributedMeters: 765,
+    pendingRawPower: 2,
+    unresolvedSubmission: {
+      submissionId: 'retry',
+      playerUid: 'old',
+      amount: 2,
+      kind: 'rawPower',
+      createdAt: 999,
+    },
+  });
+}
+
+it.each(['success', 'replay', 'missing', 'failure'])(
+  'keeps both confirmed totals after a delayed profile read during same-UID linking (%s)',
+  async (scenario) => {
+    pendingRetry();
+    const read = delayedProfile();
+    await read.started;
+    state().setPlayerUid('old');
+    await settleRetry(scenario === 'replay');
+    read.release(
+      scenario === 'failure'
+        ? new Response(null, { status: 503 })
+        : scenario === 'missing'
+          ? Response.json({ exists: false, profile: null })
+          : snapshot(765),
+    );
+    await read.done;
+    expect(state()).toMatchObject({
+      profile: { totalMeters: 767 },
+      totalContributedMeters: 767,
+      profileLoading: false,
+      profileLoaded: true,
+      profileError: null,
+    });
+    // A later uncontested server correction can lower the total.
+    await state().loadProfile(auth, async () => snapshot(764));
+    expect(state()).toMatchObject({ profile: { totalMeters: 764 }, totalContributedMeters: 764 });
+  },
+);
+
+it.each(['transfer', 'restore', 'switch'])(
+  'isolates out-of-order reads across %s and hydrates the new owner once',
+  async (change) => {
+    const read = delayedProfile();
+    await read.started;
+    if (change === 'transfer') state().setSecondaryTab(true);
+    else state().retireIdentity();
+    const switched = change === 'switch';
+    activate(switched ? 'new' : 'old');
+    const fresh = vi.fn(async () => snapshot(12));
+    await state().loadProfile(switched ? other : auth, fresh);
+    expect(fresh).toHaveBeenCalledOnce();
+    read.release(snapshot(765));
+    await read.done;
+    expect(state()).toMatchObject({
+      profileUid: switched ? 'new' : 'old',
+      profile: { totalMeters: 12 },
+      totalContributedMeters: 12,
+      profileLoading: false,
+    });
+  },
+);
+
+it.each(['country', 'reroll'])(
+  'retains a concurrent %s edit without rolling back meters',
+  async (edit) => {
+    pendingRetry();
+    const response = Promise.withResolvers<Response>();
+    const fetchImpl = vi.fn(() => response.promise);
+    const done =
+      edit === 'country'
+        ? state().updateCountry(auth, 'CA', fetchImpl)
+        : state().rerollCallsign(auth, fetchImpl);
+    await Promise.resolve();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await settleRetry();
+    const metadata =
+      edit === 'country'
+        ? { countryCode: 'CA' }
+        : { displayName: 'QuartzMiner-43', rerollCooldownSeconds: 60 };
+    response.resolve(
+      Response.json({ ok: true, profile: { ...profile, ...metadata, totalMeters: 765 } }),
+    );
+    await done;
+    expect(state()).toMatchObject({
+      profile: { ...metadata, totalMeters: 767 },
+      totalContributedMeters: 767,
+      profileLoading: false,
+    });
+  },
+);
+
+it('keeps a confirmed country edit when a delayed contribution carries the old flag', async () => {
+  pendingRetry();
+  const response = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const sync = state().syncContributions(auth, {
+    storage,
+    fetchImpl: async () => {
+      started.resolve();
+      return response.promise;
+    },
+  });
+  await started.promise;
+  await state().updateCountry(auth, 'CA', async () =>
+    Response.json({ ok: true, profile: { ...profile, countryCode: 'CA', totalMeters: 765 } }),
+  );
+  response.resolve(
+    Response.json({
+      ok: true,
+      submissionId: 'retry',
+      acceptedRawPower: 2,
+      acceptedDeltaMeters: 2,
+      world: { total_depth_meters: 900 },
+      player: { ...profile, totalMeters: 767 },
+    }),
+  );
+  await sync;
+  expect(state()).toMatchObject({
+    profile: { countryCode: 'CA', totalMeters: 767 },
+    totalContributedMeters: 767,
+  });
+});
