@@ -77,7 +77,7 @@ test('terminal surplus debits once, no stale world writes', () => {
   assert.equal(b.miners.get('a')?.score, 1);
   assert.equal(b.miners.get('a')?.participation.lifetime, 4096);
   assert.throws(() => b.settle('a', { ...x, id: 'late' }, 5000), /closed/);
-  b.generation++;
+  b.rollover(10000);
   assert.equal(b.settle('a', x, 10000), r);
   assert.throws(() => b.settle('a', { ...x, id: 'late' }, 10000), /archive/);
 });
@@ -148,4 +148,98 @@ test('two devices serialize against one allowance even with different IDs', () =
   assert.equal(r.applied + s.applied, 4096);
   assert.equal(s.deferred, 1904);
   assert.equal(b.miners.get('a')!.participation.visits, 1);
+});
+
+const day = 86400000;
+const initial = { ...x, amount: 12000 };
+test('world age never funds a fresh UID, even on another device or replay', () => {
+  const b = new Book();
+  const r = b.settle('a', initial, day);
+  assert.deepEqual([r.applied, r.deferred], [4096, 7904]);
+  const second = { ...initial, id: 'second' };
+  const z = b.settle('a', second, day + 1, { createdMs: 1 });
+  assert.deepEqual([z.applied, z.deferred], [0, 12000]);
+  assert.equal(b.settle('a', initial, day * 2), r);
+  assert.equal(b.settle('a', second, day * 2), z);
+  const a = b.miners.get('a')!;
+  assert.deepEqual([a.credit.life, a.lastPositiveMs, a.credit.at], [4096, day, day / 1000]);
+  assert.equal(a.participation.visits, 1);
+  assert.equal(b.depth, r.delta);
+});
+
+test('earliest trusted observation funds only eligible seconds after the opening', () => {
+  const now = day + 31000;
+  const applied = (opened: number, createdMs?: number, verifiedAuthMs?: number) =>
+    new Book(opened).settle('a', initial, now, { createdMs, verifiedAuthMs }).applied;
+  assert.equal(applied(0, 1), 11296);
+  assert.equal(applied(0, undefined, 1), 11296);
+  assert.equal(applied(0, undefined, 0), 4096);
+  assert.equal(applied(0, now - 30999), 4096);
+  assert.equal(applied(day, 1, now), 4097);
+  assert.equal(applied(day, now, 1), 4097);
+  assert.equal(applied(day, undefined, undefined), 4096);
+});
+
+test('bad clocks and future history fail before any initial debit', () => {
+  const b = new Book(day);
+  for (const t of [day + 1, -1, NaN, Infinity, day - 0.5]) {
+    assert.throws(() => b.settle('a', x, day, { createdMs: t }));
+    assert.throws(() => b.settle('a', x, day, { verifiedAuthMs: t }));
+  }
+  for (const t of [day - 1, day + 0.5, NaN, Number.MAX_SAFE_INTEGER + 1])
+    assert.throws(() => b.settle('a', x, t));
+  assert.deepEqual([b.miners.size, b.receipts.size, b.depth, b.lastQuote], [0, 0, 0n, null]);
+});
+
+test('terminal surplus, receipt lookup and lifetime survive isolated generation turnover', () => {
+  const b = new Book();
+  b.settle('b', { ...x, id: 'other', owner: 'b', amount: 1 }, day);
+  b.depth = center - 1n;
+  const r = b.settle('a', initial, day);
+  assert.deepEqual([r.applied, r.surplus, r.deferred, b.peak], [1, 4095, 7904, 2n]);
+  b.rollover(day + 1);
+  assert.equal(b.settle('a', initial, day + 1000), r);
+  assert.deepEqual([b.miners.size, b.depth, b.anchored, b.lastQuote], [0, 0n, day + 1, null]);
+  const next = { ...initial, generation: 3, id: 'new' };
+  const s = b.settle('a', next, day + 31001, { createdMs: 1 });
+  assert.deepEqual([s.applied, s.deferred, b.peak, b.lastQuote], [4097, 7903, 1n, { members: 1, scale: Q }]);
+  assert.equal(b.miners.get('a')!.participation.lifetime, 8193);
+  assert.equal(b.miners.get('a')!.score, 4097);
+});
+
+test('integer membership window prices actual ticks on both sides of expiry', () => {
+  for (const start of [2002, 2007, 8101, 8117]) {
+    assert.notEqual(start / 1000 * 1000, start);
+    for (const gap of [0, day - 1, day, day + 1]) {
+      const b = new Book();
+      const a = b.settle('a', { ...x, amount: 1 }, start);
+      const r = b.settle('b', { ...x, owner: 'b', id: 'b', amount: 1 }, start + gap);
+      const live = gap < day;
+      const members = live ? 2 : 1;
+      const scale = BigInt(members) * Q;
+      assert.deepEqual(b.lastQuote, { members, scale });
+      assert.deepEqual([b.peak, b.anchored], [BigInt(members), start + gap]);
+      assert.equal(price(a.delta, scale), live ? 5n : 2n);
+      assert.equal(r.delta, live ? 107374182n : 268435456n);
+      assert.equal(b.depth, 268435456n + r.delta);
+    }
+  }
+});
+
+test('same UID renews once, replay leaves decaying peak and expired membership alone', () => {
+  const b = new Book();
+  const first = { ...x, amount: 1 };
+  const r = b.settle('a', first, 2007);
+  b.settle('a', { ...first, id: 'other-device' }, 2008);
+  assert.deepEqual(b.lastQuote, { members: 1, scale: Q });
+  b.settle('b', { ...first, owner: 'b', id: 'b' }, 2008);
+  assert.equal(b.settle('a', first, day + 2007), r);
+  const start = b.depth;
+  const next = b.settle('b', { ...first, owner: 'b', id: 'next' }, day + 2008);
+  const scale = population(2n, BigInt(day), 1n);
+  assert.ok(scale > Q && scale < 2n * Q);
+  assert.deepEqual(b.lastQuote, { members: 1, scale });
+  assert.deepEqual([b.peak, b.anchored, b.miners.get('a')!.lastPositiveMs], [2n, 2008, 2008]);
+  assert.equal(price(start, scale), 3n);
+  assert.equal(next.delta, 178956971n);
 });

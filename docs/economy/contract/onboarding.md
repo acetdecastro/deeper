@@ -2,7 +2,7 @@
 
 ## One recommendation
 
-Offer a clearly priced **15 Ore first Auto-Rig**, paid deliberately in the Workshop. Show “First Auto-Rig · 15 Ore · Next level 232 Ore” before purchase. Keep it available without a deadline. Do not auto-buy, grant Ore, substitute a lower growth curve, or change other costs. Approval is required. The opportunity belongs to level zero of each fresh kit. A global once-per-account subsidy would require synchronized equipment authority and is not the model tested.
+Offer a clearly priced **15 Ore first Auto-Rig**, paid deliberately in the Workshop. Show “First Auto-Rig · 15 Ore · Next level 232 Ore” before purchase. Keep it available without a deadline. Do not auto-buy, grant Ore, substitute a lower growth curve, or change other costs. This is the preferred v1.0 playtest configuration. Confirm first-purchase acceptance with human players before unrestricted launch. The opportunity belongs to level zero of each fresh kit. A global once-per-account subsidy would require synchronized equipment authority and is not the model tested.
 
 A reproduced the 200-Ore medians. B at 75 substantially helps casual players, but **0/30 passive players** owned a rig before the first exit. That result justified C, the only additional alternative. Fifteen is an earned opening purchase reachable with 15 initial accepted manual actions at level zero. It leaves 13/30 short passive visitors without first-return earnings. It also makes automation available before Drill, well before the earlier 2–5 minute goal. Test whether that trade is enjoyable and whether players understand that the second level is much more expensive.
 

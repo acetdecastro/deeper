@@ -63,5 +63,31 @@ export function vectors() {
       [BigInt(v.applied), BigInt(v.deferred), BigInt(book.miners.get('a')!.score), book.depth],
     );
   }
+  const day = 86400000;
+  const request = { owner: 'a', generation: 2, id: 'a', amount: 12000 };
+  // -1 encodes absent trusted evidence in parity inputs only.
+  for (const [opened, now, created, auth] of [
+    [0, day, -1, -1], [0, day, -1, 0], [0, day, 2007, -1],
+    [0, day, day - 30000, day - 31000], [0, day, day - 31000, day - 30000],
+    [day, day + 30500, 1, 2], [day, day + 31000, -1, 1],
+    [2007, 33007, 2007, -1], [0, day, -1, day - 30999],
+  ]) {
+    const b = new Book(opened);
+    const r = b.settle('a', request, now, {
+      createdMs: created < 0 ? undefined : created,
+      verifiedAuthMs: auth < 0 ? undefined : auth,
+    });
+    add('initial', [opened, now, created, auth, request.amount].map(BigInt),
+      [BigInt(r.applied), BigInt(r.deferred), r.delta]);
+  }
+  for (const start of [2002, 2007, 8101, 8117])
+    for (const gap of [0, day - 1, day, day + 1]) {
+      const b = new Book();
+      b.settle('a', { ...request, amount: 1 }, start);
+      const r = b.settle('b', { ...request, id: 'b', owner: 'b', amount: 1 }, start + gap);
+      add('expiry', [BigInt(start), BigInt(start + gap)], [
+        BigInt(b.lastQuote!.members), b.lastQuote!.scale, b.peak, BigInt(b.anchored), r.delta, b.depth,
+      ]);
+    }
   return rows;
 }

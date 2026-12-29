@@ -11,6 +11,19 @@ BEGIN
  FOR v IN SELECT * FROM (VALUES /*ROWS*/) AS v(ord,op,args,expected) ORDER BY ord LOOP
  x:=v.args;
  CASE v.op
+ WHEN 'initial' THEN
+ -- opened, now, creation, auth, offer. PostgreSQL LEAST ignores NULL.
+ n:=x[2]-greatest(x[1],least(x[2],nullif(x[3],-1),case when x[4]>0 then x[4] end));
+ take:=least(x[5],4096+least(7200,greatest(0,div(n,1000)-30)));
+ got:=ARRAY[take,x[5]-take,take*div(u,2)];
+ WHEN 'expiry' THEN
+ -- Positive B follows A. With prior peak one the observation always wins.
+ SELECT count(*) INTO n FROM (VALUES (x[1]),(x[2])) AS members(ms)
+ WHERE ms>x[2]-86400000 AND ms<=x[2];
+ z:=div(u,2);
+ p:=div(35*n*(7*a-5*z)+50*a,100*a);
+ unit:=div(u+div(p,2),p);
+ got:=ARRAY[n,n*q,n,x[2],unit,z+unit];
  WHEN 'replay' THEN
  j:=x[1]::integer;
  IF prior[j] IS NULL THEN

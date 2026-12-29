@@ -31,15 +31,49 @@ export class Participation {
     return target && this.lifetime >= target[0] && this.visits >= target[1] ? ++this.tier : 0;
   }
 }
+// Supplied by the server outside the request, in integer milliseconds.
+type History = { createdMs?: number; verifiedAuthMs?: number };
+function timestamp(t: number) {
+  if (!Number.isSafeInteger(t) || t < 0) throw Error('invalid timestamp');
+  return t;
+}
+function firstObservation(history: History, opened: number, now: number) {
+  let first = now;
+  for (const at of [history.createdMs, history.verifiedAuthMs === 0 ? undefined : history.verifiedAuthMs]) {
+    if (at === undefined) continue;
+    if (timestamp(at) > now) throw Error('future history');
+    first = Math.min(first, at);
+  }
+  return Math.max(first, opened);
+}
 export class Book {
-  generation = 2;
+  private epoch = 2;
+  get generation() { return this.epoch; }
+  private opened = 0;
+  constructor(openedMs = 0) {
+    this.opened = this.clock = this.anchored = timestamp(openedMs);
+  }
   depth = 0n;
   peak = 1n;
   anchored = 0;
   clock = 0;
+  lastQuote: { members: number; scale: bigint } | null = null;
   receipts = new Map<string, Receipt>();
-  miners = new Map<string, { credit: Credit; participation: Participation; score: number }>();
-  settle(uid: string, x: Request, now: number) {
+  private lifetime = new Map<string, Participation>();
+  miners = new Map<string, {
+    credit: Credit; participation: Participation; score: number; lastPositiveMs: number;
+  }>();
+  // Explicit fixture transition. Preserve receipt lookup and lifetime recognition.
+  rollover(openedMs: number) {
+    if (this.depth !== center || timestamp(openedMs) < this.clock) throw Error('invalid opening');
+    this.epoch++;
+    this.opened = this.clock = this.anchored = openedMs;
+    this.depth = 0n;
+    this.peak = 1n;
+    this.miners.clear();
+    this.lastQuote = null;
+  }
+  settle(uid: string, x: Request, now: number, history: History = {}) {
     if (
       !uid ||
       x.owner !== uid ||
@@ -58,14 +92,22 @@ export class Book {
     }
     if (x.generation !== this.generation) throw Error('archive only');
     if (this.depth === center) throw Error('closed');
+    if (timestamp(now) < this.opened) throw Error('before opening');
     const t = Math.max(this.clock, now);
-    const miner = this.miners.get(uid) ?? {
-      credit: { life: 0, manual: 0, drone: 0, at: null, born: 0 },
+    const existing = this.miners.get(uid);
+    const first = existing ? t : firstObservation(history, this.opened, t);
+    const miner = existing ?? {
+      credit: { life: 0, manual: 0, drone: 0, at: null, born: first / 1000 },
       score: 0,
-      participation: new Participation(),
+      participation: this.lifetime.get(uid) ?? new Participation(),
+      lastPositiveMs: t,
     };
     const c = miner.credit;
-    const { manual, drone } = allowance(c, t / 1000);
+    // Subtract in ms before converting to seconds. Normalize the initial
+    // allowance interval to avoid losing a unit at exact second boundaries.
+    const { manual, drone } = existing
+      ? allowance(c, t / 1000)
+      : allowance({ ...c, born: 0 }, (t - first) / 1000);
     const allowed = Math.min(x.amount, Math.floor(manual + drone));
     let applied = 0,
       surplus = 0,
@@ -75,9 +117,10 @@ export class Book {
       const n =
         1 +
         [...this.miners].filter(
-          ([key, m]) => key !== uid && m.credit.at !== null && m.credit.at * 1000 > t - 86400000,
+          ([key, m]) => key !== uid && m.lastPositiveMs > t - 86400000,
         ).length;
       const scale = population(this.peak, BigInt(t - this.anchored), BigInt(n));
+      this.lastQuote = { members: n, scale };
       const count = BigInt(Math.min(50000, n));
       if (scale === count * Q) {
         this.peak = count;
@@ -95,6 +138,8 @@ export class Book {
       c.life += allowed;
       miner.score += applied;
       tier = miner.participation.positive(t, allowed);
+      miner.lastPositiveMs = t;
+      this.lifetime.set(uid, miner.participation);
       this.miners.set(uid, miner);
     }
     const receipt = Object.freeze({
