@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
+import { expeditionRoutes } from './expedition.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { localPostgrest, verifyBearerToken } from './auth.js';
@@ -103,6 +104,10 @@ function checkDigRateLimit(
     }
   }
   return { allowed: true, retryAfterSeconds: 0 };
+}
+
+if (process.env.DEEPER_ECONOMY_V1 === 'true') {
+  app.route('/api/v1', expeditionRoutes(checkDigRateLimit, MAX_DIG_RAW_POWER));
 }
 
 app.get('/api/health', (c) => c.json({ ok: true }));
@@ -208,6 +213,9 @@ app.post('/api/dig', async (c) => {
       player: result.player,
     });
   } catch (err) {
+    if (err instanceof SqlConnectError && err.body.includes('P0005')) {
+      return c.json({ error: 'Refresh DEEPER and preserve your save.', code: 'REFRESH_REQUIRED' }, 409);
+    }
     if (err instanceof LegacyPathDisabledError) {
       return c.json(
         {
@@ -344,6 +352,9 @@ app.post('/api/profile', async (c) => {
     );
     return c.json({ ok: true, profile });
   } catch (err) {
+    if (err instanceof SqlConnectError && err.body.includes('P0005')) {
+      return c.json({ error: 'Refresh DEEPER and preserve your save.', code: 'REFRESH_REQUIRED' }, 409);
+    }
     if (err instanceof RerollCooldownError) {
       c.header('Retry-After', String(err.retryAfterSeconds));
       return c.json(

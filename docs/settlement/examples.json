@@ -1,0 +1,286 @@
+{
+  "requests": {
+    "dig": {
+      "contractVersion": 1,
+      "worldGeneration": 2,
+      "submissionId": "example",
+      "rawPower": 12000
+    },
+    "country": {
+      "contractVersion": 1,
+      "worldGeneration": 2,
+      "action": "set_country",
+      "countryCode": "PH"
+    },
+    "callsign": {
+      "contractVersion": 1,
+      "worldGeneration": 2,
+      "action": "reroll"
+    }
+  },
+  "responses": {
+    "world": {
+      "world": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "id": "earth",
+        "phase": "open",
+        "worldRevision": "1",
+        "depthTicks": "1099511627776",
+        "total_depth_meters": 2048,
+        "updated_at": "2026-12-30T00:00:00+00:00"
+      }
+    },
+    "profile": {
+      "world": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "id": "earth",
+        "phase": "open",
+        "worldRevision": "1",
+        "depthTicks": "1099511627776",
+        "total_depth_meters": 2048,
+        "updated_at": "2026-12-30T00:00:00+00:00"
+      },
+      "profile": {
+        "publicPlayerId": "00000000-0000-4000-8000-000000000001",
+        "displayName": "ExampleMiner",
+        "countryCode": null,
+        "accountRevision": "1",
+        "historicalMeters": "0",
+        "expeditionDigPower": "4096",
+        "lifetimeDigPower": "4096",
+        "positiveSessions": "1",
+        "rerollCooldownSeconds": 0
+      },
+      "budget": {
+        "manual": 0,
+        "rig": 0,
+        "verified": "4096",
+        "revision": "1",
+        "creditAt": "2026-12-30T00:00:00+00:00"
+      }
+    },
+    "dig": {
+      "world": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "id": "earth",
+        "phase": "open",
+        "worldRevision": "1",
+        "depthTicks": "1099511627776",
+        "total_depth_meters": 2048,
+        "updated_at": "2026-12-30T00:00:00+00:00"
+      },
+      "profile": {
+        "publicPlayerId": "00000000-0000-4000-8000-000000000001",
+        "displayName": "ExampleMiner",
+        "countryCode": null,
+        "accountRevision": "1",
+        "historicalMeters": "0",
+        "expeditionDigPower": "4096",
+        "lifetimeDigPower": "4096",
+        "positiveSessions": "1",
+        "rerollCooldownSeconds": 0
+      },
+      "budget": {
+        "manual": 0,
+        "rig": 0,
+        "verified": "4096",
+        "revision": "1",
+        "creditAt": "2026-12-30T00:00:00+00:00"
+      },
+      "receipt": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "submissionId": "example",
+        "kind": "raw",
+        "requestedRawPower": 12000,
+        "appliedRawPower": 4096,
+        "surplusRawPower": 0,
+        "deferredRawPower": 7904,
+        "verifiedRawPower": 4096,
+        "claimId": "00000000-0000-4000-8000-000000000002",
+        "eventId": "00000000-0000-4000-8000-000000000003",
+        "deltaTicks": "1099511627776",
+        "settledMs": "1798588800000",
+        "receiptRevision": "1"
+      },
+      "alreadyApplied": false
+    },
+    "replay": {
+      "world": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "id": "earth",
+        "phase": "open",
+        "worldRevision": "1",
+        "depthTicks": "1099511627776",
+        "total_depth_meters": 2048,
+        "updated_at": "2026-12-30T00:00:00+00:00"
+      },
+      "profile": {
+        "publicPlayerId": "00000000-0000-4000-8000-000000000001",
+        "displayName": "ExampleMiner",
+        "countryCode": null,
+        "accountRevision": "1",
+        "historicalMeters": "0",
+        "expeditionDigPower": "4096",
+        "lifetimeDigPower": "4096",
+        "positiveSessions": "1",
+        "rerollCooldownSeconds": 0
+      },
+      "budget": {
+        "manual": 0,
+        "rig": 0,
+        "verified": "4096",
+        "revision": "1",
+        "creditAt": "2026-12-30T00:00:00+00:00"
+      },
+      "receipt": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "submissionId": "example",
+        "kind": "raw",
+        "requestedRawPower": 12000,
+        "appliedRawPower": 4096,
+        "surplusRawPower": 0,
+        "deferredRawPower": 7904,
+        "verifiedRawPower": 4096,
+        "claimId": "00000000-0000-4000-8000-000000000002",
+        "eventId": "00000000-0000-4000-8000-000000000003",
+        "deltaTicks": "1099511627776",
+        "settledMs": "1798588800000",
+        "receiptRevision": "1"
+      },
+      "alreadyApplied": true
+    },
+    "receipts": {
+      "world": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "id": "earth",
+        "phase": "open",
+        "worldRevision": "1",
+        "depthTicks": "1099511627776",
+        "total_depth_meters": 2048,
+        "updated_at": "2026-12-30T00:00:00+00:00"
+      },
+      "profile": {
+        "publicPlayerId": "00000000-0000-4000-8000-000000000001",
+        "displayName": "ExampleMiner",
+        "countryCode": null,
+        "accountRevision": "1",
+        "historicalMeters": "0",
+        "expeditionDigPower": "4096",
+        "lifetimeDigPower": "4096",
+        "positiveSessions": "1",
+        "rerollCooldownSeconds": 0
+      },
+      "budget": {
+        "manual": 0,
+        "rig": 0,
+        "verified": "4096",
+        "revision": "1",
+        "creditAt": "2026-12-30T00:00:00+00:00"
+      },
+      "receipt": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "submissionId": "example",
+        "kind": "raw",
+        "requestedRawPower": 12000,
+        "appliedRawPower": 4096,
+        "surplusRawPower": 0,
+        "deferredRawPower": 7904,
+        "verifiedRawPower": 4096,
+        "claimId": "00000000-0000-4000-8000-000000000002",
+        "eventId": "00000000-0000-4000-8000-000000000003",
+        "deltaTicks": "1099511627776",
+        "settledMs": "1798588800000",
+        "receiptRevision": "1"
+      },
+      "receiptPhase": "open"
+    },
+    "history": {
+      "world": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "id": "earth",
+        "phase": "open",
+        "worldRevision": "1",
+        "depthTicks": "1099511627776",
+        "total_depth_meters": 2048,
+        "updated_at": "2026-12-30T00:00:00+00:00"
+      },
+      "profile": {
+        "publicPlayerId": "00000000-0000-4000-8000-000000000001",
+        "displayName": "ExampleMiner",
+        "countryCode": null,
+        "accountRevision": "1",
+        "historicalMeters": "0",
+        "expeditionDigPower": "4096",
+        "lifetimeDigPower": "4096",
+        "positiveSessions": "1",
+        "rerollCooldownSeconds": 0
+      },
+      "budget": {
+        "manual": 0,
+        "rig": 0,
+        "verified": "4096",
+        "revision": "1",
+        "creditAt": "2026-12-30T00:00:00+00:00"
+      },
+      "receipts": [
+        {
+          "contractVersion": 1,
+          "worldGeneration": 2,
+          "submissionId": "example",
+          "kind": "raw",
+          "requestedRawPower": 12000,
+          "appliedRawPower": 4096,
+          "surplusRawPower": 0,
+          "deferredRawPower": 7904,
+          "verifiedRawPower": 4096,
+          "claimId": "00000000-0000-4000-8000-000000000002",
+          "eventId": "00000000-0000-4000-8000-000000000003",
+          "deltaTicks": "1099511627776",
+          "settledMs": "1798588800000",
+          "receiptRevision": "1"
+        }
+      ]
+    },
+    "community": {
+      "world": {
+        "contractVersion": 1,
+        "worldGeneration": 2,
+        "id": "earth",
+        "phase": "open",
+        "worldRevision": "1",
+        "depthTicks": "1099511627776",
+        "total_depth_meters": 2048,
+        "updated_at": "2026-12-30T00:00:00+00:00"
+      },
+      "totalUniqueDiggers": "1",
+      "leaderboard": [
+        {
+          "publicPlayerId": "00000000-0000-4000-8000-000000000001",
+          "displayName": "ExampleMiner",
+          "countryCode": null,
+          "rank": "1",
+          "expeditionDigPower": "4096"
+        }
+      ],
+      "recentActivity": [
+        {
+          "publicPlayerId": "00000000-0000-4000-8000-000000000001",
+          "displayName": "ExampleMiner",
+          "countryCode": null,
+          "eventId": "00000000-0000-4000-8000-000000000003",
+          "appliedDigPower": 4096,
+          "settledMs": "1798588800000"
+        }
+      ]
+    }
+  }
+}

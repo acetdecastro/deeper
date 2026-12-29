@@ -478,3 +478,12 @@ export async function fetchRecentActivity(): Promise<PublicActivityEvent[]> {
     createdAt: r.created_at,
   }));
 }
+
+export async function expeditionRpc(
+  name: 'settle_v1' | 'edit_v1' | 'read_v1',
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const res = await postgrestFetch('rpc/' + name, { method: 'POST', body: JSON.stringify(args) });
+  if (!res.ok) throw new SqlConnectError('Expedition RPC failed', res.status, await res.text());
+  return res.json();
+}
