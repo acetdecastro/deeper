@@ -8,9 +8,16 @@ interface DigButtonProps {
   effectiveMetersPerTap: number;
   disabled: boolean;
   onDig: () => void;
+  onHold: (held: boolean) => void;
 }
 
-export function DigButton({ orePerTap, effectiveMetersPerTap, disabled, onDig }: DigButtonProps) {
+export function DigButton({
+  orePerTap,
+  effectiveMetersPerTap,
+  disabled,
+  onDig,
+  onHold,
+}: DigButtonProps) {
   const [pose, setPose] = useState('');
   const hold = useMemo(() => {
     const controller = createDigHold(onDig);
@@ -19,16 +26,18 @@ export function DigButton({ orePerTap, effectiveMetersPerTap, disabled, onDig }:
       ...controller,
       start(input: string | number) {
         if (!controller.start(input)) return;
+        onHold(true);
         setPose('pressed');
         timer = setTimeout(() => setPose('holding'), 200);
       },
       stop(input?: string | number) {
         if (!controller.stop(input)) return;
+        onHold(false);
         clearTimeout(timer);
         setPose('');
       },
     };
-  }, [onDig]);
+  }, [onDig, onHold]);
   useLayoutEffect(() => {
     const cancel = () => hold.stop();
     const visibility = () => {

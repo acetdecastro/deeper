@@ -1,3 +1,4 @@
+import { Guide, type GuideActions } from './tutorial/Guide';
 import { SaveWarning, TabNotice } from './components/TabNotice';
 import type { Renderer } from './components/GameCanvas';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -35,9 +36,11 @@ const desktopQuery = '(min-width: 1180px) and (min-height: 650px)';
 const viewPreference = 'deeper:ui:cinematic';
 
 export default function App({
+  fresh = false,
   entering = false,
   intent,
 }: {
+  fresh?: boolean;
   entering?: boolean;
   intent?: RestoreIntent;
 }) {
@@ -130,6 +133,15 @@ export default function App({
   const communityError = useGameStore((s) => s.communityError);
 
   const dig = useGameStore((s) => s.dig);
+  const guide = useRef<GuideActions>(null);
+  const priorIdentity = useRef(false);
+  // Changing onDig tears down DigButton's pointer and keyboard hold.
+  const manualDig = useCallback(() => {
+    const earned = dig();
+    if (earned > 0) guide.current?.act('dug');
+    return earned;
+  }, [dig]);
+  const onHold = useCallback((held: boolean) => guide.current?.hold(held), []);
   const purchaseUpgrade = useGameStore((s) => s.purchaseUpgrade);
   const dismissOfflineSummary = useGameStore((s) => s.dismissOfflineSummary);
   const syncContributions = useGameStore((s) => s.syncContributions);
@@ -156,6 +168,9 @@ export default function App({
         if (auth.currentUser) useGameStore.getState().setPlayerUid(auth.currentUser.uid);
         if (!firstLoad) return;
         firstLoad = false;
+        // A provider or anonymous session restored before guest creation may
+        // already have a profile even when local progression is absent.
+        priorIdentity.current = !!auth.currentUser;
         const loaded = useGameStore.getState();
         const initial = launchDepth();
         if (initial) loaded.updateGlobalDepth(initial.total_depth_meters, initial.updated_at);
@@ -552,7 +567,8 @@ export default function App({
           totalContributedMeters={totalContributedMeters}
           stats={stats}
           recentActivity={recentActivity}
-          onDig={dig}
+          onDig={manualDig}
+          onHold={onHold}
         />
 
         {showWorkshop && (
@@ -561,6 +577,7 @@ export default function App({
               ore={ore}
               levels={levels}
               disabled={isSecondaryTab}
+              onExpand={() => guide.current?.act('workshop')}
               onPurchase={(id) => {
                 if (purchaseUpgrade(id) && !showDig) celebrateOnReturn.current = true;
               }}
@@ -571,6 +588,7 @@ export default function App({
         {showWorld && (
           <WorldTab
             account={account}
+            onHowToPlay={() => guide.current?.replay()}
             sync={!wide && <SyncPanel {...syncProps} />}
             layer={layer}
             totalUniqueDiggers={totalUniqueDiggers}
@@ -591,9 +609,31 @@ export default function App({
             onChangeCountry={(code) => void updateCountry(getAuthContext, code)}
           />
         )}
+        {!entering && !isSecondaryTab && (
+          <Guide
+            ref={guide}
+            layer={layer.id}
+            fresh={fresh}
+            priorIdentity={priorIdentity.current}
+            checkpoint={!!intent}
+            wide={wide}
+            browsing={!showDig}
+            blocked={
+              immersive || account.busy || account.collision || !!saveError || !!offlineSummary
+            }
+          />
+        )}
       </div>
 
-      {!wide && <BottomNav activeTab={activeTab} onSelectTab={setActiveTab} />}
+      {!wide && (
+        <BottomNav
+          activeTab={activeTab}
+          onSelectTab={(tab) => {
+            if (tab !== 'dig') guide.current?.act(tab);
+            setActiveTab(tab);
+          }}
+        />
+      )}
     </main>
   );
 }

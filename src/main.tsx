@@ -41,6 +41,7 @@ function Entry() {
   const [phase, setPhase] = useState<Phase>('checking');
   const [unavailable, setUnavailable] = useState(false);
   const requested = useRef(false);
+  const fresh = useRef(false);
   const intent = useRef<RestoreIntent | undefined>(undefined);
   const inspection = useRef<Promise<boolean> | null>(null);
   const gameplay = phase === 'gameplay' || (phase === 'entering' && unavailable);
@@ -58,6 +59,7 @@ function Entry() {
     attempt.then(
       (resume) => {
         // A different tab may have started since the initial inspection.
+        fresh.current = requested.current && !resume && !intent.current;
         if (resume) complete('gameplay');
         else if (phase === 'starting') complete('entering');
         // A storage retry after a deliberate start has no mounted launch scene.
@@ -135,7 +137,9 @@ function Entry() {
 
   return (
     <>
-      {(gameplay || phase === 'entering') && <App intent={intent.current} entering={!gameplay} />}
+      {(gameplay || phase === 'entering') && (
+        <App fresh={fresh.current} intent={intent.current} entering={!gameplay} />
+      )}
       {!gameplay &&
         (unavailable ? (
           <main className={panel}>

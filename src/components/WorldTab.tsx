@@ -15,6 +15,7 @@ import type { ActivityEvent, LeaderboardEntry, MinerProfile } from '../services/
 
 interface WorldTabProps {
   account: Account;
+  onHowToPlay: () => void;
   sync: React.ReactNode;
   layer: LayerStatus;
   totalUniqueDiggers: number;
@@ -37,6 +38,7 @@ interface WorldTabProps {
 
 export function WorldTab({
   account,
+  onHowToPlay,
   sync,
   layer,
   totalUniqueDiggers,
@@ -276,6 +278,9 @@ export function WorldTab({
             </select>
           </div>
 
+          <button className="steel w-full how-to-play" type="button" onClick={onHowToPlay}>
+            How to Play
+          </button>
           {profileError && (
             <p className="text-xs text-amber-900 bg-amber-50 border border-amber-300 p-2">
               {profileError}

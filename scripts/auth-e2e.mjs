@@ -173,6 +173,7 @@ async function signOut(page, capture = false) {
   const modal = page.locator('dialog.account-confirm:modal');
   await modal.waitFor();
   assert(await modal.evaluate((d) => d.contains(document.activeElement)));
+  await page.locator('.tutorial').waitFor({ state: 'detached' });
   if (capture) await screen(page, 'sign-out');
   await button(modal, 'Sign out').click();
   await start(page).waitFor();
@@ -400,6 +401,54 @@ async function linking(context, origin, email) {
   return returning;
 }
 
+// Exercise the actual popup, owner and checkpoint paths while Mole is active.
+const tutorial = (page) => page.evaluate(() => localStorage.getItem('deeper:ui:tutorial:v1'));
+async function tutorialIdentity(context, origin, guest) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const counts = countRequests(context);
+  await page.goto(origin);
+  const first = page.locator('.tutorial[data-step="1"]');
+  let original;
+  if (guest) {
+    await start(page).click();
+    await ready(page);
+    await first.waitFor();
+    original = (await miner(page)).playerUid;
+  }
+  const popup = await openPopup(page);
+  await page.locator('.tutorial').waitFor({ state: 'detached' });
+  await choose(popup, identity());
+  if (guest) await page.getByText('Google account linked.', { exact: true }).waitFor();
+  await ready(page);
+  await first.waitFor();
+  const connected = await miner(page);
+  assert(!connected.guest);
+  if (guest) assert.equal(connected.playerUid, original);
+  assert.equal(await tutorial(page), 'dig');
+  await page.locator('.account-signout').click();
+  await page.locator('dialog.account-confirm:modal').waitFor();
+  await first.waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  await first.waitFor();
+  await signOut(page);
+  await choose(await openPopup(page), identity());
+  await ready(page);
+  assert.notEqual((await miner(page)).playerUid, connected.playerUid);
+  await page.waitForTimeout(1000);
+  assert.equal(await tutorial(page), 'skipped');
+  assert.equal(await page.locator('.tutorial, [data-tutorial-target]').count(), 0);
+  await page.locator('.how-to-play').click();
+  await first.waitFor();
+  await button(first, 'Skip').click();
+  assert.equal(counts.signup, guest ? 1 : 0);
+  assert.equal(counts.dig, 0);
+  console.log(
+    guest ? 'Mole guest linking passed' : 'Mole fresh Google entry passed',
+    'and account switch retired the old hint',
+  );
+}
+
 async function newDevice(context, origin, email, known) {
   const page = await context.newPage();
   const count = countRequests(context);
@@ -421,6 +470,7 @@ async function newDevice(context, origin, email, known) {
   await ready(page);
   const m = await miner(page);
   assert(!m.guest && m.playerUid === known.playerUid);
+  assert.equal(await tutorial(page), null);
   assert.deepEqual(m.profile, known.profile);
   empty(m);
   assert.equal(await page.evaluate(() => window.descents), 1);
@@ -971,6 +1021,8 @@ async function interruptedGuestRecovery(context, origin, email, fallback = false
     await button(tab.locator('.tab-notice'), 'Retry').click();
   }
   await dig(tab).waitFor();
+  await tab.waitForFunction(() => localStorage.getItem('deeper:ui:tutorial:v1') === 'skipped');
+  assert.equal(await tab.locator('.tutorial').count(), 0);
   const restored = await miner(tab);
   assert(restored.guest && restored.playerUid === guest.playerUid);
   empty(restored);
@@ -1077,4 +1129,6 @@ export async function verifyAccounts(contextFor, origin) {
   await isolated(multipleTabs);
   await isolated(externalChange);
   await isolated(interrupted);
+  await isolated(tutorialIdentity, true);
+  await isolated(tutorialIdentity, false);
 }
