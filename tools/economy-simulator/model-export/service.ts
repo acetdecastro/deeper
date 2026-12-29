@@ -11,7 +11,11 @@ export type Session = {
   raw: number;
   packets: { due: number; amount: number }[];
 };
-export function sessions(a: Case, delay: number) {
+export function sessions(
+  a: Case,
+  delay: number,
+  variant?: { s: ReturnType<typeof scenario>; common: Pick<StudyHooks, 'costs' | 'step'> },
+) {
   const geo = geology(base),
     visits: Session[] = [];
   geo.cost.fill(1);
@@ -60,11 +64,15 @@ export function sessions(a: Case, delay: number) {
     },
     receipt() {},
   };
-  simulate({ ...scenario(a), days: 1 }, false, hook);
+  if (variant) {
+    hook.costs = variant.common.costs;
+    hook.step = variant.common.step;
+  }
+  simulate({ ...(variant?.s ?? scenario(a)), days: 1 }, false, hook);
   return visits;
 }
 type Event = { i: number; t: number; step: number; retries: number };
-function peak(times: number[]) {
+export function peak(times: number[]) {
   let lo = 0,
     max = 0;
   times

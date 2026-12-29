@@ -348,6 +348,8 @@ function accrue(p: P, t: number, cost: number, e: Economy, exact: boolean) {
 }
 // Optional research observer. With no observer, use the frozen 5A.0 scheduler and rules.
 export interface StudyHooks {
+  costs?: number[][];
+  beforePurchase?(p: P, t: number): void;
   step: number;
   fractional: boolean;
   bits?: number;
@@ -369,7 +371,7 @@ export function simulate(s: Scenario, exact = false, study?: StudyHooks) {
   validate(s);
   const e = s.economy,
     g = study?.geo ?? geology(e),
-    table = prices(e),
+    table = study?.costs ?? prices(e),
     q = new Queue();
   const players = Array.from({ length: s.size }, (_, i) => player(i, s));
   if (study) players.forEach((p) => study.init(p));
@@ -467,6 +469,7 @@ export function simulate(s: Scenario, exact = false, study?: StudyHooks) {
       } else accrue(p, t, g.cost[layer(depth)], e, exact);
       const leaving = t === p.end;
       if (t === p.review && !leaving) {
+        study?.beforePurchase?.(p, t);
         p.review += p.p.review * 1000;
         if (p.policy !== 'none' && p.maxAt < 0 && p.r() < p.p.buy) {
           while (true) {
