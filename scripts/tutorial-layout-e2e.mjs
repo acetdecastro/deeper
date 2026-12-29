@@ -39,9 +39,9 @@ const sizes = [
 ];
 
 async function measure(hint, sample) {
-  const { camera } = await import('/src/rendering/viewport.ts');
+  const { projectionFor } = await import('/src/rendering/projection.ts');
   const { rig, clips } = await import('/src/rendering/assets.ts');
-  const { origin } = await import('/src/rendering/machine.ts');
+  const { origin, tip } = await import('/src/rendering/machine.ts');
   const { width, height, top, bottom, side, step, fallback } = sample;
   const check = (pass, message) => {
     if (!pass) throw Error(`${JSON.stringify(sample)} ${message}`);
@@ -137,16 +137,34 @@ async function measure(hint, sample) {
     }
   }
 
-  // Use the same projection as crust.present. Check the union of every
-  // registered recoil pose, including the extra pixel of downward shake.
-  const canvas = rect('canvas');
+  // Read the prepared surface. The requested layer may still be loading.
+  const element = document.querySelector('.cavern canvas');
+  const canvas = box(element);
+  const { registration: c, view, ledge } = projectionFor(element);
   check(
-    !canvas.x && !canvas.y && canvas.width === width && canvas.height === height,
+    canvas.x === -sample.gutter / 2 &&
+      !canvas.y &&
+      canvas.width === width &&
+      canvas.height === height,
     'tutorial changed scene framing',
   );
-  const c = camera(canvas.width, canvas.height);
-  const x = (v) => canvas.left + ((c.cx + v) * c.displayWidth) / c.w - c.cropLeft;
-  const y = (v) => canvas.top + ((c.cy + v) * c.displayHeight) / c.h - c.cropTop;
+  check(view.width === width && view.height === height, 'stale camera');
+  const x = (v) =>
+    canvas.left +
+    (c
+      ? ((c.cx + v) * c.displayWidth) / c.w - c.cropLeft
+      : ((view.x + v * view.scale) * width) / view.w);
+  const y = (v) =>
+    canvas.top +
+    (c
+      ? ((c.cy + v) * c.displayHeight) / c.h - c.cropTop
+      : ((view.y + (v - tip.y) * view.scale) * height) / view.h);
+  const feet = c
+    ? c.feet
+    : [
+        [-ledge, tip.y - 148],
+        [ledge, tip.y - 148],
+      ];
   const clearance = (l, t, r, b) => gap({ left: x(l), top: y(t), right: x(r), bottom: y(b) + 1 });
   const rigGap = (id) => {
     const p = rig.layers.find((layer) => layer.id === id);
@@ -166,7 +184,7 @@ async function measure(hint, sample) {
     cockpit: rigGap('rig.cockpit.foreground'),
     impact: clearance(-5, 106, 5, 115),
     miners: Math.min(
-      ...c.feet.flatMap(([ax, ay], i) =>
+      ...feet.flatMap(([ax, ay], i) =>
         miners.flatMap((p) =>
           p.visibleBounds.map(([l, t, r, b]) =>
             clearance(
@@ -184,20 +202,101 @@ async function measure(hint, sample) {
     check(Number.isFinite(px) && px >= 0, `Mole ${compact(card)} clearance to ${part}: ${px}px`);
     gaps[part] = Math.floor(px * 10) / 10;
   }
-  return { ...sample, hint: compact(card), target: compact(target), gaps, minTouch, hitTests };
+  return {
+    ...sample,
+    registered: !!c,
+    feet,
+    canvasLeft: canvas.left,
+    text: [speech.scrollWidth, speech.clientWidth, speech.scrollHeight, speech.clientHeight],
+    hint: compact(card),
+    target: compact(target),
+    gaps,
+    minTouch,
+    hitTests,
+  };
+}
+
+// Keep the viewport fixed so late artwork must reposition the existing hint
+// without relying on a resize. Older builds have no registered Mantle.
+async function verifySurfaceChanges(contextFor, origin) {
+  const context = await contextFor();
+  const gate = Promise.withResolvers();
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 640, height: 320 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    let depth = 34999;
+    await page.route('**/api/world', (r) => r.fulfill({ json: { total_depth_meters: depth } }));
+    await page.route('**/environments/crust/*.png', async (r) => {
+      await gate.promise;
+      await r.continue();
+    });
+    await page.goto(origin);
+    await page.locator('.launch-start').click();
+    const hint = page.locator('.tutorial[data-step="1"]');
+    const inspect = async (registered) => {
+      await hint.waitFor();
+      await page.evaluate(async () => {
+        const { projectionFor } = await import('/src/rendering/projection.ts');
+        window.activeProjection = () => projectionFor(document.querySelector('.cavern canvas'));
+      });
+      await page.waitForFunction((expected) => {
+        const active = window.activeProjection();
+        return active && !!active.registration === expected;
+      }, registered);
+      const result = await hint.evaluate(measure, {
+        width: 640,
+        height: 320,
+        top: 0,
+        bottom: 0,
+        side: 0,
+        gutter: 0,
+        step: 1,
+        fallback: false,
+      });
+      assert.equal(result.registered, registered);
+      console.log('Tutorial surface', depth, registered ? 'registered' : 'procedural', result.gaps);
+    };
+    await inspect(false);
+    gate.resolve();
+    await inspect(true);
+    const mantle = await page.evaluate(
+      async () => !!(await import('/src/rendering/assets.ts')).environmentTextures?.mantle,
+    );
+    for (depth of [35000, 35964, 2900000]) {
+      await page.evaluate(async (depth) => {
+        const { useGameStore } = await import('/src/stores/gameStore.ts');
+        useGameStore.getState().updateGlobalDepth(depth);
+      }, depth);
+      await inspect(mantle && depth < 2900000);
+    }
+  } finally {
+    gate.resolve();
+    await context.close();
+  }
 }
 
 export async function verifyTutorialLayout(contextFor, origin) {
+  await verifySurfaceChanges(contextFor, origin);
   const results = [];
   const shots = process.env.DEEPER_TUTORIAL_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  for (const fallback of [false, true]) {
+  const modes = [0, 15].flatMap((gutter) =>
+    [false, true].map((fallback) => ({ gutter, fallback })),
+  );
+  for (const { gutter, fallback } of modes) {
     const context = await contextFor();
     try {
       const page = await context.newPage();
       const session = await context.newCDPSession(page);
       if (fallback) await page.route('**/assets/deeper/ui/*.woff2', (r) => r.abort());
+      if (gutter) await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.goto(origin);
+      if (gutter)
+        await page.addStyleTag({
+          content:
+            'html{scrollbar-gutter:stable;overflow-y:scroll}html::-webkit-scrollbar{width:15px}',
+        });
       await page.locator('.launch-start').click();
       await page.locator('.tutorial[data-step="1"]').waitFor();
       const canvas = await page.locator('canvas').elementHandle();
@@ -223,6 +322,7 @@ export async function verifyTutorialLayout(contextFor, origin) {
               top,
               bottom,
               side,
+              gutter,
               fallback,
               step,
               collapsed,
@@ -233,6 +333,7 @@ export async function verifyTutorialLayout(contextFor, origin) {
               path: join(
                 shots,
                 [
+                  gutter,
                   fallback ? 'fallback' : 'jersey',
                   step,
                   width,

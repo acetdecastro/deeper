@@ -1,3 +1,4 @@
+import { publishProjection } from './projection';
 import { Miner, ledgeNames, mirrorX } from './characterAnimations';
 import type { ActivityEvent } from '../services/community';
 import { cavern, glow } from './cavern';
@@ -73,6 +74,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
   let names: ReturnType<typeof ledgeNames> = [];
   let view: Viewport;
 
+  let published: typeof world | typeof scenery;
   let cursor = 0;
   let labelSide = 1;
   let age = 0;
@@ -214,6 +216,15 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
         c.drawImage(near, -width, -top);
 
         c.translate(0, -tip.y);
+      }
+      // Report only a newly installed surface, including procedural fallbacks.
+      if (published !== (world ?? scenery) && output.canvas) {
+        published = world ?? scenery;
+        publishProjection(output.canvas, {
+          view,
+          registration: world ? framing : undefined,
+          ledge: scenery?.ledge,
+        });
       }
       drawMiner(0, ms, reduced, cinematic);
       drawMiner(1, ms, reduced, cinematic);

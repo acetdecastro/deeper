@@ -87,6 +87,9 @@
 .tutorial[data-place='tight'] {
   font-size: 14px;
 }
+.tutorial[data-place='tight'] p {
+  line-height: max(1em, 16px);
+}
 .tutorial[data-place='tight'] b {
   font-size: 16px;
 }
@@ -161,6 +164,19 @@
 .shell[data-guide='mast'] .mast .ore {
   min-width: 28%;
   font-size: 22px;
+}
+
+/* On the shortest stages the depth and ore flank the roof lamp. */
+.shell[data-split] .mast h1 {
+  display: none;
+}
+.shell[data-split] .mast .ore {
+  margin-left: auto;
+  translate: 0 var(--guide-row);
+}
+.shell[data-split] .hud {
+  align-self: flex-start;
+  translate: 0 var(--guide-row);
 }
 
 /* Manual replay stays in the current panel. Let the panel scroll within

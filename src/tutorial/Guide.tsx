@@ -192,8 +192,8 @@ function Lessons({ ref, fresh, priorIdentity, checkpoint, wide, browsing, blocke
   const card = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     if (visible && card.current)
-      return position(card.current, visible, wide, browsing, layer === 'crust');
-  }, [visible, wide, browsing, layer]);
+      return position(card.current, visible, wide, browsing);
+  }, [visible, wide, browsing]);
 
   const [number, message] = visible ? hints[visible] : [];
   return (
