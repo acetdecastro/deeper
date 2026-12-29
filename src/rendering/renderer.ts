@@ -112,15 +112,19 @@ export function mountRenderer(
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = previous = undefined;
   }
+  function markOffline() {
+    if (disposed) return;
+    art.markOffline?.();
+  }
   function recover() {
     if (disposed) return;
-    scene.recover?.();
+    scene.recover?.('online');
     invalidate();
   }
   function visibility() {
     if (document.hidden) pause();
     else {
-      scene.recover?.();
+      scene.recover?.('default');
       invalidate();
     }
   }
@@ -129,6 +133,7 @@ export function mountRenderer(
   observer.observe(stage);
   motion.addEventListener('change', invalidate);
   window.addEventListener('resize', invalidate);
+  window.addEventListener('offline', markOffline);
   window.addEventListener('online', recover);
   document.addEventListener('visibilitychange', visibility);
   schedule();
@@ -151,6 +156,7 @@ export function mountRenderer(
       observer.disconnect();
       motion.removeEventListener('change', invalidate);
       window.removeEventListener('resize', invalidate);
+      window.removeEventListener('offline', markOffline);
       window.removeEventListener('online', recover);
       document.removeEventListener('visibilitychange', visibility);
     },

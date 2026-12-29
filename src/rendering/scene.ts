@@ -223,10 +223,10 @@ export function createScene(
       : crust(envCamera, view, art, unlit);
   }
 
-  function recover() {
+  function recover(reason: 'default' | 'online' = 'default') {
     const target = resolveLayerId(layerSelector);
     if (target === 'crust' || target === 'mantle') {
-      if (art.retryEnvironment?.(target)) {
+      if (art.retryEnvironment?.(target, reason)) {
         requestedEnvs.delete(target);
       }
     }

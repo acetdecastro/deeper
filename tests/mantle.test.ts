@@ -253,8 +253,11 @@ it('evicts failed decode cache entries so recovery and fresh loaders succeed whi
   expect(supportLeftRequests).toBe(2);
 });
 
-it('bounds retryEnvironment attempts so persistent failures cannot trigger retry storms', async () => {
-  let requests = 0;
+it('bounds retry bursts, blocks event storms during cooldown, and recovers after cooldown or genuine offline-to-online transition', async () => {
+  let clock = 1_000;
+  let failRight = true;
+  let rightRequests = 0;
+  let vaultRequests = 0;
   vi.stubGlobal(
     'Image',
     class {
@@ -263,23 +266,68 @@ it('bounds retryEnvironment attempts so persistent failures cannot trigger retry
       naturalHeight = 0;
       set src(value: string) {
         this._src = value;
-        if (value.endsWith('/environments/mantle/support-right.png')) requests++;
+        if (value.endsWith('/environments/mantle/support-right.png')) {
+          rightRequests++;
+          if (!failRight) {
+            this.naturalWidth = mantleTextures['support-right'].width;
+            this.naturalHeight = mantleTextures['support-right'].height;
+          }
+        } else if (value.endsWith('/environments/mantle/upper-vault.png')) {
+          vaultRequests++;
+          this.naturalWidth = mantleTextures['upper-vault'].width;
+          this.naturalHeight = mantleTextures['upper-vault'].height;
+        }
       }
       get src() {
         return this._src;
       }
       decode() {
-        return Promise.reject(new Error('persistent-503'));
+        if (this._src.endsWith('/environments/mantle/support-right.png') && failRight) {
+          return Promise.reject(new Error('persistent-503'));
+        }
+        return Promise.resolve();
       }
     },
   );
 
-  const art = loadArt(vi.fn());
-  for (let i = 0; i < 8; i++) {
-    art.retryEnvironment?.('mantle');
+  const art = loadArt(vi.fn(), () => clock);
+  art.environment('upper-vault', 'mantle');
+  // Exhaust initial 4-attempt burst
+  for (let i = 0; i < 4; i++) {
+    art.retryEnvironment?.('mantle', 'default');
     art.environment('support-right', 'mantle');
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
-  expect(requests).toBe(4);
-  expect(art.retryEnvironment?.('mantle')).toBe(false);
+  expect(rightRequests).toBe(4);
+  expect(vaultRequests).toBe(1);
+
+  // Storm of repeated online/default recovery events inside cooldown must NOT bypass limit
+  for (let i = 0; i < 10; i++) {
+    expect(art.retryEnvironment?.('mantle', 'online')).toBe(false);
+    expect(art.retryEnvironment?.('mantle', 'default')).toBe(false);
+    art.environment('support-right', 'mantle');
+  }
+  expect(rightRequests).toBe(4);
+
+  // Genuine offline -> online transition grants exactly 1 controlled retry even inside cooldown
+  art.markOffline?.();
+  expect(art.retryEnvironment?.('mantle', 'online')).toBe(true);
+  art.environment('support-right', 'mantle');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(rightRequests).toBe(5);
+
+  // Repeated online without another offline is blocked again during re-armed cooldown
+  expect(art.retryEnvironment?.('mantle', 'online')).toBe(false);
+  expect(rightRequests).toBe(5);
+
+  // After 15s cooldown elapses and network is restored, recovery succeeds and preserves cached images
+  failRight = false;
+  clock += 15_000;
+  expect(art.retryEnvironment?.('mantle', 'online')).toBe(true);
+  art.environment('support-right', 'mantle');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(rightRequests).toBe(6);
+  expect(vaultRequests).toBe(1);
+  expect(art.has(envAssetKey('mantle', 'support-right'))).toBe(true);
+  expect(art.has(envAssetKey('mantle', 'upper-vault'))).toBe(true);
 });

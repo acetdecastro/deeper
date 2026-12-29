@@ -284,7 +284,7 @@ async function verifyLayerIsolationAndFallbacks(page) {
   });
   await page.route('**/assets/deeper/environments/mantle/support-left.png', (route) => {
     supportLeftRequests++;
-    if (blockSupportLeft) return route.abort('failed');
+    if (blockSupportLeft) return route.fulfill({ status: 503, contentType: 'text/plain', body: 'unavailable' });
     return route.continue();
   });
 
@@ -298,7 +298,7 @@ async function verifyLayerIsolationAndFallbacks(page) {
   const result = await page.evaluate(async () => {
     const { createScene } = await import('/src/rendering/scene.ts');
     const { viewport } = await import('/src/rendering/viewport.ts');
-    const { loadArt, envAssetKey, mantleTextures } = await import('/src/rendering/assets.ts');
+    const { loadArt, envAssetKey } = await import('/src/rendering/assets.ts');
 
     async function waitUntil(predicate, label, timeoutMs = 8000) {
       const start = performance.now();
@@ -312,6 +312,7 @@ async function verifyLayerIsolationAndFallbacks(page) {
     const canvas = document.createElement('canvas');
     canvas.width = 390;
     canvas.height = 844;
+    const initialCanvas = canvas;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const view = viewport(390, 844, 1, 192, 256, 390);
 
@@ -339,31 +340,52 @@ async function verifyLayerIsolationAndFallbacks(page) {
     }, 'crust ready');
     const crustHash = await canvasDigest();
 
-    // 2. P2 Reproduction: fail support-left.png on real HTTP request when advancing Crust -> Mantle
+    // 2. P2 Exhausted-Retry Reproduction: return HTTP 503 for support-left.png across 4 attempts
     await window.__setMantleNetFaults({ supportLeft: true, ember: false });
     currentLayer = 'mantle';
     scene.prepare();
     await waitUntil(
       () => artMain.failed.has(envAssetKey('mantle', 'support-left')),
-      'support-left critical failure recorded',
+      'support-left attempt 1 failure',
     );
     scene.prepare();
     const mantleReadyDuringCriticalFailure = scene.draw(16, 0, false, false);
     const fallbackHash = await canvasDigest();
-    // Must drop stale Crust presentation to procedural fallback (different pixels from Crust)
     const droppedCrustToFallback = fallbackHash !== crustHash;
 
-    // 3. Restore network availability & recover WITHOUT page reload
+    // Exhaust attempts 2, 3, and 4 while HTTP 503 persists
+    for (let attempt = 2; attempt <= 4; attempt++) {
+      scene.recover('online');
+      scene.prepare();
+      await waitUntil(
+        () => artMain.failed.has(envAssetKey('mantle', 'support-left')),
+        `support-left attempt ${attempt} failure`,
+      );
+    }
+    const afterBurst = await window.__setMantleNetFaults({});
+    const exhaustedAtFour = afterBurst.supportLeftRequests === 4;
+
+    // Event storm (repeated online calls without offline transition) must stay blocked at 4
+    for (let i = 0; i < 6; i++) {
+      scene.recover('online');
+      scene.prepare();
+    }
+    const afterStorm = await window.__setMantleNetFaults({});
+    const stormBlockedAtFour = afterStorm.supportLeftRequests === 4;
+
+    // 3. Restore HTTP 200 & perform genuine offline -> online recovery WITHOUT page reload
     await window.__setMantleNetFaults({ supportLeft: false });
-    scene.recover();
+    artMain.markOffline();
+    scene.recover('online');
     scene.prepare();
     await waitUntil(() => {
       scene.prepare();
       return scene.draw(16, 0, false, false);
-    }, 'mantle recovery after network restored');
+    }, 'mantle recovery after 4 exhausted attempts + offline->online transition');
     const recoveredMantleHash = await canvasDigest();
     const restoredMantleAfterRecovery =
       recoveredMantleHash !== fallbackHash && recoveredMantleHash !== crustHash;
+    const sameCanvasPreserved = canvas === initialCanvas;
 
     // 4. Fresh art loader must also succeed cleanly (no stale cached failure)
     const artFresh = loadArt(() => {});
@@ -420,7 +442,10 @@ async function verifyLayerIsolationAndFallbacks(page) {
       crustReady: true,
       mantleReadyDuringCriticalFailure,
       droppedCrustToFallback,
+      exhaustedAtFour,
+      stormBlockedAtFour,
       restoredMantleAfterRecovery,
+      sameCanvasPreserved,
       freshLoaderReady,
       mantleReadyWithoutOptional,
       transitionActive,
@@ -725,8 +750,14 @@ async function main() {
     );
     assert.equal(grounding.restTipOpaque, true, 'Expected opaque drill tip at (192, 503)');
 
-    // 2. Layer Isolation, Optional/Critical Fallback, Recovery & Transition
-    const lifecycle = await verifyLayerIsolationAndFallbacks(page);
+    // 2. Layer Isolation, Optional/Critical Fallback, Exhausted Retry Recovery & Transition
+    // Run in a fresh BrowserContext starting at Crust so Mantle assets are genuinely uncached.
+    const lifecycleCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const lifecyclePage = await lifecycleCtx.newPage();
+    await attachMockApi(lifecyclePage, { depth: 100 });
+    await lifecyclePage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+    const lifecycle = await verifyLayerIsolationAndFallbacks(lifecyclePage);
+    await lifecycleCtx.close();
     console.log('Mantle Lifecycle Proof:', JSON.stringify(lifecycle));
     assert.equal(lifecycle.crustRequestedMantle, false, 'Crust startup must not request Mantle');
     assert.equal(lifecycle.crustReady, true, 'Crust must reach ready state');
@@ -740,19 +771,26 @@ async function main() {
       true,
       'Critical Mantle failure must drop stale Crust world to procedural fallback',
     );
+    assert.equal(lifecycle.exhaustedAtFour, true, 'Initial burst must exhaust at 4 attempts');
+    assert.equal(
+      lifecycle.stormBlockedAtFour,
+      true,
+      'Event storm during cooldown must not issue extra requests beyond 4',
+    );
     assert.equal(
       lifecycle.restoredMantleAfterRecovery,
       true,
-      'Registered Mantle must be restored after network recovery without page reload',
+      'Registered Mantle must be restored after 4 exhausted attempts + offline->online recovery without page reload',
     );
+    assert.equal(lifecycle.sameCanvasPreserved, true, 'Original canvas must remain mounted');
     assert.equal(
       lifecycle.freshLoaderReady,
       true,
       'Fresh art loader must succeed after prior failed decode eviction',
     );
     assert(
-      lifecycle.supportLeftRequests >= 2,
-      `Expected >= 2 real HTTP requests for support-left.png (fail + recovery), got ${lifecycle.supportLeftRequests}`,
+      lifecycle.supportLeftRequests >= 5,
+      `Expected >= 5 real HTTP requests for support-left.png (4 failed + 1 recovered), got ${lifecycle.supportLeftRequests}`,
     );
     assert.equal(
       lifecycle.mantleReadyWithoutOptional,
