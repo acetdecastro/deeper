@@ -1,5 +1,6 @@
 import crustManifest from './crust.json';
 import mantleManifest from './mantle.json';
+import coreManifest from './core.json';
 import type { EnvironmentId } from './assets';
 
 // Frame the rig between the HUD and control strip. Only the sides expand.
@@ -61,6 +62,8 @@ export interface Placement {
 interface ViewRegistration {
   native: number[];
   scale: number;
+  displayWidth?: number;
+  displayHeight?: number;
   cropLeft: number;
   cropTop: number;
   minerFeet: number[][];
@@ -77,6 +80,7 @@ interface EnvironmentManifest {
 const manifests: Record<EnvironmentId, EnvironmentManifest> = {
   crust: crustManifest as unknown as EnvironmentManifest,
   mantle: mantleManifest as unknown as EnvironmentManifest,
+  core: coreManifest as unknown as EnvironmentManifest,
 };
 
 function roundEven(n: number) {
@@ -105,7 +109,7 @@ export function camera(width: number, height: number, env: EnvironmentId = 'crus
   if (!exact) {
     // Fit both axes inside the exported art, including bleed for the 1px
     // downward impact shake. Capping h after choosing scale could leave gaps.
-    const maxWidth = portrait ? 384 : 944;
+    const maxWidth = portrait ? 384 : env === 'core' ? 1024 : 944;
     const maxHeight = portrait ? 800 : maxPanoramaHeight;
     const overscanHeight = height + 2;
     const preferred = portrait
@@ -120,14 +124,16 @@ export function camera(width: number, height: number, env: EnvironmentId = 'crus
   const cx = Math.floor(w / 2),
     cy = Math.floor(h / 2);
   const placements: Placement[] = [...manifest.templates[base.template]];
-  const dust = placements.find((p) => p.asset === 'dust')!;
-  placements.splice(
-    dust.z,
-    1,
-    ...Array.from({ length: dust.count! }, (_, i) => ({ ...dust, z: dust.z + i })),
-  );
+  const dust = placements.find((p) => p.asset === 'dust');
+  if (dust) {
+    placements.splice(
+      dust.z,
+      1,
+      ...Array.from({ length: dust.count! }, (_, i) => ({ ...dust, z: dust.z + i })),
+    );
+  }
   for (const item of base.overrides) placements[item.z] = item;
-  if (!exact) {
+  if (!exact && env !== 'core') {
     const left = Math.max(365, cx + 8),
       right = Math.max(394, left);
     for (let i = 0; i < placements.length; i++) {
@@ -152,6 +158,8 @@ export function camera(width: number, height: number, env: EnvironmentId = 'crus
       }
     }
   }
+  const displayWidth = exact?.displayWidth ?? roundEven(w * scale);
+  const displayHeight = exact?.displayHeight ?? roundEven(h * scale);
   return {
     w,
     h,
@@ -161,10 +169,11 @@ export function camera(width: number, height: number, env: EnvironmentId = 'crus
     scale,
     cropLeft,
     cropTop,
-    displayWidth: roundEven(w * scale),
-    displayHeight: roundEven(h * scale),
+    displayWidth,
+    displayHeight,
     feet: base.minerFeet,
     split: base.externalCastBeforeZ,
+    profile: base.template,
   };
 }
 export type Camera = ReturnType<typeof camera>;

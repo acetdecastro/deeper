@@ -1,0 +1,852 @@
+{
+  "schemaVersion": 1,
+  "id": "core",
+  "batch": "03D.2",
+  "revision": "thermal-v01",
+  "art": "Iron Ocean V02",
+  "base": "#0f0d1e",
+  "effectRectXYWH": [
+    -272,
+    -140,
+    544,
+    332
+  ],
+  "rigOrigin2x": [
+    -192,
+    -273
+  ],
+  "tip": [
+    0,
+    115
+  ],
+  "impact": [
+    0,
+    110
+  ],
+  "clips": {
+    "embers": {
+      "width": 9,
+      "height": 9,
+      "frames": 8,
+      "rows": 4,
+      "fps": 9
+    },
+    "glints": {
+      "width": 72,
+      "height": 13,
+      "frames": 24,
+      "rows": 1,
+      "fps": 7
+    },
+    "fissure": {
+      "width": 80,
+      "height": 76,
+      "frames": 24,
+      "rows": 1,
+      "fps": 8
+    },
+    "bounce": {
+      "width": 80,
+      "height": 76,
+      "frames": 24,
+      "rows": 1,
+      "fps": 6
+    }
+  },
+  "budgets": {
+    "phone": [
+      16,
+      19
+    ],
+    "tablet": [
+      16,
+      19
+    ],
+    "wide": [
+      28,
+      32
+    ],
+    "low": [
+      6,
+      8
+    ],
+    "reduced": [
+      0,
+      0
+    ]
+  },
+  "quality": {
+    "high": {
+      "fps": 24,
+      "shift": [
+        1,
+        2
+      ]
+    },
+    "low": {
+      "fps": 12,
+      "disable": [
+        "shimmer",
+        "currents",
+        "disturbances",
+        "fragments",
+        "bounce",
+        "surge"
+      ]
+    },
+    "reduced": {
+      "fps": 0,
+      "allEffects": false
+    },
+    "off": {
+      "fps": 0,
+      "allEffects": false
+    }
+  },
+  "timing": {
+    "currents": {
+      "periods": [
+        8.7,
+        11.1,
+        14.6
+      ],
+      "rowPhaseRadians": 0.156
+    },
+    "shimmer": {
+      "stepHz": 12,
+      "phaseStride": 2.37,
+      "risePxSec": [
+        8,
+        15
+      ]
+    },
+    "glints": {
+      "periods": [
+        5.2,
+        6.8,
+        7.9,
+        5.9,
+        8.3,
+        6.2,
+        9.1,
+        7.4
+      ],
+      "delays": [
+        0.2,
+        2.6,
+        1.1,
+        4.8,
+        1.8,
+        3.0,
+        5.2,
+        0.7
+      ]
+    },
+    "disturbances": {
+      "periods": [
+        9.8,
+        13.6,
+        17.2
+      ],
+      "delays": [
+        2.3,
+        7.4,
+        12.5
+      ]
+    },
+    "fissure": {
+      "phase": 0.27
+    },
+    "bounce": {
+      "phase": 0.43
+    },
+    "particles": {
+      "seed": 8027,
+      "emberLifeSeconds": [
+        1.44,
+        4.04
+      ],
+      "fragmentLifeSeconds": [
+        0.62,
+        1.39
+      ],
+      "phase": "per-slot stagger plus per-life seeded drift"
+    }
+  },
+  "assets": {
+    "bounce": {
+      "width": 1920,
+      "height": 76,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "channel": {
+      "width": 544,
+      "height": 112,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "embers": {
+      "width": 72,
+      "height": 36,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "fissure": {
+      "width": 1920,
+      "height": 76,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "glints": {
+      "width": 1728,
+      "height": 13,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-current-phone": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-current-tablet": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-current-wide": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-light-phone": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-light-tablet": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-light-wide": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-particles-phone": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-particles-tablet": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-particles-wide": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-shimmer-phone": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-shimmer-tablet": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "mask-shimmer-wide": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "burial-edge": {
+      "width": 408,
+      "height": 155,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "contact-shade": {
+      "width": 190,
+      "height": 17,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "flanks": {
+      "width": 1024,
+      "height": 542,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "gauge-cables-phone": {
+      "width": 663,
+      "height": 147,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "gauge-cables-tablet": {
+      "width": 663,
+      "height": 170,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "gauge-cables-wide": {
+      "width": 663,
+      "height": 195,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "iron-ocean": {
+      "width": 1024,
+      "height": 800,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "miner-staging-phone": {
+      "width": 730,
+      "height": 182,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "miner-staging-tablet": {
+      "width": 730,
+      "height": 182,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "miner-staging-wide": {
+      "width": 744,
+      "height": 182,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "near-field": {
+      "width": 1024,
+      "height": 355,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "pressure-ceiling": {
+      "width": 1024,
+      "height": 230,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "retaining-walls": {
+      "width": 764,
+      "height": 277,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "rock-bench-and-cut-face": {
+      "width": 1024,
+      "height": 534,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "source-channel": {
+      "width": 544,
+      "height": 112,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "source-ocean": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "surface-light": {
+      "width": 544,
+      "height": 332,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    }
+  },
+  "views": {
+    "375x667": {
+      "native": [
+        338,
+        601
+      ],
+      "scale": 1.1111111111111112,
+      "displayWidth": 376,
+      "displayHeight": 668,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -143,
+          -65
+        ],
+        [
+          143,
+          -65
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "phone",
+      "overrides": []
+    },
+    "390x844": {
+      "native": [
+        335,
+        724
+      ],
+      "scale": 1.1666666666666667,
+      "displayWidth": 391,
+      "displayHeight": 845,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -143,
+          -65
+        ],
+        [
+          143,
+          -65
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "phone",
+      "overrides": []
+    },
+    "430x932": {
+      "native": [
+        359,
+        777
+      ],
+      "scale": 1.2,
+      "displayWidth": 431,
+      "displayHeight": 932,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -143,
+          -65
+        ],
+        [
+          143,
+          -65
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "phone",
+      "overrides": []
+    },
+    "1280x720": {
+      "native": [
+        640,
+        360
+      ],
+      "scale": 2,
+      "displayWidth": 1280,
+      "displayHeight": 720,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "wide",
+      "overrides": []
+    },
+    "1440x900": {
+      "native": [
+        720,
+        450
+      ],
+      "scale": 2,
+      "displayWidth": 1440,
+      "displayHeight": 900,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "wide",
+      "overrides": []
+    },
+    "1920x1080": {
+      "native": [
+        640,
+        360
+      ],
+      "scale": 3,
+      "displayWidth": 1920,
+      "displayHeight": 1080,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "wide",
+      "overrides": []
+    },
+    "2560x1080": {
+      "native": [
+        854,
+        360
+      ],
+      "scale": 3,
+      "displayWidth": 2562,
+      "displayHeight": 1080,
+      "cropLeft": 1,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "wide",
+      "overrides": []
+    },
+    "844x390": {
+      "native": [
+        844,
+        390
+      ],
+      "scale": 1,
+      "displayWidth": 844,
+      "displayHeight": 390,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "wide",
+      "overrides": []
+    },
+    "768x1024": {
+      "native": [
+        384,
+        512
+      ],
+      "scale": 2,
+      "displayWidth": 768,
+      "displayHeight": 1024,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "minerFeet": [
+        [
+          -143,
+          -42
+        ],
+        [
+          143,
+          -42
+        ]
+      ],
+      "externalCastBeforeZ": 8,
+      "template": "tablet",
+      "overrides": []
+    }
+  },
+  "templates": {
+    "phone": [
+      {
+        "asset": "iron-ocean",
+        "x": -512,
+        "y": -400,
+        "z": 0,
+        "opacity": 1
+      },
+      {
+        "asset": "gauge-cables-phone",
+        "x": -322,
+        "y": -212,
+        "z": 1,
+        "opacity": 1
+      },
+      {
+        "asset": "retaining-walls",
+        "x": -382,
+        "y": -216,
+        "z": 2,
+        "opacity": 1
+      },
+      {
+        "asset": "flanks",
+        "x": -512,
+        "y": -400,
+        "z": 3,
+        "opacity": 1
+      },
+      {
+        "asset": "pressure-ceiling",
+        "x": -512,
+        "y": -400,
+        "z": 4,
+        "opacity": 1
+      },
+      {
+        "asset": "miner-staging-phone",
+        "x": -365,
+        "y": -117,
+        "z": 5,
+        "opacity": 1
+      },
+      {
+        "asset": "rock-bench-and-cut-face",
+        "x": -512,
+        "y": -134,
+        "z": 6,
+        "opacity": 1
+      },
+      {
+        "asset": "contact-shade",
+        "x": -95,
+        "y": 48,
+        "z": 7,
+        "opacity": 1
+      },
+      {
+        "asset": "burial-edge",
+        "x": -204,
+        "y": 29,
+        "z": 8,
+        "opacity": 1
+      },
+      {
+        "asset": "near-field",
+        "x": -512,
+        "y": 45,
+        "z": 9,
+        "opacity": 1
+      }
+    ],
+    "wide": [
+      {
+        "asset": "iron-ocean",
+        "x": -512,
+        "y": -400,
+        "z": 0,
+        "opacity": 1
+      },
+      {
+        "asset": "gauge-cables-wide",
+        "x": -322,
+        "y": -212,
+        "z": 1,
+        "opacity": 1
+      },
+      {
+        "asset": "retaining-walls",
+        "x": -382,
+        "y": -216,
+        "z": 2,
+        "opacity": 1
+      },
+      {
+        "asset": "flanks",
+        "x": -512,
+        "y": -400,
+        "z": 3,
+        "opacity": 1
+      },
+      {
+        "asset": "pressure-ceiling",
+        "x": -512,
+        "y": -400,
+        "z": 4,
+        "opacity": 1
+      },
+      {
+        "asset": "miner-staging-wide",
+        "x": -372,
+        "y": -69,
+        "z": 5,
+        "opacity": 1
+      },
+      {
+        "asset": "rock-bench-and-cut-face",
+        "x": -512,
+        "y": -134,
+        "z": 6,
+        "opacity": 1
+      },
+      {
+        "asset": "contact-shade",
+        "x": -95,
+        "y": 48,
+        "z": 7,
+        "opacity": 1
+      },
+      {
+        "asset": "burial-edge",
+        "x": -204,
+        "y": 29,
+        "z": 8,
+        "opacity": 1
+      },
+      {
+        "asset": "near-field",
+        "x": -512,
+        "y": 45,
+        "z": 9,
+        "opacity": 1
+      }
+    ],
+    "tablet": [
+      {
+        "asset": "iron-ocean",
+        "x": -512,
+        "y": -400,
+        "z": 0,
+        "opacity": 1
+      },
+      {
+        "asset": "gauge-cables-tablet",
+        "x": -322,
+        "y": -212,
+        "z": 1,
+        "opacity": 1
+      },
+      {
+        "asset": "retaining-walls",
+        "x": -382,
+        "y": -216,
+        "z": 2,
+        "opacity": 1
+      },
+      {
+        "asset": "flanks",
+        "x": -512,
+        "y": -400,
+        "z": 3,
+        "opacity": 1
+      },
+      {
+        "asset": "pressure-ceiling",
+        "x": -512,
+        "y": -400,
+        "z": 4,
+        "opacity": 1
+      },
+      {
+        "asset": "miner-staging-tablet",
+        "x": -365,
+        "y": -94,
+        "z": 5,
+        "opacity": 1
+      },
+      {
+        "asset": "rock-bench-and-cut-face",
+        "x": -512,
+        "y": -134,
+        "z": 6,
+        "opacity": 1
+      },
+      {
+        "asset": "contact-shade",
+        "x": -95,
+        "y": 48,
+        "z": 7,
+        "opacity": 1
+      },
+      {
+        "asset": "burial-edge",
+        "x": -204,
+        "y": 29,
+        "z": 8,
+        "opacity": 1
+      },
+      {
+        "asset": "near-field",
+        "x": -512,
+        "y": 45,
+        "z": 9,
+        "opacity": 1
+      }
+    ]
+  }
+}

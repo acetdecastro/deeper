@@ -177,7 +177,12 @@ export async function verifyGrounding(page) {
     while (cover(192, 503 - buried) === 255) buried++;
 
     // Drive the real scene clock, including a resize and a Cinematic toggle.
-    const scene = createScene(c, Object.assign(art, { miners() {} }), () => false, true);
+    const scene = createScene(
+      c,
+      Object.assign(art, { miners() {}, environment() {} }),
+      () => false,
+      true,
+    );
     const view = { ...viewport(384, 512, 1, 192, 256), scale: 2, x: 192, y: 503 };
     scene.resize(view);
     scene.feedback('impact', false, 1);
