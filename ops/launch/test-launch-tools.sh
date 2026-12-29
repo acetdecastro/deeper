@@ -225,6 +225,22 @@ expect_failure_with "26. Backup rejects output directory inside repository" \
   "UNSAFE_OUTPUT_PATH" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "${REPO_ROOT}/tmp-should-fail"
 
+# Phase 6A.0.3 P3: Invalid --out-dir (existing regular file) fails safely after
+# lock acquisition, releases the owned fixture lock, and allows subsequent backup.
+FILE_AS_OUTDIR="${TMP_ROOT}/existing-regular-file"
+printf 'not a directory\n' > "$FILE_AS_OUTDIR"
+if "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$FILE_AS_OUTDIR" >/dev/null 2>&1; then
+  fail "26b. Backup with existing regular file as --out-dir unexpectedly succeeded"
+else
+  pass "26b. Backup with existing regular file as --out-dir failed safely"
+fi
+
+if [ ! -d "$(launch_fixture_lock_dir "$FIX_A_CID")" ]; then
+  pass "26c. No owned fixture lock remained after --out-dir initialization failure"
+else
+  fail "26c. Fixture lock leaked after --out-dir initialization failure"
+fi
+
 BACKUP_GOOD="${TMP_ROOT}/backup-good"
 expect_success "27. Atomic backup publishes immutable snapshot and current symlink" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD"

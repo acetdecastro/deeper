@@ -70,26 +70,29 @@ done
 launch_assert_disposable_fixture "$CONTAINER_NAME"
 launch_assert_outside_repo "$OUT_DIR"
 
+STAGE_DIR=""
+NEXT_LINK=""
+
+# Cleanup removes ONLY unpublished temporary artifacts (staging directory and
+# temporary symlink) and releases ONLY the fixture lock owned by this process.
+# Completed immutable directories under snapshots/ are never deleted by cleanup.
+cleanup() {
+  local rc=$?
+  [ -n "$STAGE_DIR" ] && rm -rf "$STAGE_DIR"
+  [ -n "$NEXT_LINK" ] && rm -f "$NEXT_LINK"
+  launch_release_fixture_lock
+  exit "$rc"
+}
+
 CID="$(launch_get_container_id "$CONTAINER_NAME")"
 launch_acquire_fixture_lock "$CID" "backup"
+trap cleanup EXIT
 
 mkdir -p "${OUT_DIR}/snapshots"
 GEN_ID="gen-$(date -u +%Y%m%dT%H%M%SZ)-$(launch_generate_uuid)"
 STAGE_DIR="${OUT_DIR}/.staging.${GEN_ID}.$$"
 SNAPSHOT_DIR="${OUT_DIR}/snapshots/${GEN_ID}"
 NEXT_LINK="${OUT_DIR}/.current.next.$$"
-
-# Cleanup removes ONLY unpublished temporary artifacts (staging directory and
-# temporary symlink). Completed immutable directories under snapshots/ are
-# never deleted by cleanup, eliminating any post-publication cleanup race.
-cleanup() {
-  local rc=$?
-  rm -rf "$STAGE_DIR"
-  rm -f "$NEXT_LINK"
-  launch_release_fixture_lock
-  exit "$rc"
-}
-trap cleanup EXIT
 
 mkdir -p "$STAGE_DIR"
 
