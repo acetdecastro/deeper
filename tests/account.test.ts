@@ -143,3 +143,109 @@ it('protects a remaining anonymous server profile after the local save was clear
   await expect(openGoogle()).rejects.toMatchObject({ code: 'guest-profile' });
   expect(provider.currentUser).toBe(previous);
 });
+
+const validProfile = {
+  publicPlayerId: 'public-miner',
+  displayName: 'CopperMole-42',
+  countryCode: 'PH',
+  totalMeters: 0,
+  rerollCooldownSeconds: 0,
+};
+
+function orphanedGuest() {
+  const guest = { uid: 'original', isAnonymous: true, getIdToken: async () => 'fixture' };
+  provider.currentUser = guest;
+  provider.signIn.mockImplementation(async () => {
+    await provider.before!(google);
+    provider.currentUser = google;
+    return { user: google };
+  });
+  return guest;
+}
+
+const absent = { exists: false, profile: null };
+
+it.each([
+  ['empty', {}],
+  ['missing exists', { profile: null }],
+  ['missing profile', { exists: false }],
+  ['null', null],
+  ['contradictory absence', { exists: true, profile: null }],
+  ['contradictory presence', { exists: false, profile: validProfile }],
+  ['wrong flag type', { exists: 0, profile: null }],
+  ['provider error', { ...absent, error: 'failed' }],
+  ['wrong profile type', { exists: true, profile: 'miner' }],
+  ['existing miner', { exists: true, profile: validProfile }],
+] as const)(
+  'preserves the orphaned anonymous session on %s and permits a verified retry',
+  async (_label, body) => {
+    const guest = orphanedGuest();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(body))
+      .mockResolvedValueOnce(Response.json(absent));
+    vi.stubGlobal('fetch', request);
+    await expect(openGoogle()).rejects.toMatchObject({ code: 'guest-profile' });
+    expect(provider.currentUser).toBe(guest);
+    expect(localStorage.getItem('deeper:save:v2')).toBeNull();
+    expect(accountError({ code: 'guest-profile' })).toMatch(/retry/i);
+    await expect(openGoogle()).resolves.toBe(google);
+    expect(request).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each(['bad JSON', 'network', 'timeout'] as const)(
+  'keeps the original UID on %s and releases the identity lock',
+  async (failure) => {
+    const guest = orphanedGuest();
+    const pending = Promise.withResolvers<void>();
+    const fetcher = vi.fn(async (_: unknown, init: RequestInit) => {
+      if (failure === 'bad JSON') return new Response('{');
+      if (failure === 'network') throw new Error('offline');
+      pending.resolve();
+      return new Promise<Response>((_, reject) =>
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason)),
+      );
+    });
+    vi.stubGlobal('fetch', fetcher);
+    if (failure === 'timeout') vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const check = expect(openGoogle()).rejects.toMatchObject({ code: 'guest-profile' });
+      if (failure === 'timeout') {
+        await pending.promise;
+        await vi.advanceTimersByTimeAsync(10000);
+      }
+      await check;
+      expect(provider.currentUser).toBe(guest);
+      fetcher.mockResolvedValueOnce(Response.json(absent));
+      await expect(openGoogle()).resolves.toBe(google);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(['rejected', 'contended', 'unavailable'])(
+  'handles a %s identity lock without reopening the popup',
+  async (scenario) => {
+    const guest = orphanedGuest();
+    const request = vi.fn(
+      async (_name: string, _options: unknown, callback: (value: unknown) => Promise<void>) =>
+        callback(scenario === 'contended' ? null : {}),
+    );
+    if (scenario !== 'contended') request.mockRejectedValueOnce(new Error('callback interrupted'));
+    if (scenario === 'unavailable') request.mockRejectedValueOnce(new Error('storage unavailable'));
+    vi.stubGlobal('navigator', { locks: { request } });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json(absent)),
+    );
+    if (scenario === 'rejected') await expect(openGoogle()).resolves.toBe(google);
+    else {
+      await expect(openGoogle()).rejects.toMatchObject({ code: 'auth/login-blocked' });
+      expect(provider.currentUser).toBe(guest);
+    }
+    expect(request).toHaveBeenCalledTimes(scenario === 'contended' ? 1 : 2);
+    expect(provider.signIn).toHaveBeenCalledOnce();
+  },
+);

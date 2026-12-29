@@ -988,6 +988,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (version !== identityVersion) return;
       set({
         profileLoading: false,
+        profileLoaded: false,
         profileError: 'Could not load miner profile right now.',
       });
     }

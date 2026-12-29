@@ -449,6 +449,17 @@ async function collision(context, origin, email, emptyGuest) {
   assert.equal(await change.isEnabled(), emptyGuest);
   if (emptyGuest) {
     await screen(page, 'collision-switch');
+    const checkpoint = await page.evaluate(() => localStorage['deeper:save:v2']);
+    await page.route('**/api/profile', (route) => route.fulfill({ json: {} }), { times: 1 });
+    await change.click();
+    await page
+      .locator('.account-message[role=status]')
+      .filter({ hasText: /guest protected/i })
+      .waitFor();
+    assert.equal((await miner(page)).playerUid, guest.playerUid);
+    assert.equal(await page.evaluate(() => localStorage['deeper:save:v2']), checkpoint);
+    await choose(await openPopup(page), email);
+    await modal.waitFor();
     await change.click();
     await start(page).waitFor();
     await choose(await openPopup(page), email);
@@ -597,7 +608,8 @@ async function interrupted(context, origin) {
   await legacy.goto(origin + '/old-client');
   await legacy.evaluate(() => localStorage.setItem('deeper:active_tab', crypto.randomUUID()));
   await page.getByText('Older tab detected').waitFor();
-  await choose(popup, identity());
+  const email = identity();
+  await choose(popup, email);
   await page.getByText('Google account linked.', { exact: true }).waitFor();
   assert(
     await page.evaluate(
@@ -645,6 +657,33 @@ async function interrupted(context, origin) {
   await ready(reopened);
   const restored = await miner(reopened);
   assert(!restored.guest && restored.playerUid === guest.playerUid && restored.ore === 1);
+  // The same interrupted marker also supports signing out from launch.
+  await world(reopened).click();
+  await reopened.evaluate(async () => {
+    const { auth } = await import('/src/firebase.ts');
+    auth.signOut = () =>
+      new Promise(() => {
+        window.signOutReached = true;
+      });
+  });
+  await reopened.locator('.account-signout').click();
+  await button(reopened.locator('dialog.account-confirm'), 'Sign out').click();
+  await reopened.waitForFunction(() => window.signOutReached);
+  await reopened.close();
+  const launch = await context.newPage();
+  await launch.goto(origin);
+  await launch.getByText('Resume your Google miner').waitFor();
+  await signOut(launch);
+  assert(
+    await launch.evaluate(() => {
+      const marker = JSON.parse(localStorage['deeper:save:v2']);
+      return marker.signedOut && !marker.signOutPending;
+    }),
+  );
+  await choose(await openPopup(launch), email);
+  await ready(launch);
+  const original = await miner(launch);
+  assert(original.playerUid === restored.playerUid && original.ore === restored.ore);
   console.log('Legacy ownership, failed sign-out write and interrupted checkpoint recovery passed');
 }
 
@@ -677,6 +716,170 @@ async function firstConnection(context, origin) {
   console.log('Popup reload and offline guest reconnection passed');
 }
 
+// Retain the emulator session while simulating removal of the game save.
+// An HTTP 200 alone must never authorize replacing that anonymous miner.
+async function orphanedGuest(context, origin) {
+  const guest = await context.newPage();
+  await guest.goto(origin);
+  await start(guest).click();
+  await ready(guest);
+  const original = await miner(guest);
+  await guest.close();
+
+  const page = await context.newPage();
+  await page.route('**/empty-browser', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '' }),
+  );
+  await page.goto(origin + '/empty-browser');
+  await page.evaluate(async () => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('deeper:')) localStorage.removeItem(key);
+    await new Promise((resolve, reject) => {
+      const deletion = indexedDB.deleteDatabase('deeper:commits');
+      deletion.onsuccess = resolve;
+      deletion.onerror = reject;
+    });
+  });
+  await page.goto(origin);
+  const email = identity();
+  const count = countRequests(context);
+  for (const json of [{}, { exists: true, profile: null }]) {
+    await page.route('**/api/profile', (route) => route.fulfill({ json }), { times: 1 });
+    await choose(await openPopup(page), email);
+    await page
+      .locator('.account-message[role=status]')
+      .filter({ hasText: /guest protected/i })
+      .waitFor();
+    assert(await start(page).isEnabled());
+    assert(
+      await page.evaluate(async (uid) => {
+        const { auth } = await import('/src/firebase.ts');
+        return (
+          auth.currentUser?.uid === uid &&
+          auth.currentUser.isAnonymous &&
+          localStorage.getItem('deeper:save:v2') === null
+        );
+      }, original.playerUid),
+    );
+  }
+  assert.equal(count.dig + count.signup, 0);
+  await choose(await openPopup(page), email);
+  await ready(page);
+  const restored = await miner(page);
+  assert(!restored.guest && restored.playerUid !== original.playerUid);
+  console.log('Missing local save, ambiguous profile protection and explicit absence retry passed');
+}
+
+// Delay only delivery of the SDK's null session in the waiting tabs. The owner
+// performs the real emulator sign-out. No timer determines who gets the lock.
+async function waitingLaunch(context, origin) {
+  const owner = await context.newPage();
+  const before = await context.newPage();
+  const during = await context.newPage();
+  const fallback = await context.newPage();
+  const waiting = [before, during, fallback];
+  await fallback.route(/\/src\/launch\/Launch\.tsx(?:\?|$)/, (route) => route.abort());
+  await Promise.all([owner, ...waiting].map((page) => page.goto(origin)));
+  await fallback.locator('.guest-fallback').waitFor();
+  const email = identity();
+  await choose(await openPopup(owner), email);
+  await ready(owner);
+  await world(owner).click();
+  for (const tab of waiting) {
+    await tab.waitForFunction(async () => !!(await import('/src/firebase.ts')).auth.currentUser);
+    await tab.evaluate(async () => {
+      const { auth } = await import('/src/firebase.ts');
+      const { useGameStore } = await import('/src/stores/gameStore.ts');
+      window.activations = 0;
+      useGameStore.subscribe((s) => {
+        if (s.hydrated && !s.isSecondaryTab) window.activations++;
+      });
+      const update = auth._updateCurrentUser.bind(auth);
+      const delivery = Promise.withResolvers();
+      window.deliver = delivery.resolve;
+      auth._updateCurrentUser = async (user, ...args) => {
+        if (!user) await delivery.promise;
+        return update(user, ...args);
+      };
+    });
+  }
+  for (const tab of [before, during]) await tab.getByText('Resume your Google miner').waitFor();
+  const counts = countRequests(context);
+  await owner.evaluate(async () => {
+    const { auth } = await import('/src/firebase.ts');
+    const { useGameStore } = await import('/src/stores/gameStore.ts');
+    useGameStore.setState({ ore: 123, pendingRawPower: 63, drillLevel: 1 });
+    const visibility = useGameStore.getState().saveVisibility;
+    const park = visibility.park;
+    visibility.park = async (uid) => {
+      await park(uid);
+      await new Promise((resolve) => {
+        window.publish = resolve;
+      });
+    };
+    const logout = auth.signOut.bind(auth);
+    auth.signOut = async () => {
+      await new Promise((resolve) => {
+        window.complete = resolve;
+      });
+      return logout();
+    };
+  });
+  await owner.locator('.account-signout').click();
+  await button(owner.locator('dialog.account-confirm'), 'Sign out').click();
+  const queued = (n) =>
+    owner.waitForFunction(
+      async (n) =>
+        (await navigator.locks.query()).pending.filter((l) => l.name === 'deeper:game').length ===
+        n,
+      n,
+    );
+  await owner.waitForFunction(() => !!window.publish);
+  await start(before).click();
+  await queued(1);
+  await owner.evaluate(() => window.publish());
+  await owner.waitForFunction(() => !!window.complete);
+  await start(during).click();
+  await fallback.locator('.guest-fallback').click();
+  await queued(3);
+  await owner.evaluate(() => window.complete());
+  await start(owner).waitFor();
+  for (const tab of waiting) {
+    await tab.getByText('Miner session changed').waitFor();
+    assert(
+      await tab.evaluate(async () => {
+        const { auth } = await import('/src/firebase.ts');
+        const saved = JSON.parse(localStorage['deeper:save:v2']);
+        return (
+          auth.currentUser &&
+          !window.activations &&
+          saved.signedOut &&
+          !saved.signOutPending &&
+          !saved.ore &&
+          !saved.pendingRawPower &&
+          !saved.playerUid
+        );
+      }),
+    );
+    await tab.evaluate(() => window.deliver());
+    await tab.waitForFunction(async () => !(await import('/src/firebase.ts')).auth.currentUser);
+    assert.equal(await tab.evaluate(() => window.activations), 0);
+  }
+  assert.equal(counts.dig + counts.signup + counts.profile, 0);
+  const marker = await owner.evaluate(() => localStorage['deeper:save:v2']);
+  await owner.reload();
+  await start(owner).waitFor();
+  assert.equal(await owner.evaluate(() => localStorage['deeper:save:v2']), marker);
+  await choose(await openPopup(owner), email);
+  await ready(owner);
+  const returned = await miner(owner);
+  assert.equal(returned.ore, 123);
+  assert.deepEqual(returned.equipment, [1, 0, 0]);
+  console.log(
+    'Three waiting launches, download fallback, delayed logout and deliberate restoration passed',
+  );
+}
+
 export async function verifyAccounts(contextFor, origin) {
   async function isolated(test, ...args) {
     const context = await contextFor();
@@ -695,6 +898,8 @@ export async function verifyAccounts(contextFor, origin) {
   await isolated(collision, email, false);
   await isolated(collision, email, true);
   console.log('Credential collision with valuable and empty guests passed');
+  await isolated(orphanedGuest);
+  await isolated(waitingLaunch);
   await isolated(multipleTabs);
   await isolated(externalChange);
   await isolated(interrupted);

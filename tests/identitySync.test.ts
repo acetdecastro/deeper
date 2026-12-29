@@ -222,3 +222,52 @@ it.each(['read', 'reroll', 'country', 'activity', 'community'])(
     expect(state()).toBe(current);
   },
 );
+
+it.each([
+  { publicPlayerId: '' },
+  { publicPlayerId: 33 },
+  { displayName: null },
+  { displayName: '   ' },
+  { countryCode: undefined },
+  { countryCode: 'invalid' },
+  { countryCode: false },
+  { totalMeters: -1 },
+  { totalMeters: '1' },
+  { totalMeters: 1.5 },
+  { rerollCooldownSeconds: null },
+  { rerollCooldownSeconds: -1 },
+  { rerollCooldownSeconds: 0.5 },
+])('rejects invalid profile field %j without losing local work', async (field) => {
+  const unresolvedSubmission = {
+    kind: 'rawPower' as const,
+    playerUid: 'old',
+    submissionId: 'pending',
+    amount: 63,
+    createdAt: 900,
+  };
+  store.setState({ ore: 123, pendingRawPower: 63, drillLevel: 1, unresolvedSubmission });
+  state().saveGame(storage);
+  const original = [...saved];
+  const read = (body: unknown) => state().loadProfile(auth, async () => Response.json(body));
+  await read({ exists: false, profile: null });
+  expect(state().profileLoaded).toBe(true);
+  await read({ exists: true, profile: { ...profile, ...field } });
+  expect(state()).toMatchObject({
+    playerUid: 'old',
+    ore: 123,
+    pendingRawPower: 63,
+    drillLevel: 1,
+    profile: null,
+    profileLoaded: false,
+    profileLoading: false,
+    unresolvedSubmission,
+  });
+  expect(state().profileError).toBeTruthy();
+  expect([...saved]).toEqual(original);
+  await read({ exists: true, profile: { ...profile, countryCode: null } });
+  expect(state()).toMatchObject({
+    profileLoaded: true,
+    profileError: null,
+    profile: { ...profile, countryCode: null },
+  });
+});

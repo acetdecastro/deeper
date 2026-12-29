@@ -24,6 +24,7 @@ import {
   createActiveTabController,
   type ActiveTabController,
   type TabStatus,
+  type RestoreIntent,
 } from './services/ownership';
 import { worldRequest, launchDepth } from './startup';
 import { useGameStore, type SyncTrigger } from './stores/gameStore';
@@ -33,7 +34,13 @@ const ACTIVITY_POLL_INTERVAL_MS = 60_000;
 const desktopQuery = '(min-width: 1180px) and (min-height: 650px)';
 const viewPreference = 'deeper:ui:cinematic';
 
-export default function App({ entering = false, started = false }) {
+export default function App({
+  entering = false,
+  intent,
+}: {
+  entering?: boolean;
+  intent?: RestoreIntent;
+}) {
   const [wide, setWide] = useState(() => matchMedia(desktopQuery).matches);
   const [cinematic, setCinematic] = useState(() => {
     try {
@@ -161,7 +168,7 @@ export default function App({ entering = false, started = false }) {
           else offlineReturnSyncPendingRef.current = true;
         }
       },
-      { current: () => auth.currentUser, started, missing: setRecoverUid },
+      { current: () => auth.currentUser, intent, missing: setRecoverUid },
     );
     tabControllerRef.current = controller;
     // A slow Firebase restore must not be taken as evidence of a new guest.
@@ -177,7 +184,7 @@ export default function App({ entering = false, started = false }) {
       controller.cleanup();
       tabControllerRef.current = null;
     };
-  }, [triggerSync, started]);
+  }, [triggerSync, intent]);
 
   // Only a hydrated owner may request a private profile. A successful link
   // has the same UID and needs neither a second fetch nor a store reset.

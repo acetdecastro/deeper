@@ -1,3 +1,4 @@
+import { createInitialPlayerState } from '../game/engine/simulation';
 import type { PlayerProgressState } from '../game/types';
 import { openCommitLedger, type Revision } from './commitLedger';
 import {
@@ -102,7 +103,11 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     return saved;
   }
 
-  function write(state: PlayerProgressState, storage?: Storage | null, signedOut?: true) {
+  function write(
+    state: PlayerProgressState,
+    storage?: Storage | null,
+    signedOut?: 'complete' | 'pending',
+  ) {
     if (!ledger) return writeGameSave(state, storage);
     const revision = { writer: ledger.writer, sequence: ++sequence };
     const result = writeGameSave(state, storage, revision, signedOut);
@@ -128,6 +133,13 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     const raw = localStorage.getItem(SAVE_STORAGE_KEY);
     if (!ledger || !raw || isForeignSave(raw)) throw new Error('Cannot verify local save');
     return raw;
+  }
+
+  async function publishMarker(phase: 'pending' | 'complete') {
+    if (!ledger || !write(createInitialPlayerState(Date.now()), undefined, phase).ok)
+      throw new Error('Cannot write sign-out checkpoint');
+    await publish();
+    verifyWrite();
   }
 
   async function park(uid: string) {
@@ -165,5 +177,5 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     latest = undefined;
   }
 
-  return { observe, load, write, publish, park, restore, verifyWrite, close };
+  return { observe, load, write, publish, publishMarker, park, restore, verifyWrite, close };
 }

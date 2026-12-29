@@ -22,11 +22,17 @@ export async function returning() {
   return existing || committed || hasSaveSignal(localStorage);
 }
 
-export function signedOut() {
+export function signedOutMarker() {
   const bytes = localStorage.getItem(SAVE_STORAGE_KEY);
-  if (!bytes) return false;
+  if (!bytes) return;
   const saved = parseAndValidateSaveV2(bytes);
-  return saved.status === 'ok' && saved.signedOut === true;
+  if (saved.status === 'ok' && saved.signedOut && saved.revision) {
+    return { revision: saved.revision, pending: !!saved.signOutPending };
+  }
+}
+
+export function signedOut() {
+  return !!signedOutMarker();
 }
 
 type World = Awaited<ReturnType<typeof fetchWorldFromServer>>;

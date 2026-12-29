@@ -72,19 +72,25 @@ write.
    bytes and ownership, and stores the complete serialized checkpoint under `miner:<uid>` in the
    existing `deeper:commits` object store. This uses an independent key with transactional readback.
    The database version and `latest` record format stay unchanged.
-3. The owner publishes and verifies a new, empty revision with optional `signedOut: true` before
-   calling Firebase sign-out. Inspection still checks history but routes this sentinel to launch. No
-   guest signup follows automatically. The inactive checkpoint remains on the device. Deliberate
-   entry from the sentinel can only restore the selected UID's checkpoint. A missing checkpoint
-   starts a fresh economy. A bad checkpoint blocks entry. The simulation reconciles once from the
-   saved cursor and writes a new active revision. The older checkpoint is never preferred over the
-   active V2.
-4. A crash before the empty revision leaves the current V2 authoritative. A crash after it leaves
-   the checkpoint recoverable, including when Firebase has not yet cleared its session. On a failed
-   save the player stays signed in. Resolve storage/quota errors and retry. On a provider failure
-   the owner attempts to restore the active slot. A queued or stale tab cannot treat a signed-out
-   marker as permission to create a guest.
-5. Firebase propagation cannot confer a Web Lock. A changed UID freezes the current tab and retires
+3. Sign-out publishes an empty V2 with `signedOut: true` and `signOutPending: true`. After
+   Firebase succeeds the owner retires its in-memory state, then publishes a **new revision**
+   containing only the signed-out flag and empty progress. Both markers route to launch. No guest
+   signup follows automatically. A final publication failure pauses the owner. Retry writes only
+   the empty marker. Signing out from the launch recovery screen seals its vacant slot under the
+   game lock before disconnecting the provider.
+4. A deliberate entry records the marker's writer and sequence at the click, along with the
+   intended identity and action. The game owner checks the exact revision and UID at acquisition,
+   under a non-queued identity lock and after reading the archive. If either lock is busy, nested
+   acquisition never waits. Stale requests stop before hydration, offline earnings or sync. Use
+   **Reload** to check the current session. A completed sign-out requires a fresh Google popup
+   result to restore a miner. Guest entry, including the download fallback, requires an empty
+   session and cannot read archived miners.
+5. A crash before the pending marker leaves the active V2 authoritative. A failed Firebase
+   sign-out lets the owner restore that V2. If the owner closes mid-operation and Firebase still
+   has the session, **Resume your Google miner** can recover the pending checkpoint. If the session
+   is gone, sign in again. The selected UID restores only its own archive. Missing archives start
+   fresh and invalid archives block entry. Offline reconciliation starts at the saved cursor.
+6. Firebase propagation cannot confer a Web Lock. A changed UID freezes the current tab and retires
    the old session after safe handoff. Private callbacks check owner and session generation. A late
    token, stale profile update or old response cannot credit a replacement miner. A link does not
    change this generation.
@@ -100,6 +106,13 @@ profile. If one exists or the check fails, resume as the guest and use the in-ga
 stale tab with a mismatched bound save offers a restricted recovery prompt. Only the original UID
 can resume that save.
 
+Phase 3D.1 applies the same profile check to launch and in-game guest replacement. Only HTTP 200
+with exactly `{"exists":false,"profile":null}` confirms absence. A positive response must contain
+the complete miner profile. Read errors, invalid fields, contradictory data or a 10-second request
+timeout keep the guest in place. Retry Google sign-in after the connection recovers. The switch
+confirmation checks the server again while the identity lock is held, then rechecks local progress.
+A rejected Web Lock API call during popup creation can retry once. A competing lock never retries.
+
 ## Validation boundary
 
 Use the README's isolated toolchain and `npm run test:e2e`. The local Vite proxy routes only the
@@ -112,7 +125,12 @@ interruption before SDK sign-out. Unit tests separately inject Firebase error co
 changes and ledger failures. The branded control uses a local unmodified G and a scoped Roboto
 Medium subset. Sources and license are in `public/assets/google/LICENSE.txt`.
 
-## Local verification and performance
+The Phase 3D.1 regressions use Node 24 Web Locks with simulated ledger commits and a real browser
+queue with delayed Firebase notifications. Three launch tabs, including a failed module download,
+wait through sign-out. The checks cover zero gameplay activation and network submissions, reload,
+interrupted sign-out, explicit restoration, invalid profile responses and successful retry.
+
+## Original Phase 3D measurements and performance follow-up
 
 The approved baseline was `d2fa196`. Node 24.22.3 clean installs, typechecks, builds and isolated
 E2E passed on the baseline and candidate. The test count rose from 161 to 206. The original

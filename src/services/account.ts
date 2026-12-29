@@ -10,7 +10,7 @@ import {
 import { auth } from '../firebase';
 import { useGameStore, type AuthContext } from '../stores/gameStore';
 import { fetchProfile } from './community';
-import { loadGameSave } from './persistence';
+import { loadGameSave, SAVE_STORAGE_KEY } from './persistence';
 import { hasSaveSignal, signedOut } from '../startup';
 
 export interface Account {
@@ -50,7 +50,7 @@ export function accountError(error: unknown) {
     case 'auth/operation-not-supported-in-this-environment':
       return 'Open DEEPER in Safari or Chrome with site storage enabled.';
     case 'guest-profile':
-      return 'Resume your guest first. Link Google from World → Miner Profile.';
+      return 'Guest protected. Retry or link from World → Miner Profile.';
     case 'auth/login-blocked':
       return 'Another tab changed your session. Reload before signing in.';
     default:
@@ -72,11 +72,16 @@ export function exclusive<T>(action: (granted: Promise<boolean>) => Promise<T>) 
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  void navigator.locks
-    .request('deeper:identity', { ifAvailable: true }, (lock) => {
+  // Chromium can reject the request before dispatching its callback during
+  // window.open on a repeat popup. Retry that API failure once. A null grant
+  // is real contention and must always lose, with no retry or queued wait.
+  const request = () =>
+    navigator.locks.request('deeper:identity', { ifAvailable: true }, (lock) => {
       decide(!!lock);
       if (lock) return held;
-    })
+    });
+  void request()
+    .catch(request)
     .catch(() => decide(false));
   return action(granted).finally(release);
 }
@@ -91,6 +96,7 @@ export async function openGoogle(guest?: User, recoverUid?: string) {
   const previous = auth.currentUser;
   if (guest && (guest !== previous || !guest.isAnonymous)) throw changed();
   if (!guest && !recoverUid && !vacant()) throw changed();
+  const marker = !guest && !recoverUid ? localStorage.getItem(SAVE_STORAGE_KEY) : null;
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   if (guest) {
@@ -114,7 +120,7 @@ export async function openGoogle(guest?: User, recoverUid?: string) {
         if (auth.currentUser !== previous) throw changed();
       }
       if (!recoverUid) {
-        if (!vacant()) throw changed();
+        if (!vacant() || marker !== localStorage.getItem(SAVE_STORAGE_KEY)) throw changed();
         return;
       }
       const saved = loadGameSave();

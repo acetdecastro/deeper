@@ -1,4 +1,5 @@
 import { createInitialPlayerState } from '../game/engine/simulation';
+import type { Revision } from './commitLedger';
 import type { LoadSaveResult } from './persistence';
 import type { useGameStore } from '../stores/gameStore';
 import { watchLegacyOwnership } from './legacyOwnership';
@@ -18,13 +19,36 @@ export type TabStatus =
   | 'failed'
   | 'unavailable';
 
+// Captured at the deliberate action, before inspection, popup or lock waits.
+// Only a fresh provider result can resume a completed sign-out as a miner.
+export type RestoreIntent = {
+  revision: Revision;
+  uid: string | null;
+  action: 'guest' | 'popup' | 'resume';
+};
+
+function authorized(saved: LoadSaveResult, intent: RestoreIntent | undefined, uid: string | null) {
+  return (
+    saved.status === 'ok' &&
+    saved.signedOut &&
+    saved.revision &&
+    intent &&
+    saved.revision.writer === intent.revision.writer &&
+    saved.revision.sequence === intent.revision.sequence &&
+    intent.uid === uid &&
+    (intent.action === 'guest'
+      ? uid === null
+      : !!uid && (intent.action === 'popup' || saved.signOutPending))
+  );
+}
+
 export function createActiveTabController(
   store: typeof useGameStore,
   report: (status: TabStatus) => void,
   onAcquired: () => void,
   session?: {
     current: () => { uid: string; isAnonymous: boolean } | null;
-    started: boolean;
+    intent?: RestoreIntent;
     missing?: (uid: string) => void;
   },
 ) {
@@ -35,6 +59,7 @@ export function createActiveTabController(
   let release: (() => void) | undefined;
   let disposed = false;
   let saving = false;
+  let signedOut = false;
   let changed = false;
   let acquired = false;
   let restoring = false;
@@ -86,30 +111,43 @@ export function createActiveTabController(
   // The grant and the exact V2 payload must both belong to this session.
   // In particular, a queued takeover is never permission to start a new miner.
   async function activate(confirmedLegacy = false) {
-    const user = session?.current();
-    let saved: LoadSaveResult = visibility.load(undefined, confirmedLegacy);
-    const resuming = saved.status === 'ok' && saved.signedOut;
-    if (session && resuming) {
-      if (!session.started || acquired) return retire();
-      restoring = true;
-      try {
-        saved = user ? await visibility.restore(user.uid) : { status: 'missing' };
-        if (!release || changed || disposed) return;
-        if (user?.uid !== session.current()?.uid) return retire();
-        const check = visibility.load();
-        if (check.status !== 'ok' || !check.signedOut || legacy.present()) {
-          throw new Error('Save changed during restoration');
-        }
-      } catch {
-        if (release && !changed && !disposed) {
-          report('unreadable');
-          relinquish();
-        }
-        return;
-      } finally {
-        restoring = false;
-      }
+    const saved = visibility.load(undefined, confirmedLegacy);
+    if (saved.status !== 'ok' || !saved.signedOut) {
+      return hydrate(saved, confirmedLegacy, false);
     }
+
+    const uid = session?.current()?.uid ?? null;
+    const intent = session?.intent;
+    if (acquired || !authorized(saved, intent, uid)) return retire();
+    const grant = release;
+    restoring = true;
+    try {
+      // Never queue behind an identity transition while holding the game
+      // lock. Keep both grants through the archive read and active write.
+      await navigator.locks.request('deeper:identity', { ifAvailable: true }, async (lock) => {
+        const live = () => grant === release && !changed && !disposed;
+        const valid = () =>
+          !legacy.present() &&
+          authorized(visibility.load(), intent, session?.current()?.uid ?? null);
+        if (!live()) return;
+        if (!lock || !valid()) return retire();
+        const archive: LoadSaveResult = uid ? await visibility.restore(uid) : { status: 'missing' };
+        if (!live()) return;
+        if (!valid()) return retire();
+        hydrate(archive, confirmedLegacy, true);
+      });
+    } catch {
+      if (grant === release && !changed && !disposed) {
+        report('unreadable');
+        relinquish();
+      }
+    } finally {
+      restoring = false;
+    }
+  }
+
+  function hydrate(saved: LoadSaveResult, confirmedLegacy: boolean, resuming: boolean) {
+    const user = session?.current();
     if (session && saved.status === 'ok') {
       const owner = saved.state.playerUid || saved.state.unresolvedSubmission?.playerUid;
       // A UID-less legacy/offline guest belongs to guest play. It is never
@@ -242,6 +280,20 @@ export function createActiveTabController(
     }
   }
 
+  // Once Firebase has signed out, even a failed final publication must
+  // never re-publish the miner. Retry only the empty completion revision.
+  async function finishSignOut() {
+    try {
+      await visibility.publishMarker('complete');
+      retire();
+      return true;
+    } catch {
+      store.setState({ saveError: 'Cannot confirm sign-out. Check local storage and retry.' });
+      report('failed');
+      return false;
+    }
+  }
+
   // A failed checkpoint retains the owner and its in-memory state.
   // Hold the game lock from the checkpoint through the signed-out revision.
   async function disconnect(uid: string, leave: () => Promise<void>) {
@@ -255,14 +307,12 @@ export function createActiveTabController(
       await visibility.publish();
       await visibility.park(uid);
       if (recovery || legacy.present() || session?.current()?.uid !== uid) throw new Error();
-      if (!visibility.write(createInitialPlayerState(Date.now()), undefined, true).ok)
-        throw new Error();
-      await visibility.publish();
-      visibility.verifyWrite();
+      await visibility.publishMarker('pending');
       if (recovery || legacy.present() || session?.current()?.uid !== uid) throw new Error();
       await leave();
-      retire();
-      return true;
+      signedOut = true;
+      state().retireIdentity();
+      return await finishSignOut();
     } catch {
       if (recovery) report(recovery);
       else if (changed) {
@@ -296,6 +346,13 @@ export function createActiveTabController(
   async function handoff() {
     if (!release || saving) return;
     if (restoring) return relinquish();
+    if (signedOut) {
+      saving = true;
+      await finishSignOut();
+      saving = false;
+      if (disposed) relinquish();
+      return;
+    }
     saving = true;
     report('saving');
     state().setSecondaryTab(true);
@@ -374,7 +431,8 @@ export function createActiveTabController(
   function claimLeadership() {
     if (disposed || (changed && !release)) return;
     if (release) {
-      if (recovery) confirmRecovery();
+      if (signedOut) void handoff();
+      else if (recovery) confirmRecovery();
       else if (state().isSecondaryTab) void handoff();
       return;
     }

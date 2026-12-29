@@ -697,10 +697,16 @@ it('warns and retries ordinary saves when the revision transaction fails', async
 
 // Exercise the real ownership queue and save visibility barrier. Only IndexedDB
 // and the final Firebase operation are simulated in these Node tests.
-const session = (uid: string, started = true) => ({
-  current: () => ({ uid, isAnonymous: false }),
-  started,
-});
+function session(uid: string, deliberate = true): NonNullable<Session> {
+  const marker = data.has(SAVE_STORAGE_KEY) && saved();
+  return {
+    current: () => ({ uid, isAnonymous: false }),
+    intent:
+      deliberate && marker?.signedOut
+        ? { uid, revision: marker.revision, action: marker.signOutPending ? 'resume' : 'popup' }
+        : undefined,
+  };
+}
 
 it('archives the exact pending receipt and grants a different miner a clean economy', async () => {
   const a = await owner(session('miner'));
@@ -899,7 +905,7 @@ it('cannot use legacy recovery to resume an owner whose Firebase session changed
 
 it('defers a competing takeover while the guest links and hands off the same balance once', async () => {
   const user = { uid: 'miner', isAnonymous: true };
-  const a = await owner({ current: () => user, started: true });
+  const a = await owner({ current: () => user });
   const b = await tab(session('miner', false));
   const popup = Promise.withResolvers<void>();
   const linking = a.controller.link(() => popup.promise);
@@ -930,4 +936,186 @@ it('keeps a signed-out checkpoint recoverable when parked bytes belong to anothe
   expect(b.status).toHaveBeenLastCalledWith('unreadable');
   expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
   expect((await owner(session('miner'))).state().ore).toBe(1);
+});
+
+it.each(['before', 'during'] as const)(
+  'retires all launches queued %s marker publication even with a delayed Firebase notification',
+  async (when) => {
+    const a = await owner(session('miner'));
+    const receipt = {
+      submissionId: 'pending-63',
+      amount: 63,
+      kind: 'rawPower' as const,
+      playerUid: 'miner',
+      createdAt: 99000,
+    };
+    a.store.setState({
+      ore: 123,
+      pendingRawPower: 63,
+      drillLevel: 1,
+      unresolvedSubmission: receipt,
+    });
+    const gate = Promise.withResolvers<void>();
+    if (when === 'before') ledger.barrier = gate.promise;
+    const leaving = a.controller.disconnect('miner', () =>
+      when === 'during' ? gate.promise : Promise.resolve(),
+    );
+    await drain();
+    const observed = saved();
+    expect(!!observed.signOutPending).toBe(when === 'during');
+    const waiting = await tab(session('miner'));
+    const fallback = await tab({
+      current: () => null,
+      intent: observed.signedOut
+        ? { action: 'guest', uid: null, revision: observed.revision }
+        : undefined,
+    });
+    const late = await tab(session('miner', false));
+    const contenders = [waiting, fallback, late];
+    const submit = vi.fn();
+    for (const t of contenders) {
+      t.acquired.mockImplementation(submit);
+      t.claim();
+    }
+    await drain();
+    expect(
+      (await navigator.locks.query()).pending?.filter((l) => l.name === 'deeper:game'),
+    ).toHaveLength(3);
+    gate.resolve();
+    expect(await leaving).toBe(true);
+    await drain();
+    const marker = data.get(SAVE_STORAGE_KEY);
+    const archived = ledger.parked.get('miner')!;
+    expect(saved()).toMatchObject({
+      signedOut: true,
+      ore: 0,
+      drillLevel: 0,
+      playerUid: null,
+      pendingRawPower: 0,
+      unresolvedSubmission: null,
+      revision: ledger.minimum,
+    });
+    expect(saved().signOutPending).toBeUndefined();
+    expect(saved().revision).not.toEqual(observed.revision);
+    expect(JSON.parse(archived)).toMatchObject({
+      ore: 123,
+      pendingRawPower: 63,
+      drillLevel: 1,
+      unresolvedSubmission: receipt,
+    });
+    for (const t of contenders) {
+      expect(t.status).toHaveBeenLastCalledWith('changed');
+      expect(t.acquired).not.toHaveBeenCalled();
+      expect(t.state()).toMatchObject({
+        isSecondaryTab: true,
+        hydrated: false,
+        identityRetired: true,
+      });
+      expect(t.state().dig()).toBe(0);
+      expect(t.state().saveGame()).toBe(false);
+      t.state().tick(60, 160000);
+      t.controller.sessionChanged();
+      t.claim();
+    }
+    await drain();
+    expect(submit).not.toHaveBeenCalled();
+    expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+    expect(ledger.parked.get('miner')).toBe(archived);
+    const back = await owner(session('miner'));
+    expect(back.state()).toMatchObject({
+      ore: 123,
+      pendingRawPower: 63,
+      drillLevel: 1,
+      unresolvedSubmission: receipt,
+    });
+    expect(back.acquired).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['resume', 'wrong uid', 'old revision', 'identity busy'] as const)(
+  'refuses %s authority for a completed sign-out before restoring any balance',
+  async (scenario) => {
+    const a = await owner(session('miner'));
+    a.state().dig();
+    expect(await a.controller.disconnect('miner', async () => {})).toBe(true);
+    const marker = data.get(SAVE_STORAGE_KEY);
+    const request = session('miner');
+    if (scenario === 'resume') request.intent!.action = 'resume';
+    if (scenario === 'wrong uid') request.current = () => ({ uid: 'other', isAnonymous: false });
+    if (scenario === 'old revision') request.intent!.revision.sequence--;
+    const b = await tab(request);
+    const check = async () => {
+      b.claim();
+      await drain();
+      expect(b.acquired).not.toHaveBeenCalled();
+      expect(b.status).toHaveBeenLastCalledWith('changed');
+      expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+    };
+    if (scenario === 'identity busy') await navigator.locks.request('deeper:identity', check);
+    else await check();
+  },
+);
+
+it.each(['identity', 'revision'])(
+  'checks %s again when the parked read finishes',
+  async (change) => {
+    const a = await owner(session('miner'));
+    a.state().dig();
+    await a.controller.disconnect('miner', async () => {});
+    const gate = Promise.withResolvers<void>();
+    ledger.restoreBarrier = gate.promise;
+    const request = session('miner');
+    const b = await tab(request);
+    b.claim();
+    await drain();
+    expect((await navigator.locks.query()).held?.map((l) => l.name)).toContain('deeper:identity');
+    if (change === 'identity') request.current = () => null;
+    else {
+      const next = saved();
+      next.revision.sequence++;
+      data.set(SAVE_STORAGE_KEY, JSON.stringify(next));
+    }
+    const latest = data.get(SAVE_STORAGE_KEY);
+    gate.resolve();
+    await drain();
+    expect(b.acquired).not.toHaveBeenCalled();
+    expect(data.get(SAVE_STORAGE_KEY)).toBe(latest);
+    expect(b.state().hydrated).toBe(false);
+  },
+);
+
+it('allows a subsequent deliberate guest entry without consuming archived progress', async () => {
+  const a = await owner(session('miner'));
+  a.state().dig();
+  await a.controller.disconnect('miner', async () => {});
+  const archive = ledger.parked.get('miner');
+  const b = await owner({
+    current: () => null,
+    intent: { action: 'guest', uid: null, revision: saved().revision },
+  });
+  expect(b.state()).toMatchObject({ ore: 0, pendingRawPower: 0, playerUid: null });
+  expect(saved().signedOut).toBeUndefined();
+  expect(ledger.parked.get('miner')).toBe(archive);
+});
+
+it('retries only an empty revision after the provider has already signed out', async () => {
+  const a = await owner(session('miner'));
+  a.state().dig();
+  const b = await tab(session('miner'));
+  const logout = async () => {
+    b.claim();
+    ledger.fail = true;
+  };
+  expect(await a.controller.disconnect('miner', logout)).toBe(false);
+  await drain();
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(a.state().saveGame()).toBe(false);
+  expect(saved().signedOut).toBe(true);
+  ledger.fail = false;
+  a.claim();
+  await drain();
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(saved()).toMatchObject({ signedOut: true, ore: 0, revision: ledger.minimum });
+  expect(saved().signOutPending).toBeUndefined();
+  expect(JSON.parse(ledger.parked.get('miner')!).ore).toBe(1);
 });

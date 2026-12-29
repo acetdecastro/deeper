@@ -2,8 +2,17 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { onIdTokenChanged, signOut, type User } from 'firebase/auth';
 import { auth } from '../firebase';
 import { useGameStore, hasGuestProgress } from '../stores/gameStore';
-import type { ActiveTabController } from './ownership';
-import { accountError, ensureGuest, exclusive, openGoogle, vacant, type Account } from './account';
+import { signedOutMarker } from '../startup';
+import type { ActiveTabController, RestoreIntent } from './ownership';
+import {
+  accountError,
+  ensureGuest,
+  exclusive,
+  getAuthContext,
+  openGoogle,
+  vacant,
+  type Account,
+} from './account';
 
 const cannotSave = 'Couldn’t verify your save. Check site storage, then try again.';
 const unavailable = 'Check your connection and try again.';
@@ -11,11 +20,18 @@ const state = useGameStore.getState;
 
 function emptyGuest() {
   const s = state();
-  return s.profileLoaded && !s.profileLoading && !s.profileError && !hasGuestProgress(s);
+  return (
+    !!s.playerUid &&
+    s.profileUid === s.playerUid &&
+    s.profileLoaded &&
+    !s.profileLoading &&
+    !s.profileError &&
+    !hasGuestProgress(s)
+  );
 }
 
 export function useAccount(
-  start: () => void,
+  start: (intent?: RestoreIntent) => void,
   owner?: RefObject<ActiveTabController | null>,
   recoverUid?: string,
 ): Account {
@@ -93,7 +109,7 @@ export function useAccount(
     setCollision(false);
     setMessage(label);
     void action()
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         const feedback = accountError(error);
         if (recoverUid && (error as { code?: string })?.code === 'auth/login-blocked') {
           setMessage('Choose the original Google account for this save.');
@@ -105,6 +121,14 @@ export function useAccount(
           auth.currentUser?.isAnonymous &&
           !state().isSecondaryTab
         ) {
+          if (!hasGuestProgress(state()) && !emptyGuest()) {
+            await state().loadProfile(getAuthContext);
+            if (state().isSecondaryTab) return;
+            if (!state().profileLoaded || state().profileError) {
+              setMessage('Couldn’t verify your guest. Try signing in again.');
+              return;
+            }
+          }
           setMessage('');
           setCollision(true);
         } else
@@ -135,9 +159,24 @@ export function useAccount(
       }
       const previous = auth.currentUser;
       if (!owner) {
-        if (!previous || previous.isAnonymous) await openGoogle();
+        const marker = signedOutMarker();
+        const popup = !previous || previous.isAnonymous || (marker && !marker.pending);
+        // A still-live provider session can resume an interrupted checkpoint.
+        // Never issue that permission alongside an in-flight sign-out.
+        if (marker?.pending && !popup && !(await exclusive((granted) => granted))) {
+          start();
+          return;
+        }
+        const user = popup ? await openGoogle() : previous;
+        if (!user) throw new Error();
         setMessage('');
-        start();
+        start(
+          marker && {
+            revision: marker.revision,
+            uid: user.uid,
+            action: popup ? 'popup' : 'resume',
+          },
+        );
         return;
       }
       if (
@@ -170,6 +209,13 @@ export function useAccount(
           (switching && !emptyGuest())
         )
           return false;
+        if (switching) {
+          // The original read can be stale by the time the player confirms.
+          await state().loadProfile(getAuthContext);
+          if (!emptyGuest() || user !== auth.currentUser || state().isSecondaryTab) {
+            throw { code: 'guest-profile' };
+          }
+        }
         const logout = async () => {
           if (auth.currentUser !== user) throw new Error();
           leaving.current = true;
@@ -180,9 +226,27 @@ export function useAccount(
           }
         };
         if (owner) return owner.current?.disconnect(user.uid, logout);
-        if (!vacant()) return false;
-        await logout();
-        return true;
+        // A recovered session can also sign out directly on the launch screen.
+        // Seal the vacant slot first, invalidating any pending resume requests.
+        return navigator.locks.request('deeper:game', { ifAvailable: true }, async (lock) => {
+          if (!lock || !vacant()) return false;
+          const visibility = state().saveVisibility;
+          try {
+            await visibility.observe(new AbortController().signal, () => !vacant());
+            const saved = visibility.load();
+            if (
+              !vacant() ||
+              (saved.status !== 'missing' && !(saved.status === 'ok' && saved.signedOut))
+            )
+              return false;
+            await visibility.publishMarker('complete');
+            if (!vacant()) return false;
+            await logout();
+            return true;
+          } finally {
+            visibility.close();
+          }
+        });
       });
       if (ok) window.location.reload();
       else setMessage(cannotSave);
