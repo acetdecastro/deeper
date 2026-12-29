@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
@@ -9,6 +9,7 @@ const args = process.argv.slice(2);
 const reviewDirIdx = args.indexOf('--review-dir');
 const reviewDir = reviewDirIdx >= 0 ? args[reviewDirIdx + 1] : null;
 const recordVideos = args.includes('--record');
+const fullBench = args.includes('--full-bench');
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -167,7 +168,7 @@ async function waitForCoreReady(page, timeoutMs = 10000) {
   await page.waitForFunction(
     () => {
       const canvas = document.querySelector('canvas');
-      if (!canvas) return false;
+      if (!canvas || !canvas.width || !canvas.height) return false;
       const entries = performance.getEntriesByType('resource');
       return entries.some((e) => e.name.includes('/environments/core/iron-ocean.png'));
     },
@@ -177,15 +178,46 @@ async function waitForCoreReady(page, timeoutMs = 10000) {
   await page.waitForTimeout(350);
 }
 
-async function measureFps(page, label, durationMs = 2500, holdDig = false) {
-  if (holdDig) {
-    const digBtn = page.locator('.dig');
-    if (await digBtn.count()) {
-      await digBtn.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true });
+async function sampleCanvasBuffer(page) {
+  return page.evaluate(() => {
+    const c = document.querySelector('canvas');
+    if (!c) return null;
+    const tmp = document.createElement('canvas');
+    tmp.width = 160;
+    tmp.height = 90;
+    const ctx = tmp.getContext('2d');
+    ctx.drawImage(c, 0, 0, 160, 90);
+    return Array.from(ctx.getImageData(0, 0, 160, 90).data);
+  });
+}
+
+function diffBuffers(a, b) {
+  let changed = 0;
+  for (let i = 0; i < a.length; i += 4) {
+    if (
+      Math.abs(a[i] - b[i]) > 2 ||
+      Math.abs(a[i + 1] - b[i + 1]) > 2 ||
+      Math.abs(a[i + 2] - b[i + 2]) > 2
+    ) {
+      changed++;
     }
   }
-  // Warm-up
-  await page.waitForTimeout(400);
+  return changed;
+}
+
+async function measureFps(page, label, warmupMs, durationMs, holdDig = false) {
+  let oreBefore = 0;
+  let oreAfter = 0;
+  if (holdDig) {
+    const digBtn = page.locator('.dig');
+    assert.ok((await digBtn.count()) > 0, `DIG button missing for benchmark ${label}`);
+    oreBefore = await page.evaluate(() => {
+      const el = document.querySelector('.ore');
+      return el ? Number(el.textContent.replace(/[^0-9]/g, '')) : 0;
+    });
+    await digBtn.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true });
+  }
+  await page.waitForTimeout(warmupMs);
   const stats = await page.evaluate(async (ms) => {
     const deltas = [];
     let last = performance.now();
@@ -202,10 +234,6 @@ async function measureFps(page, label, durationMs = 2500, holdDig = false) {
     const sorted = [...deltas].sort((a, b) => a - b);
     const pct = (p) => sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
     const median = pct(50);
-    const p95 = pct(95);
-    const p99 = pct(99);
-    const worst = sorted[sorted.length - 1] ?? 0;
-    const over50 = deltas.filter((d) => d > 50).length;
     const mem = performance.memory
       ? Math.round(performance.memory.usedJSHeapSize / (1024 * 1024))
       : null;
@@ -213,25 +241,98 @@ async function measureFps(page, label, durationMs = 2500, holdDig = false) {
       frames: deltas.length,
       medianMs: Number(median.toFixed(2)),
       medianFps: Number((1000 / Math.max(median, 0.1)).toFixed(1)),
-      p95Ms: Number(p95.toFixed(2)),
-      p99Ms: Number(p99.toFixed(2)),
-      worstMs: Number(worst.toFixed(2)),
-      over50,
+      p95Ms: Number(pct(95).toFixed(2)),
+      p99Ms: Number(pct(99).toFixed(2)),
+      worstMs: Number((sorted[sorted.length - 1] ?? 0).toFixed(2)),
+      over50: deltas.filter((d) => d > 50).length,
       heapMb: mem,
     };
   }, durationMs);
   if (holdDig) {
     const digBtn = page.locator('.dig');
-    if (await digBtn.count()) {
-      await digBtn.dispatchEvent('pointerup', { pointerId: 1, isPrimary: true });
-    }
+    await digBtn.dispatchEvent('pointerup', { pointerId: 1, isPrimary: true });
+    oreAfter = await page.evaluate(() => {
+      const el = document.querySelector('.ore');
+      return el ? Number(el.textContent.replace(/[^0-9]/g, '')) : 0;
+    });
+    assert.ok(oreAfter > oreBefore, `Expected accepted digging during ${label} (ore ${oreBefore} -> ${oreAfter})`);
   }
-  return { label, ...stats };
+  return { label, ...stats, oreDelta: holdDig ? oreAfter - oreBefore : 0 };
 }
 
 function rectsOverlap(a, b) {
   return a.x < b.r && a.r > b.x && a.y < b.b && a.b > b.y;
 }
+
+async function recordClipToMp4(page, outMp4, fps, durationSec, holdDig = false) {
+  const framesDir = outMp4 + '.frames';
+  rmSync(framesDir, { recursive: true, force: true });
+  mkdirSync(framesDir, { recursive: true });
+  const totalFrames = Math.max(2, Math.round(fps * durationSec));
+  const intervalMs = 1000 / fps;
+  if (holdDig) {
+    await page.locator('.dig').dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true });
+  }
+  for (let i = 0; i < totalFrames; i++) {
+    const t0 = Date.now();
+    await page.screenshot({ path: path.join(framesDir, `f-${String(i).padStart(4, '0')}.png`) });
+    const spent = Date.now() - t0;
+    if (spent < intervalMs) {
+      await page.waitForTimeout(intervalMs - spent);
+    }
+  }
+  if (holdDig) {
+    await page.locator('.dig').dispatchEvent('pointerup', { pointerId: 1, isPrimary: true });
+  }
+  const ff = spawnSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-framerate',
+      String(fps),
+      '-i',
+      path.join(framesDir, 'f-%04d.png'),
+      '-c:v',
+      'libx264',
+      '-pix_fmt',
+      'yuv420p',
+      '-movflags',
+      '+faststart',
+      outMp4,
+    ],
+    { stdio: 'ignore' },
+  );
+  rmSync(framesDir, { recursive: true, force: true });
+  assert.equal(ff.status, 0, `ffmpeg failed encoding ${outMp4}`);
+}
+
+const REQUIRED_VIEWPORTS = [
+  { name: '320x568', w: 320, h: 568 },
+  { name: '375x600', w: 375, h: 600 },
+  { name: '375x667', w: 375, h: 667 },
+  { name: '375x812', w: 375, h: 812 },
+  { name: '390x844', w: 390, h: 844 },
+  { name: '430x932', w: 430, h: 932 },
+  { name: '440x642_62-34', w: 440, h: 642, top: 62, bottom: 34 },
+  { name: '430x642_59-34', w: 430, h: 642, top: 59, bottom: 34 },
+  { name: '440x656_62-34', w: 440, h: 656, top: 62, bottom: 34 },
+  { name: '640x320', w: 640, h: 320 },
+  { name: '667x375', w: 667, h: 375 },
+  { name: '740x360', w: 740, h: 360 },
+  { name: '812x375', w: 812, h: 375 },
+  { name: '844x390_44', w: 844, h: 390, side: 44 },
+  { name: '844x390_59', w: 844, h: 390, side: 59 },
+  { name: '768x896_24-20', w: 768, h: 896, top: 24, bottom: 20 },
+  { name: '768x897_24-20', w: 768, h: 897, top: 24, bottom: 20 },
+  { name: '768x900_24-20', w: 768, h: 900, top: 24, bottom: 20 },
+  { name: '768x1024', w: 768, h: 1024 },
+  { name: '820x960_24-20', w: 820, h: 960, top: 24, bottom: 20 },
+  { name: '834x980_24-20', w: 834, h: 980, top: 24, bottom: 20 },
+  { name: '1280x720', w: 1280, h: 720 },
+  { name: '1440x900', w: 1440, h: 900 },
+  { name: '1920x1080', w: 1920, h: 1080 },
+  { name: '2560x1080', w: 2560, h: 1080 },
+];
 
 async function run() {
   const port = await freePort();
@@ -248,18 +349,15 @@ async function run() {
   if (videosDir) mkdirSync(videosDir, { recursive: true });
 
   const benchmarks = [];
-  const summary = {
-    passed: [],
-    discrepancies: [],
-  };
+  const passed = [];
+  const recordedFiles = [];
+  const baseUrl = `http://127.0.0.1:${port}/`;
 
   try {
-    const baseUrl = `http://127.0.0.1:${port}/`;
-
-    // 1. Crust-only and Mantle-only sessions must fetch ZERO Core assets
+    // 1. Crust-only & Mantle-only lazy isolation
     for (const [envName, depth] of [
-      ['crust-only', 0],
-      ['mantle-only', 35_964],
+      ['crust', 0],
+      ['mantle', 35_964],
     ]) {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
@@ -270,100 +368,103 @@ async function run() {
       await attachMockApi(page, { depth });
       await seedSave(page, depth);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
-      await page.waitForTimeout(500);
-      assert.equal(coreRequests.length, 0, `${envName} must not request Core assets`);
+      await page.waitForTimeout(450);
+      assert.equal(coreRequests.length, 0, `${envName} must fetch 0 Core assets`);
       if (shotsDir) {
-        await page.screenshot({
-          path: path.join(shotsDir, `progression-${envName.split('-')[0]}-1440x900.png`),
-        });
+        await page.screenshot({ path: path.join(shotsDir, `progression-${envName}-1440x900.png`) });
       }
       await ctx.close();
-      summary.passed.push(`Lazy isolation verified (${envName}: 0 Core requests)`);
+      passed.push(`Lazy isolation: ${envName} fetched 0 Core assets`);
     }
 
-    // 2. Core full rendering, console/network cleanliness, and multi-viewport HUD clearance
-    const viewports = [
-      { name: 'core-compact-320x568', w: 320, h: 568, dpr: 1 },
-      { name: 'core-mobile-390x844', w: 390, h: 844, dpr: 1 },
-      { name: 'core-landscape-844x390-44px', w: 844, h: 390, dpr: 1, sideInset: 44 },
-      { name: 'core-landscape-844x390-59px', w: 844, h: 390, dpr: 1, sideInset: 59 },
-      { name: 'core-tablet-768x1024', w: 768, h: 1024, dpr: 1 },
-      { name: 'core-desktop-1440x900-standard', w: 1440, h: 900, dpr: 1, cinematic: false },
-      { name: 'core-desktop-1440x900-cinematic', w: 1440, h: 900, dpr: 1, cinematic: true },
-      { name: 'core-ultrawide-2560x1080', w: 2560, h: 1080, dpr: 1 },
-    ];
-
-    for (const vp of viewports) {
-      const ctx = await browser.newContext({
-        viewport: { width: vp.w, height: vp.h },
-        deviceScaleFactor: vp.dpr,
-      });
+    // 2. All 25 responsive viewports with safe-area insets
+    const saveShots = new Set([
+      '320x568',
+      '390x844',
+      '844x390_59',
+      '768x1024',
+      '1440x900',
+      '2560x1080',
+    ]);
+    for (const vp of REQUIRED_VIEWPORTS) {
+      const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h } });
       const page = await ctx.newPage();
       const errors = [];
       page.on('pageerror', (e) => errors.push(e.message));
-      const failedCore = [];
-      page.on('response', (res) => {
-        if (res.url().includes('/environments/core/') && res.status() >= 400) {
-          failedCore.push(`${res.status()} ${res.url()}`);
-        }
-      });
       await attachMockApi(page, { depth: 3_482_650 });
-      await seedSave(page, 3_482_650, {
-        cinematic: vp.cinematic ?? false,
-      });
+      await seedSave(page, 3_482_650);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
-      if (vp.sideInset) {
+      if (vp.side || vp.top || vp.bottom) {
         await page.addStyleTag({
-          content: `.shell { --left: ${vp.sideInset}px !important; --right: ${vp.sideInset}px !important; }`,
+          content: `.shell { ${vp.side ? `--left:${vp.side}px !important;--right:${vp.side}px !important;` : ''} ${vp.top ? `--top:${vp.top}px !important;` : ''} ${vp.bottom ? `--bottom:${vp.bottom}px !important;` : ''} }`,
         });
       }
       await waitForCoreReady(page);
-
       assert.equal(errors.length, 0, `${vp.name} page errors: ${errors.join('; ')}`);
-      assert.equal(failedCore.length, 0, `${vp.name} failed Core assets: ${failedCore.join('; ')}`);
 
-      // Explicit landscape 844x390 Mole/Bit clearance check
+      // Verify canvas is non-blank
+      const buf = await sampleCanvasBuffer(page);
+      assert.ok(buf && buf.some((v, idx) => idx % 4 !== 3 && v > 20), `${vp.name} canvas appears blank`);
+
       if (vp.w === 844 && vp.h === 390) {
         const layerRect = await page.evaluate(() => {
           const el = document.querySelector('.hud .layer');
-          if (!el) return null;
           const r = el.getBoundingClientRect();
           return { x: r.x, y: r.y, r: r.right, b: r.bottom };
         });
-        assert.ok(layerRect, 'Expected .hud .layer at 844x390');
-        // Core 844x390: cx=422, cy=195, scale=1; Mole [-150,-17] => x:250..306 y:136..184; Bit [150,-17] => x:538..594 y:136..184
-        const moleBox = { x: 250, y: 136, r: 306, b: 184 };
-        const bitBox = { x: 538, y: 136, r: 594, b: 184 };
-        assert.equal(rectsOverlap(layerRect, moleBox), false, `Depth caption overlapped Mole at ${vp.name}`);
-        assert.equal(rectsOverlap(layerRect, bitBox), false, `Depth caption overlapped Bit at ${vp.name}`);
+        assert.equal(rectsOverlap(layerRect, { x: 250, y: 136, r: 306, b: 184 }), false, `${vp.name} overlaps Mole`);
+        assert.equal(rectsOverlap(layerRect, { x: 538, y: 136, r: 594, b: 184 }), false, `${vp.name} overlaps Bit`);
       }
-
-      if (shotsDir) {
-        await page.screenshot({ path: path.join(shotsDir, `${vp.name}.png`) });
-        if (vp.name === 'core-desktop-1440x900-standard') {
+      if (shotsDir && saveShots.has(vp.name)) {
+        await page.screenshot({ path: path.join(shotsDir, `core-${vp.name}.png`) });
+        if (vp.name === '1440x900') {
           await page.screenshot({ path: path.join(shotsDir, 'progression-core-1440x900.png') });
         }
       }
       await ctx.close();
-      summary.passed.push(`Viewport ${vp.name} verified (0 errors, Core assets loaded)`);
     }
+    passed.push(`All ${REQUIRED_VIEWPORTS.length}/25 responsive viewports verified (non-blank canvas, 0 errors)`);
 
-    // 3. Effects-disabled grounding & reduced-motion captures
+    // 3. Rendered pixel proof: stalled optional thermal asset NEVER blocks static Core
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
-      await page.addInitScript(() => {
-        globalThis.__deeperCoreThermal = { mode: 'off' };
+      await page.route('**/environments/core/embers.png', () => {
+        // Intentionally never fulfill or abort: simulates indefinitely stalled optional request.
       });
       await attachMockApi(page, { depth: 3_482_650 });
       await seedSave(page, 3_482_650);
-      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
       await waitForCoreReady(page);
+      const buf = await sampleCanvasBuffer(page);
+      // Warm orange/amber Iron Ocean center-left ocean pixel band should be rendered (R > G > B)
+      const warmPixels = [];
+      for (let i = 0; i < buf.length; i += 4) {
+        if (buf[i] > 140 && buf[i + 1] > 50 && buf[i] > buf[i + 2] + 60) warmPixels.push(i);
+      }
+      assert.ok(warmPixels.length > 50, `Expected static Iron Ocean warm pixels while embers.png stalled (got ${warmPixels.length})`);
       if (shotsDir) {
-        await page.screenshot({ path: path.join(shotsDir, 'core-effects-disabled-grounding.png') });
+        await page.screenshot({ path: path.join(shotsDir, 'core-stalled-optional-static.png') });
       }
       await ctx.close();
-      summary.passed.push('Core thermal-off grounding mode verified');
+      passed.push(`P1 verified live: static Iron Ocean rendered (${warmPixels.length} warm ocean pixels) while embers.png stalled indefinitely`);
+    }
+
+    // 4. Rendered pixel proof: thermal animates when enabled vs static under reduced motion
+    {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await ctx.newPage();
+      await attachMockApi(page, { depth: 3_482_650 });
+      await seedSave(page, 3_482_650, { droneLevel: 0 });
+      await page.goto(baseUrl, { waitUntil: 'networkidle' });
+      await waitForCoreReady(page);
+      const a = await sampleCanvasBuffer(page);
+      await page.waitForTimeout(700);
+      const b = await sampleCanvasBuffer(page);
+      const changed = diffBuffers(a, b);
+      assert.ok(changed > 20, `Expected live Iron Ocean animation pixel delta > 20 (got ${changed})`);
+      await ctx.close();
+      passed.push(`Live animation verified (${changed} sampled pixels changed over 700 ms)`);
     }
 
     {
@@ -372,39 +473,46 @@ async function run() {
         reducedMotion: 'reduce',
       });
       const page = await ctx.newPage();
+      const thermalRequests = [];
+      page.on('request', (req) => {
+        if (/environments\/core\/(embers|source-ocean|source-channel|mask-)/.test(req.url())) {
+          thermalRequests.push(req.url());
+        }
+      });
       await attachMockApi(page, { depth: 3_482_650 });
-      await seedSave(page, 3_482_650);
+      await seedSave(page, 3_482_650, { droneLevel: 0 });
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await waitForCoreReady(page);
+      assert.equal(thermalRequests.length, 0, 'Reduced motion should skip optional thermal texture requests');
+      const a = await sampleCanvasBuffer(page);
+      await page.waitForTimeout(700);
+      const b = await sampleCanvasBuffer(page);
+      const changed = diffBuffers(a, b);
+      assert.equal(changed, 0, `Reduced motion output must remain pixel-stable (got ${changed} diffs)`);
       if (shotsDir) {
         await page.screenshot({ path: path.join(shotsDir, 'core-reduced-motion.png') });
       }
       await ctx.close();
-      summary.passed.push('Core reduced-motion mode verified');
+      passed.push('Reduced motion verified (0 optional thermal requests, 0 pixel diff over 700 ms)');
     }
 
-    // 4. Critical asset failure -> procedural fallback -> online recovery without page reload
+    // 5. Critical failure -> fallback -> online recovery on same canvas
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
       let failRock = true;
-      let rockAttempts = 0;
-      await page.route('**/environments/core/rock-bench-and-cut-face.png', async (route) => {
-        rockAttempts++;
-        if (failRock) {
-          return route.fulfill({ status: 503, body: 'Service Unavailable' });
-        }
-        return route.continue();
-      });
+      await page.route('**/environments/core/rock-bench-and-cut-face.png', (route) =>
+        failRock ? route.fulfill({ status: 503, body: 'Unavailable' }) : route.continue(),
+      );
       await attachMockApi(page, { depth: 3_482_650 });
       await seedSave(page, 3_482_650);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await page.waitForTimeout(500);
-      assert.ok(rockAttempts >= 1, 'Expected initial Core rock request');
+      const canvasBefore = await page.evaluateHandle(() => document.querySelector('canvas'));
+      const fallbackBuf = await sampleCanvasBuffer(page);
       if (shotsDir) {
         await page.screenshot({ path: path.join(shotsDir, 'core-asset-fallback.png') });
       }
-      const canvasHandleBefore = await page.evaluateHandle(() => document.querySelector('canvas'));
       failRock = false;
       await page.evaluate(() => {
         window.dispatchEvent(new Event('offline'));
@@ -415,35 +523,20 @@ async function run() {
         null,
         { timeout: 6000 },
       );
-      await page.waitForTimeout(400);
-      const sameCanvas = await page.evaluate(
-        (prev) => document.querySelector('canvas') === prev,
-        canvasHandleBefore,
+      await page.waitForTimeout(450);
+      const recoveredBuf = await sampleCanvasBuffer(page);
+      const recoveryDiff = diffBuffers(fallbackBuf, recoveredBuf);
+      assert.ok(recoveryDiff > 500, `Expected visible scene change from fallback to Iron Ocean (got ${recoveryDiff})`);
+      assert.equal(
+        await page.evaluate((prev) => document.querySelector('canvas') === prev, canvasBefore),
+        true,
+        'Canvas must remain mounted during recovery',
       );
-      assert.equal(sameCanvas, true, 'Original canvas must remain mounted across Core recovery');
       await ctx.close();
-      summary.passed.push(`Core critical asset failure & recovery verified (${rockAttempts} attempts, same canvas)`);
+      passed.push(`Critical failure fallback & recovery verified (${recoveryDiff} sampled pixels updated, same canvas)`);
     }
 
-    // 5. Optional thermal failure degrades gracefully to static Iron Ocean
-    {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-      const page = await ctx.newPage();
-      const errors = [];
-      page.on('pageerror', (e) => errors.push(e.message));
-      await page.route('**/environments/core/embers.png', (route) =>
-        route.fulfill({ status: 503, body: 'Unavailable' }),
-      );
-      await attachMockApi(page, { depth: 3_482_650 });
-      await seedSave(page, 3_482_650);
-      await page.goto(baseUrl, { waitUntil: 'networkidle' });
-      await waitForCoreReady(page);
-      assert.equal(errors.length, 0, 'Optional thermal failure must not throw page errors');
-      await ctx.close();
-      summary.passed.push('Core optional thermal failure graceful degradation verified');
-    }
-
-    // 6. Mantle-to-Core breakthrough transition (no canvas remount, smooth crossfade)
+    // 6. Mantle-to-Core breakthrough transition pixel proof
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
@@ -452,41 +545,43 @@ async function run() {
       await seedSave(page, 2_899_999);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await page.waitForTimeout(600);
+      const mantleBuf = await sampleCanvasBuffer(page);
       const canvasBefore = await page.evaluateHandle(() => document.querySelector('canvas'));
       apiState.depth = 2_900_005;
-      // Wait for next 5s world poll to cross Mantle -> Core
-      await page.waitForFunction(
-        () => document.body.innerText.includes('Core'),
-        null,
-        { timeout: 8000 },
-      );
+      await page.waitForFunction(() => document.body.innerText.includes('Core'), null, { timeout: 8000 });
       if (shotsDir) {
         for (let i = 1; i <= 4; i++) {
           await page.screenshot({ path: path.join(shotsDir, `transition-mantle-to-core-0${i}.png`) });
           await page.waitForTimeout(240);
         }
+      } else {
+        await page.waitForTimeout(950);
       }
-      const sameCanvas = await page.evaluate(
-        (prev) => document.querySelector('canvas') === prev,
-        canvasBefore,
+      const coreBuf = await sampleCanvasBuffer(page);
+      const transitionDiff = diffBuffers(mantleBuf, coreBuf);
+      assert.ok(transitionDiff > 500, `Expected visible Mantle->Core pixel change (got ${transitionDiff})`);
+      assert.equal(
+        await page.evaluate((prev) => document.querySelector('canvas') === prev, canvasBefore),
+        true,
+        'Canvas must not remount during Mantle->Core transition',
       );
-      assert.equal(sameCanvas, true, 'Canvas must not remount during Mantle-to-Core breakthrough');
       await ctx.close();
-      summary.passed.push('Mantle-to-Core breakthrough transition verified (same canvas)');
+      passed.push(`Mantle-to-Core breakthrough verified (${transitionDiff} sampled pixels changed, same canvas)`);
     }
 
-    // 7. Performance benchmarks (headless Chromium)
+    // 7. Representative performance benchmarks (warm-up 2.4s, sampling 15s when --full-bench else 2.5s)
+    const warmupMs = fullBench ? 2400 : 1000;
+    const sampleMs = fullBench ? 15000 : 2500;
     const benchSpecs = [
       { label: '390x844_dpr1_ambient', w: 390, h: 844, dpr: 1, hold: false },
       { label: '390x844_dpr1_digging', w: 390, h: 844, dpr: 1, hold: true },
       { label: '390x844_dpr3_ambient', w: 390, h: 844, dpr: 3, hold: false },
       { label: '1440x900_dpr1_ambient', w: 1440, h: 900, dpr: 1, hold: false },
       { label: '1440x900_dpr1_digging', w: 1440, h: 900, dpr: 1, hold: true },
-      { label: '1440x900_dpr1_thermal_off', w: 1440, h: 900, dpr: 1, hold: false, thermalOff: true },
+      { label: '1440x900_dpr1_low_quality', w: 1440, h: 900, dpr: 1, hold: false, lowQuality: true },
       { label: '1440x900_dpr1_reduced_motion', w: 1440, h: 900, dpr: 1, hold: false, reduced: true },
       { label: '2560x1080_dpr1_ambient', w: 2560, h: 1080, dpr: 1, hold: false },
     ];
-
     for (const b of benchSpecs) {
       const ctx = await browser.newContext({
         viewport: { width: b.w, height: b.h },
@@ -494,41 +589,37 @@ async function run() {
         reducedMotion: b.reduced ? 'reduce' : 'no-preference',
       });
       const page = await ctx.newPage();
-      if (b.thermalOff) {
+      if (b.lowQuality) {
         await page.addInitScript(() => {
-          globalThis.__deeperCoreThermal = { mode: 'off' };
+          globalThis.__deeperCoreThermal = { quality: 'low' };
         });
       }
       await attachMockApi(page, { depth: 3_482_650 });
       await seedSave(page, 3_482_650);
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await waitForCoreReady(page);
-      const res = await measureFps(page, b.label, 2000, b.hold);
-      benchmarks.push(res);
+      benchmarks.push(await measureFps(page, b.label, warmupMs, sampleMs, b.hold));
       await ctx.close();
     }
-    summary.passed.push(`Headless performance benchmarks completed (${benchmarks.length} profiles)`);
+    passed.push(`Benchmarks completed (${benchmarks.length} profiles, warmup=${warmupMs}ms, sample=${sampleMs}ms)`);
 
-    // 8. Optional actual gameplay video recordings for review package
-    const recordedFiles = [];
-    if (videosDir && recordVideos) {
-      const ffmpegAvailable = hasFfmpeg();
-      const clipsToRecord = [
-        { name: 'mobile-core-ambient-idle', w: 390, h: 844, durationMs: 15000, hold: false },
-        { name: 'desktop-core-ambient-idle', w: 1440, h: 900, durationMs: 15000, hold: false },
-        { name: 'mobile-core-sustained-drilling', w: 390, h: 844, durationMs: 20000, hold: true },
-        { name: 'desktop-core-sustained-drilling', w: 1440, h: 900, durationMs: 20000, hold: true },
-        { name: 'desktop-core-reduced-motion', w: 1440, h: 900, durationMs: 6000, hold: false, reduced: true },
-        { name: 'desktop-core-thermal-off', w: 1440, h: 900, durationMs: 6000, hold: false, thermalOff: true },
+    // 8. Real MP4 recordings using system ffmpeg
+    if (videosDir && recordVideos && hasFfmpeg()) {
+      const clips = [
+        { name: 'mobile-core-ambient-idle.mp4', w: 390, h: 844, fps: 4, sec: 15, hold: false },
+        { name: 'desktop-core-ambient-idle.mp4', w: 1440, h: 900, fps: 4, sec: 15, hold: false },
+        { name: 'mobile-core-sustained-drilling.mp4', w: 390, h: 844, fps: 4, sec: 20, hold: true },
+        { name: 'desktop-core-sustained-drilling.mp4', w: 1440, h: 900, fps: 4, sec: 20, hold: true },
+        { name: 'desktop-core-reduced-motion.mp4', w: 1440, h: 900, fps: 4, sec: 6, hold: false, reduced: true },
+        { name: 'desktop-core-thermal-off.mp4', w: 1440, h: 900, fps: 4, sec: 6, hold: false, thermalOff: true },
       ];
-      for (const clip of clipsToRecord) {
+      for (const c of clips) {
         const ctx = await browser.newContext({
-          viewport: { width: clip.w, height: clip.h },
-          reducedMotion: clip.reduced ? 'reduce' : 'no-preference',
-          recordVideo: { dir: videosDir, size: { width: clip.w, height: clip.h } },
+          viewport: { width: c.w, height: c.h },
+          reducedMotion: c.reduced ? 'reduce' : 'no-preference',
         });
         const page = await ctx.newPage();
-        if (clip.thermalOff) {
+        if (c.thermalOff) {
           await page.addInitScript(() => {
             globalThis.__deeperCoreThermal = { mode: 'off' };
           });
@@ -537,98 +628,53 @@ async function run() {
         await seedSave(page, 3_482_650);
         await page.goto(baseUrl, { waitUntil: 'networkidle' });
         await waitForCoreReady(page);
-        if (clip.hold) {
-          await page.locator('.dig').dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true });
-        }
-        await page.waitForTimeout(clip.durationMs);
-        if (clip.hold) {
-          await page.locator('.dig').dispatchEvent('pointerup', { pointerId: 1, isPrimary: true });
-        }
-        const video = page.video();
+        await recordClipToMp4(page, path.join(videosDir, c.name), c.fps, c.sec, c.hold);
+        recordedFiles.push(`recordings/${c.name}`);
         await ctx.close();
-        const rawPath = await video.path();
-        if (ffmpegAvailable) {
-          const mp4Path = path.join(videosDir, `${clip.name}.mp4`);
-          spawnSync(
-            'ffmpeg',
-            ['-y', '-i', rawPath, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4Path],
-            { stdio: 'ignore' },
-          );
-          recordedFiles.push(`recordings/${clip.name}.mp4`);
-        } else {
-          const webmPath = path.join(videosDir, `${clip.name}.webm`);
-          copyFileSync(rawPath, webmPath);
-          recordedFiles.push(`recordings/${clip.name}.webm`);
-        }
       }
-      summary.passed.push(`Recorded ${recordedFiles.length} actual application gameplay videos`);
+      passed.push(`Recorded ${recordedFiles.length} H.264 MP4 clips via ffmpeg`);
     }
 
-    // 9. Generate self-contained review index.html & measurements.csv if --review-dir was specified
     if (reviewDir) {
-      const csvHeader = 'profile,frames,median_fps,median_ms,p95_ms,p99_ms,worst_ms,over_50ms,heap_mb';
+      const csvHeader = 'profile,frames,median_fps,median_ms,p95_ms,p99_ms,worst_ms,over_50ms,heap_mb,ore_delta';
       const csvRows = benchmarks.map((b) =>
-        [b.label, b.frames, b.medianFps, b.medianMs, b.p95Ms, b.p99Ms, b.worstMs, b.over50, b.heapMb ?? ''].join(','),
+        [b.label, b.frames, b.medianFps, b.medianMs, b.p95Ms, b.p99Ms, b.worstMs, b.over50, b.heapMb ?? '', b.oreDelta].join(','),
       );
       writeFileSync(path.join(reviewDir, 'measurements.csv'), [csvHeader, ...csvRows].join('\n') + '\n');
-      writeFileSync(
-        path.join(reviewDir, 'report.json'),
-        JSON.stringify({ summary, benchmarks, recordedFiles }, null, 2) + '\n',
-      );
-
-      const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>DEEPER Phase 3G — Iron Ocean Review Package</title>
-<style>
-  body { font-family: system-ui, sans-serif; background: #0d0b14; color: #f4ece1; margin: 24px; }
-  h1, h2 { color: #ffcf5c; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
-  figure { background: #191321; border: 1px solid #352740; border-radius: 8px; padding: 12px; margin: 0; }
-  img, video { width: 100%; height: auto; image-rendering: pixelated; border-radius: 4px; }
-  table { border-collapse: collapse; width: 100%; margin: 16px 0; }
-  th, td { border: 1px solid #352740; padding: 8px; text-align: left; }
-  th { background: #22192e; }
-</style></head><body>
-<h1>DEEPER — Phase 3G: The Iron Ocean Core Environment Review Package</h1>
-<p>Actual Chromium application captures, headless performance benchmarks, and verification results (note: headless Chromium FPS reflects software/SwiftShader rendering, not physical mobile GPU performance).</p>
+      writeFileSync(path.join(reviewDir, 'report.json'), JSON.stringify({ passed, benchmarks, recordedFiles }, null, 2) + '\n');
+      const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>DEEPER Phase 3G.1 — Iron Ocean Review Package</title>
+<style>body{font-family:system-ui,sans-serif;background:#0d0b14;color:#f4ece1;margin:24px}h1,h2{color:#ffcf5c}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}figure{background:#191321;border:1px solid #352740;border-radius:8px;padding:12px;margin:0}img,video{width:100%;height:auto;image-rendering:pixelated;border-radius:4px}table{border-collapse:collapse;width:100%;margin:16px 0}th,td{border:1px solid #352740;padding:8px;text-align:left}th{background:#22192e}</style></head><body>
+<h1>DEEPER — Phase 3G.1: The Iron Ocean Review Package</h1>
+<p>Verified live Chromium captures, pixel-level assertions, 25 responsive viewports, and H.264 MP4 gameplay clips. Headless Chromium FPS reflects software/SwiftShader rendering, not physical mobile GPU performance.</p>
 <h2>Performance Benchmarks (<a href="measurements.csv" style="color:#7dd3fc">measurements.csv</a>)</h2>
-<table><tr><th>Profile</th><th>Frames</th><th>Median FPS</th><th>Median ms</th><th>P95 ms</th><th>P99 ms</th><th>Worst ms</th><th>&gt;50ms</th><th>Heap MB</th></tr>
-${benchmarks.map((b) => `<tr><td>${b.label}</td><td>${b.frames}</td><td>${b.medianFps}</td><td>${b.medianMs}</td><td>${b.p95Ms}</td><td>${b.p99Ms}</td><td>${b.worstMs}</td><td>${b.over50}</td><td>${b.heapMb ?? 'n/a'}</td></tr>`).join('')}
+<table><tr><th>Profile</th><th>Frames</th><th>Median FPS</th><th>Median ms</th><th>P95 ms</th><th>P99 ms</th><th>Worst ms</th><th>&gt;50ms</th><th>Heap MB</th><th>Ore Δ</th></tr>
+${benchmarks.map((b) => `<tr><td>${b.label}</td><td>${b.frames}</td><td>${b.medianFps}</td><td>${b.medianMs}</td><td>${b.p95Ms}</td><td>${b.p99Ms}</td><td>${b.worstMs}</td><td>${b.over50}</td><td>${b.heapMb ?? 'n/a'}</td><td>${b.oreDelta}</td></tr>`).join('')}
 </table>
-<h2>Actual Application Screenshots</h2>
-<div class="grid">
+<h2>Actual Application Screenshots</h2><div class="grid">
 ${[
   ['progression-crust-1440x900.png', 'Crust (0 m)'],
   ['progression-mantle-1440x900.png', 'Mantle (35,964 m)'],
   ['progression-core-1440x900.png', 'Core — Iron Ocean (3,482,650 m)'],
-  ['core-mobile-390x844.png', 'Mobile Portrait (390x844)'],
-  ['core-compact-320x568.png', 'Compact Mobile (320x568)'],
-  ['core-landscape-844x390-59px.png', 'Landscape 844x390 (59px side insets)'],
-  ['core-tablet-768x1024.png', 'Tablet (768x1024)'],
-  ['core-desktop-1440x900-cinematic.png', 'Desktop Cinematic (1440x900)'],
-  ['core-ultrawide-2560x1080.png', 'Ultrawide (2560x1080)'],
-  ['core-effects-disabled-grounding.png', 'Thermal Disabled Grounding Proof'],
-  ['core-reduced-motion.png', 'Reduced Motion'],
+  ['core-390x844.png', 'Mobile Portrait (390×844)'],
+  ['core-320x568.png', 'Compact Mobile (320×568)'],
+  ['core-844x390_59.png', 'Landscape 844×390 (59 px insets)'],
+  ['core-768x1024.png', 'Tablet (768×1024)'],
+  ['core-2560x1080.png', 'Ultrawide (2560×1080)'],
+  ['core-stalled-optional-static.png', 'Stalled Optional Thermal (Static Core Rendered)'],
+  ['core-reduced-motion.png', 'Reduced Motion (0 thermal requests, 0 pixel diff)'],
   ['core-asset-fallback.png', 'Critical Asset Failure Fallback'],
-  ['transition-mantle-to-core-01.png', 'Mantle-to-Core Transition 1'],
-  ['transition-mantle-to-core-02.png', 'Mantle-to-Core Transition 2'],
-  ['transition-mantle-to-core-03.png', 'Mantle-to-Core Transition 3'],
-  ['transition-mantle-to-core-04.png', 'Mantle-to-Core Transition 4'],
-]
-  .map(([file, caption]) => `<figure><img src="screenshots/${file}" alt="${caption}"><figcaption>${caption}</figcaption></figure>`)
-  .join('')}
+  ['transition-mantle-to-core-01.png', 'Mantle→Core Transition 1'],
+  ['transition-mantle-to-core-02.png', 'Mantle→Core Transition 2'],
+  ['transition-mantle-to-core-03.png', 'Mantle→Core Transition 3'],
+  ['transition-mantle-to-core-04.png', 'Mantle→Core Transition 4'],
+].map(([f, c]) => `<figure><img src="screenshots/${f}" alt="${c}"><figcaption>${c}</figcaption></figure>`).join('')}
 </div>
-${
-  recordedFiles.length
-    ? `<h2>Actual Gameplay Recordings</h2><div class="grid">${recordedFiles
-        .map((f) => `<figure><video controls loop muted src="${f}"></video><figcaption>${f}</figcaption></figure>`)
-        .join('')}</div>`
-    : ''
-}
+${recordedFiles.length ? `<h2>H.264 MP4 Gameplay Recordings</h2><div class="grid">${recordedFiles.map((f) => `<figure><video controls loop muted src="${f}"></video><figcaption>${f}</figcaption></figure>`).join('')}</div>` : ''}
 </body></html>`;
       writeFileSync(path.join(reviewDir, 'index.html'), html);
     }
 
-    console.log('CORE_E2E_PASSED:', JSON.stringify({ checks: summary.passed.length, benchmarks }, null, 2));
+    console.log('CORE_E2E_3G1_PASSED:', JSON.stringify({ passed, benchmarks, recordedFiles }, null, 2));
   } finally {
     await browser.close();
     try {

@@ -397,9 +397,93 @@ export function createIronOceanThermal(
 }
 
 function readDiagnosticOverrides(): CoreThermalOptions | undefined {
+  if (!import.meta.env.DEV) return undefined;
   if (typeof globalThis === 'undefined') return undefined;
   const overrides = (globalThis as Record<string, unknown>).__deeperCoreThermal;
   return overrides && typeof overrides === 'object' ? (overrides as CoreThermalOptions) : undefined;
+}
+
+export type ThermalQuality = 'high' | 'low';
+
+/**
+ * Hysteresis-protected thermal quality adapter driven by sustained frame timing.
+ * - Starts at 'high' (24 Hz, full authored ambient/dig budgets).
+ * - Downgrades to 'low' (12 Hz, 6 ambient / 8 dig slots, shimmer/currents/
+ *   disturbances/fragments/bounce/surge disabled) only after sustained slow
+ *   rendering (>= 16 of 24 recent frames > 42 ms, after a 2,000 ms grace period).
+ * - Recovers to 'high' only after an 8,000 ms cooldown AND 120 consecutive
+ *   fast frames (<= 24 ms), preventing oscillation.
+ * Never alters drilling machine, pilot, or companion animation quality.
+ */
+export class ThermalQualityController {
+  private quality: ThermalQuality = 'high';
+  private elapsedMs = 0;
+  private downgradedAtMs = -Infinity;
+  private slowWindow: number[] = [];
+  private fastStreak = 0;
+
+  get current(): ThermalQuality {
+    return this.quality;
+  }
+
+  recordFrame(deltaMs: number): ThermalQuality {
+    if (!Number.isFinite(deltaMs) || deltaMs <= 0) return this.quality;
+    this.elapsedMs += deltaMs;
+
+    if (this.quality === 'high') {
+      if (this.elapsedMs < 2000) return this.quality;
+      this.slowWindow.push(deltaMs);
+      if (this.slowWindow.length > 24) this.slowWindow.shift();
+      if (this.slowWindow.length === 24) {
+        const slowCount = this.slowWindow.filter((d) => d > 42).length;
+        if (slowCount >= 16) {
+          this.quality = 'low';
+          this.downgradedAtMs = this.elapsedMs;
+          this.slowWindow.length = 0;
+          this.fastStreak = 0;
+        }
+      }
+      return this.quality;
+    }
+
+    if (this.elapsedMs - this.downgradedAtMs < 8000) {
+      this.fastStreak = 0;
+      return this.quality;
+    }
+    if (deltaMs <= 24) {
+      this.fastStreak++;
+      if (this.fastStreak >= 120) {
+        this.quality = 'high';
+        this.fastStreak = 0;
+        this.slowWindow.length = 0;
+      }
+    } else {
+      this.fastStreak = 0;
+    }
+    return this.quality;
+  }
+
+  reset(): void {
+    this.quality = 'high';
+    this.elapsedMs = 0;
+    this.downgradedAtMs = -Infinity;
+    this.slowWindow.length = 0;
+    this.fastStreak = 0;
+  }
+}
+
+function tryCreateThermal(
+  art: Art,
+  profile: CoreProfile,
+): ReturnType<typeof createIronOceanThermal> | null {
+  const needed = coreThermalAssets(profile);
+  const loadedImages: Record<string, HTMLImageElement> = {};
+  for (const id of needed) {
+    const img = art.get(envAssetKey('core', id));
+    if (!img) return null;
+    loadedImages[id] = img;
+  }
+  return createIronOceanThermal(loadedImages, profile);
 }
 
 export function core(
@@ -447,29 +531,23 @@ export function core(
   }
   frontCache.globalAlpha = 1;
 
-  // Bind thermal atmosphere only if all required thermal textures for this profile are loaded.
-  let thermal: ReturnType<typeof createIronOceanThermal> | null = null;
-  if (!unlit) {
-    const needed = coreThermalAssets(profile);
-    const loadedImages: Record<string, HTMLImageElement> = {};
-    let allPresent = true;
-    for (const id of needed) {
-      const img = art.get(envAssetKey('core', id));
-      if (!img) {
-        allPresent = false;
-        break;
-      }
-      loadedImages[id] = img;
-    }
-    if (allPresent) {
-      thermal = createIronOceanThermal(loadedImages, profile);
-    }
-  }
+  // Bind thermal atmosphere if already loaded; optional textures may also attach
+  // in-place later via attachThermal(art) without rebuilding static surfaces.
+  let thermal: ReturnType<typeof createIronOceanThermal> | null = unlit
+    ? null
+    : tryCreateThermal(art, profile);
 
   return {
     stage,
-    hasThermal: thermal !== null,
-    behind(ms: number, reduced: boolean, digStrength = 0) {
+    get hasThermal() {
+      return thermal !== null;
+    },
+    attachThermal(nextArt: Art): boolean {
+      if (unlit || thermal) return thermal !== null;
+      thermal = tryCreateThermal(nextArt, profile);
+      return thermal !== null;
+    },
+    behind(ms: number, reduced: boolean, digStrength = 0, quality: ThermalQuality = 'high') {
       stage.setTransform(2, 0, 0, 2, cx * 2, cy * 2);
       stage.globalAlpha = 1;
       stage.fillStyle = BASE_FILL;
@@ -482,7 +560,7 @@ export function core(
         const opts: CoreThermalOptions = {
           mode: strength > 0.01 ? 'dig' : 'ambient',
           strength,
-          quality: 'high',
+          quality,
           reduceMotion: reduced,
           ...overrides,
         };

@@ -12,7 +12,7 @@ import {
 } from './assets';
 import { crust } from './crust';
 import { mantle } from './mantle';
-import { core, coreThermalAssets, type CoreProfile } from './core';
+import { core, coreThermalAssets, ThermalQualityController, type CoreProfile, type ThermalQuality } from './core';
 import { RigMotion } from './rigMotion';
 import { machine, tip } from './machine';
 import { camera, type Camera, type Viewport } from './viewport';
@@ -22,7 +22,9 @@ export type Feedback = 'impact' | 'upgrade' | 'sync' | 'breakthrough';
 export type LayerSelector = () => LayerId | boolean;
 interface EnvironmentSurface {
   stage: Brush;
-  behind(ms: number, reduced: boolean, digStrength?: number): void;
+  hasThermal?: boolean;
+  attachThermal?(art: Art): boolean;
+  behind(ms: number, reduced: boolean, digStrength?: number, quality?: ThermalQuality): void;
   front(ms: number, reduced: boolean, active: boolean): void;
   present(c: Brush, shake: number): void;
 }
@@ -49,6 +51,10 @@ function coreProfileFor(framing: Camera): CoreProfile {
         ? 'tablet'
         : 'phone'
       : 'wide';
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 function makeBit(c: Brush) {
@@ -88,7 +94,7 @@ const bands = [
   [3, '#fff1da'],
 ] as const;
 
-function environmentReady(env: EnvironmentId, framing: Camera, art: Art, unlit: boolean): boolean {
+export function environmentReady(env: EnvironmentId, framing: Camera, art: Art, unlit: boolean): boolean {
   const specs = environmentTextures[env];
   if (env === 'crust') {
     return framing.placements.every((p) => {
@@ -97,16 +103,11 @@ function environmentReady(env: EnvironmentId, framing: Camera, art: Art, unlit: 
     });
   }
   if (env === 'core') {
+    // Only critical scene layers gate static Iron Ocean readiness. Pending or
+    // failed optional thermal textures must never block static Core rendering.
     for (const p of framing.placements) {
       if (unlit && p.asset === 'contact-shade') continue;
       if (!art.has(envAssetKey('core', p.asset))) return false;
-    }
-    if (!unlit) {
-      // Optional thermal assets may either load or fail cleanly without blocking the static Core base.
-      for (const id of coreThermalAssets(coreProfileFor(framing))) {
-        const key = envAssetKey('core', id);
-        if (!art.has(key) && !art.failed?.has(key)) return false;
-      }
     }
     return true;
   }
@@ -250,26 +251,37 @@ export function createScene(
   }
 
   let digStrength = 0;
+  const thermalQuality = new ThermalQualityController();
+  const requestedThermalProfiles = new Set<CoreProfile>();
+
+  function requestCoreThermal(envCamera: Camera) {
+    if (unlit || prefersReducedMotion()) return;
+    const profile = coreProfileFor(envCamera);
+    if (requestedThermalProfiles.has(profile)) return;
+    requestedThermalProfiles.add(profile);
+    for (const id of coreThermalAssets(profile)) {
+      art.environment(id, 'core');
+    }
+  }
 
   function requestEnvironmentAssets(env: EnvironmentId, envCamera: Camera) {
-    if (requestedEnvs.has(env)) return;
-    requestedEnvs.add(env);
-    const specs = environmentTextures[env];
-    for (const p of envCamera.placements) {
-      const spec = specs[p.asset];
-      if (
-        !unlit ||
-        (!spec.effects &&
-          !(env === 'mantle' && p.asset === 'track-shadow') &&
-          !(env === 'core' && p.asset === 'contact-shade'))
-      ) {
-        art.environment(p.asset, env);
+    if (!requestedEnvs.has(env)) {
+      requestedEnvs.add(env);
+      const specs = environmentTextures[env];
+      for (const p of envCamera.placements) {
+        const spec = specs[p.asset];
+        if (
+          !unlit ||
+          (!spec.effects &&
+            !(env === 'mantle' && p.asset === 'track-shadow') &&
+            !(env === 'core' && p.asset === 'contact-shade'))
+        ) {
+          art.environment(p.asset, env);
+        }
       }
     }
-    if (env === 'core' && !unlit) {
-      for (const id of coreThermalAssets(coreProfileFor(envCamera))) {
-        art.environment(id, 'core');
-      }
+    if (env === 'core') {
+      requestCoreThermal(envCamera);
     }
   }
 
@@ -283,6 +295,7 @@ export function createScene(
     const target = resolveLayerId(layerSelector);
     if (art.retryEnvironment?.(target, reason)) {
       requestedEnvs.delete(target);
+      if (target === 'core') requestedThermalProfiles.clear();
     }
   }
 
@@ -293,15 +306,18 @@ export function createScene(
 
     if (enteredTarget && art.retryEnvironment?.(target)) {
       requestedEnvs.delete(target);
+      if (target === 'core') requestedThermalProfiles.clear();
     }
 
     const targetCamera = camera(view.width, view.height, target);
     requestEnvironmentAssets(target, targetCamera);
 
-    const loadedCount = countLoadedAssets(target, targetCamera, art, unlit);
     const ready = environmentReady(target, targetCamera, art, unlit);
+    // Optional Core thermal textures attach in-place and never trigger a static rebuild.
+    const loadedCount =
+      target === 'core' ? 0 : countLoadedAssets(target, targetCamera, art, unlit);
 
-    if (ready && (activeLayer !== target || !world || loadedCount !== activeLoadedCount)) {
+    if (ready && (activeLayer !== target || !world || (target !== 'core' && loadedCount !== activeLoadedCount))) {
       const previous = world;
       const previousLayer = activeLayer;
       framing = targetCamera;
@@ -321,6 +337,13 @@ export function createScene(
       } else {
         outgoing = undefined;
         transitionStart = -Infinity;
+      }
+    } else if (ready && target === 'core' && activeLayer === 'core' && world && !unlit) {
+      if (!prefersReducedMotion()) {
+        requestCoreThermal(targetCamera);
+        if (!world.hasThermal) {
+          world.attachThermal?.(art);
+        }
       }
     } else if (!ready && hasCriticalFailure(target, targetCamera, art, unlit)) {
       // Critical failure for the target layer must drop any stale previous-layer world
@@ -352,6 +375,7 @@ export function createScene(
       activeLoadedCount = 0;
       scenery = undefined;
       requestedEnvs.clear();
+      requestedThermalProfiles.clear();
       const target = resolveLayerId(layerSelector);
       art.retryEnvironment?.(target);
       framing = camera(view.width, view.height, target);
@@ -407,6 +431,11 @@ export function createScene(
         digStrength = Math.max(0, digStrength - ms / 350);
       }
 
+      const activeQuality: ThermalQuality =
+        activeLayer === 'core' && !reduced && !unlit && world?.hasThermal
+          ? thermalQuality.recordFrame(ms)
+          : thermalQuality.current;
+
       // Resolve Crust->Mantle and Mantle->Core crossfade progress; direct switch under reduced motion.
       let transitionAlpha = 1;
       if (outgoing) {
@@ -420,9 +449,9 @@ export function createScene(
 
       c = world?.stage ?? output;
       if (world) {
-        world.behind(age, reduced, digStrength);
+        world.behind(age, reduced, digStrength, activeQuality);
         if (outgoing && transitionAlpha < 1) {
-          outgoing.behind(age, reduced, 0);
+          outgoing.behind(age, reduced, 0, activeQuality);
           c.save();
           c.setTransform(1, 0, 0, 1, 0, 0);
           c.globalAlpha = 1 - transitionAlpha;

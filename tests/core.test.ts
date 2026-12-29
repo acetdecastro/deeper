@@ -9,7 +9,8 @@ import { getLayerForDepth } from '../src/game/progression/layers';
 import { clips, coreTextures, envAssetKey, loadArt } from '../src/rendering/assets';
 import { CORE_THERMAL_CONTROLS, coreThermalAssets } from '../src/rendering/core';
 import { mirrorX } from '../src/rendering/characterAnimations';
-import { resolveLayerId } from '../src/rendering/scene';
+import { resolveLayerId, environmentReady } from '../src/rendering/scene';
+import { ThermalQualityController } from '../src/rendering/core';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -221,5 +222,74 @@ it('preserves Batch 01C 56x48 companion frames and mirrored pivots (34,42) / (22
     expect(clip.pivot).toEqual({ x: 34, y: 42 });
     expect(mirrorX(clip.pivot.x, clip.frameWidth, true)).toBe(22);
     expect(mirrorX(clip.pivot.x, clip.frameWidth, false)).toBe(34);
+  }
+});
+
+it('never blocks static Core readiness on pending or failed optional thermal assets', () => {
+  const c = camera(1440, 900, 'core');
+  const failed = new Set<string>();
+  const mockArt = Object.assign(new Map<string, HTMLImageElement>(), {
+    miners() {},
+    environment() {},
+    failed,
+  });
+
+  // Missing critical scene asset must return false.
+  expect(environmentReady('core', c, mockArt, false)).toBe(false);
+
+  // Load all critical scene assets while ALL optional thermal assets remain indefinitely pending.
+  for (const p of c.placements) {
+    mockArt.set(envAssetKey('core', p.asset), {} as HTMLImageElement);
+  }
+  expect(environmentReady('core', c, mockArt, false)).toBe(true);
+
+  // One or more failed optional thermal assets must still keep static Core ready.
+  failed.add(envAssetKey('core', 'embers'));
+  failed.add(envAssetKey('core', 'source-ocean'));
+  expect(environmentReady('core', c, mockArt, false)).toBe(true);
+
+  // Missing critical asset again must return false immediately.
+  mockArt.delete(envAssetKey('core', 'rock-bench-and-cut-face'));
+  expect(environmentReady('core', c, mockArt, false)).toBe(false);
+  // Restore rock, remove contact-shade: unlit mode remains ready without contact-shade.
+  mockArt.set(envAssetKey('core', 'rock-bench-and-cut-face'), {} as HTMLImageElement);
+  mockArt.delete(envAssetKey('core', 'contact-shade'));
+  expect(environmentReady('core', c, mockArt, false)).toBe(false);
+  expect(environmentReady('core', c, mockArt, true)).toBe(true);
+});
+
+it('adapts thermal quality with hysteresis without oscillating on brief spikes', () => {
+  const ctrl = new ThermalQualityController();
+  expect(ctrl.current).toBe('high');
+
+  // Inside 2,000 ms grace period: slow frames must not downgrade.
+  for (let i = 0; i < 30; i++) ctrl.recordFrame(55);
+  expect(ctrl.current).toBe('high');
+
+  // Past grace period, a brief 4-frame spike must not downgrade.
+  for (let i = 0; i < 24; i++) ctrl.recordFrame(16.7);
+  for (let i = 0; i < 4; i++) ctrl.recordFrame(60);
+  expect(ctrl.current).toBe('high');
+
+  // Sustained slow frames (>= 16 of 24 > 42 ms) downgrade to low.
+  for (let i = 0; i < 20; i++) ctrl.recordFrame(55);
+  expect(ctrl.current).toBe('low');
+
+  // Fast frames before the 8,000 ms cooldown must NOT upgrade back early.
+  for (let i = 0; i < 120; i++) ctrl.recordFrame(16.7);
+  expect(ctrl.current).toBe('low');
+
+  // Advance past cooldown (8,000 ms) + 120 consecutive fast frames (120+480 = 600 -> 10,020 ms).
+  for (let i = 0; i < 600; i++) ctrl.recordFrame(16.7);
+  expect(ctrl.current).toBe('high');
+});
+
+it('ships all 12 Core thermal exclusion masks at exact 544x332 dimensions', () => {
+  for (const profile of ['phone', 'tablet', 'wide'] as const) {
+    for (const kind of ['current', 'light', 'particles', 'shimmer'] as const) {
+      const id = `mask-${kind}-${profile}`;
+      const png = readFileSync(`public/assets/deeper/environments/core/${id}.png`);
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([544, 332]);
+    }
   }
 });
