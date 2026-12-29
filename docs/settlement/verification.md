@@ -10,7 +10,7 @@ Use a complete Git checkout containing commit f5fe4b0def127e9ed36edadc94dd9e51a9
 npm ci
 npm test
 npm run typecheck
-node_modules/.bin/tsc --noEmit --target es2024 --module esnext --moduleResolution bundler --resolveJsonModule --strict --skipLibCheck tests/settlement/*.ts tests/expedition.test.ts
+node_modules/.bin/tsc --noEmit --target es2024 --module esnext --moduleResolution bundler --resolveJsonModule --strict --skipLibCheck tests/settlement/*.ts tests/expedition.test.ts tests/receiptIntegrity.test.ts tests/legacySettlement.test.ts
 npm run build
 node scripts/guards.mjs
 python3 tests/settlement/check.py
@@ -22,7 +22,37 @@ The Python harness creates and destroys its own networkless container, including
 
 For independent historical comparisons, extract just tools/economy-simulator/model-export from the pinned Git object to an isolated temporary tree with the same relative src, sql, package.json and installed dependencies. Run tsx sql-check.ts from the temporary repository root using the path to the script. From model-export run tsx verify-contract.ts and tsx --test checks.ts pacing-checks.ts launch-checks.ts final-checks.ts contract-checks.ts.
 
-## Correctness
+## 5B.1.1 receipt integrity review
+
+Compared the same two new Vitest files against the unmodified server and examples from `903fa9d6b5f53f3a6a3d8cbe133460e9f5e4cd3d` and this revision. Copy only those two tests into a disposable archive of that commit with installed dependencies to reproduce. Use `node_modules/.bin/vitest run tests/receiptIntegrity.test.ts tests/legacySettlement.test.ts --reporter=verbose`. The real route receives controlled RPC replies in the v1 tests. Legacy tests stub the outbound database response below the SQL Connect adapter.
+
+| Input or state | Reviewed implementation | Corrected |
+|---|---|---|
+| ID `another` for POST `example` | 200 | 503 reconcile |
+| Receipt generation 3 for POST generation 2 | 200 | 503 reconcile |
+| 13,000 requested and 8,904 deferred for a 12,000 offer | 200 | 503 reconcile |
+| 4,096 applied and zero ticks | 200 | 503 reconcile |
+| Generation 3 / `another` lookup returning generation 2 / `example` | 200 | 503 reconcile |
+| Zero applied with ticks, an open current expedition with terminal surplus, or malformed history row | 200 | 503 reconcile |
+| P0005 with `REFRESH_REQUIRED:23505` | 409 duplicate | 409 generation mismatch, currentWorldGeneration 23505 |
+| XX000 mentioning 23505 or unrelated unique constraint | 409 duplicate | 503 reconcile |
+| XX000 mentioning P0004, P0005 or P0006 | 429 or 409 | 503 reconcile |
+| Legacy unrelated errors mentioning P0005 | 409 refresh | 502 upstream error |
+| P0007 with `Paused` | 503 generic reconciliation | 503 admission paused |
+| Owner receipt with 7,904 deferred | Claim ID only | ID plus ALLOWANCE_EXCEEDED and UNRESOLVED |
+| No deferred power | Reason and status absent | Claim ID, reason and status explicitly null |
+
+Here **503 reconcile** means `RECONCILE_BEFORE_RETRY`. The five independent failures, single-field lookup mismatches and impossible dispositions never become acknowledgements. The route first checks the receipt schema, then compares the validated request fields before the revision fence observes any snapshot. A malformed reply carrying a spurious generation 99 did not prevent reading generation 3 and reconciling the original generation 2 key. Account revision 91 and an absent current budget remained independent of receipt revision 1.
+
+* The comparison produced 47 expected failures and 41 passing controls on the reviewed revision. All 88 passed after correction (77 v1 and 11 legacy), alongside the original six HTTP projection tests. Full repository run passed 520 tests across 25 files. No existing assertion was removed.
+* An early legacy test captured a mock call after Vitest had cleared it. The final harness captures the handler directly. The initial v1 comparison could leave queued replies after an intentional failure. The final comparison resets the mock before every case. An intermediate strict typecheck caught loss of the typed receipt on a union of views. Parsing the applicable response schema restored type narrowing. A separate disposable PostgreSQL test confirmed a 61-second cooldown with a competing timestamp 100 ms later than transaction start.
+* The emulator test on the reviewed version reached the correct 4,096 applied and 7,904 deferred, then failed on absent claim reason. The corrected run passed authenticated lookup and exact replay during pause, after closure and after a synthetic rollover to 23,505. Each phase checked two owner history pages (50 zero receipts, then the original partial). The new expedition score was zero and lifetime stayed 4,096. Foreign and absent keys were indistinguishable. Neither public projection contained private recovery fields. The eight-user exercise completed 120 HTTP commits with 1,200 units applied.
+* PostgREST 12.2.12 returned HTTP 409 for the controlled 23505 conflict and HTTP 500 for P0004–P0007 with null details and hint. Tests capture the structured envelopes from real local RPCs. The [error table](api.md#recovery-at-the-sql-boundary) documents browser-facing outcomes. No generic HTTP 409 or message fragment can establish a submission conflict.
+* The 52 simulator tests and 894 paired TypeScript and reference PostgreSQL fixtures passed at the pinned research revision. The separate migration driver checked 894 BigInt results, of which 275 also ran against migrated server SQL. Its remaining 619 are client-side formulas. All 670 migrated allowance comparisons, seven fault injections and existing races passed. The duplicate workload produced 1 commit and 239 replays. Only one of 24 terminal contenders settled. The separate 12,000-unit terminal fixture credited 1 applied and 4,095 surplus with 7,904 deferred. No change to the three migrations, generation policy or Earth lock.
+* Node 24.22.3 passed repository typechecking, the extra strict settlement-test typecheck, the production build and all 11 startup guards. The existing Vite chunk-size advisory remains. The separately staged runtime-only manifest passed release verification (4,378 files) after pruning development dependencies. Local Node 22.18.0 returned healthy and the default-off v1 endpoint returned 404. This check covers the runtime-only directory. The earlier repository-wide synthetic marker concern below remains outside this correction.
+* Complete isolated E2E passed with the flag off. It covered the original client protocol, zero replay, delayed profile reconciliation (720 → 781), account switching and ownership, 392 tutorial layouts and the intentional PostgREST outage (HTTP 500). The separate authenticated HTTP exercise used the v1 flag only on the isolated demo stack.
+
+## Original 5B.1 correctness record
 
 * 432 tests in 23 files including six new HTTP projection tests. 11 production startup rejection cases. The original 52 simulator tests, 894 reference comparisons and 670 historical credit comparisons passed separately.
 * The reviewed BigInt arithmetic and the new parity driver check all 894 pinned rows. The migrated PostgreSQL functions directly exercise 275 of them (208 geology, 35 decay, 16 expiry, 9 first allowance, 6 replay and 1 burst). The 615 prices and four personal production rows are client compatibility fixtures only. The new SQL allowance function also matches the historical SQL on all 670 exact manual/rig pairs. Tests include 5,000 serial quotes and an actual membership observation of 50,002 capped at 50,000 for pricing.
@@ -59,10 +89,17 @@ The #16 legacy digest and reset tooling cannot validate all v1 invariants. Its d
 
 Final isolated E2E passed on the reviewed implementation with the default-off routes. This included legacy settlement, profile freshness, guest linking, ownership, recovery, 392 tutorial layout cases and the intentional PostgREST outage (HTTP 500). The initial browser run also passed. The final run included the completed legacy wrapper and migration guard. The runtime directory was prepared separately using the compiled dist tree, package.json, package-lock.json, .gcloudignore and dependencies after npm prune --omit=dev. The repository-wide inventory was a local staging experiment. Neither inventory was uploaded.
 
-## Changed-file inventory
+## Original 5B.1 changed-file inventory
 
 * docs/settlement/ — README.md, api.md, examples.json, verification.md
 * server/ — expedition.ts, index.ts, sqlConnect.ts
 * sql/migrations/ — 20261230100000_expedition.sql, 20261230101000_pricing.sql, 20261230102000_settlement.sql
 * tests/ — expedition.test.ts
 * tests/settlement/ — bench.sql, check.py, http.mjs, http.sh, parity.sql, parity.ts, reference.ts
+
+## 5B.1.1 changes relative to 903fa9d
+
+* docs/settlement/ — README.md, api.md, examples.json, verification.md
+* server/ — expedition.ts, index.ts, settlementError.ts, sqlConnect.ts
+* tests/ — legacySettlement.test.ts, receiptIntegrity.test.ts
+* tests/settlement/ — check.py, http.mjs, http.sh

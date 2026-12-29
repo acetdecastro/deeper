@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { expeditionRoutes } from './expedition.js';
+import { decodeSettlementError } from './settlementError.js';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { localPostgrest, verifyBearerToken } from './auth.js';
@@ -213,7 +214,7 @@ app.post('/api/dig', async (c) => {
       player: result.player,
     });
   } catch (err) {
-    if (err instanceof SqlConnectError && err.body.includes('P0005')) {
+    if (err instanceof SqlConnectError && decodeSettlementError(err.body)?.code === 'P0005') {
       return c.json({ error: 'Refresh DEEPER and preserve your save.', code: 'REFRESH_REQUIRED' }, 409);
     }
     if (err instanceof LegacyPathDisabledError) {
@@ -352,7 +353,7 @@ app.post('/api/profile', async (c) => {
     );
     return c.json({ ok: true, profile });
   } catch (err) {
-    if (err instanceof SqlConnectError && err.body.includes('P0005')) {
+    if (err instanceof SqlConnectError && decodeSettlementError(err.body)?.code === 'P0005') {
       return c.json({ error: 'Refresh DEEPER and preserve your save.', code: 'REFRESH_REQUIRED' }, 409);
     }
     if (err instanceof RerollCooldownError) {

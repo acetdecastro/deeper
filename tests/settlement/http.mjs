@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 
-const enabled = process.argv[2] === 'enabled';
+const mode = process.argv[2];
+const enabled = mode !== 'disabled';
 const server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
   env: {
     PATH: process.env.PATH,
@@ -53,6 +54,30 @@ const payload = {
   submissionId: 'private-key',
   rawPower: 12000,
 };
+// Check the pinned PostgREST envelope against the real local RPC. Only log
+// exact, synthetic errors after checking all fields, never raw unexpected bodies.
+async function envelope(fn, args, code, message) {
+  const res = await fetch('http://127.0.0.1:3001/rpc/' + fn, {
+    method: 'POST', redirect: 'error',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(args),
+  });
+  assert.equal(res.ok, false);
+  const data = await res.json();
+  assert.equal(data.code, code);
+  assert.equal(data.details, null);
+  assert.equal(data.hint, null);
+  assert.match(data.message, message);
+  console.log('Local PostgREST', res.status, JSON.stringify({ code, details: null, hint: null, message: data.message }));
+}
+const probe = { p_uid: 'fixture', p_generation: 2, p_id: 'probe', p_raw: 1, p_auth: null };
+const lookup = 'v1/receipts?worldGeneration=2&submissionId=private-key';
+function claim(receipt) {
+  const deferred = receipt.deferredRawPower > 0;
+  assert.equal(receipt.claimReason, deferred ? 'ALLOWANCE_EXCEEDED' : null);
+  assert.equal(receipt.claimStatus, deferred ? 'UNRESOLVED' : null);
+  assert.equal(Boolean(receipt.claimId), deferred);
+}
 async function exercise() {
   const b = await token('second');
   await request('v1/profile', expired(a), null, 401);
@@ -60,7 +85,9 @@ async function exercise() {
   for (const extra of [{ uid: 'x' }, { timestamp: 0 }, { rawPower: 1.5 }, { rawPower: 1000001 }])
     await request('v1/dig', a, { ...payload, ...extra }, 400);
   await request('v1/dig', a, { ...payload, contractVersion: 2 }, 426);
-  await request('dig', a, { submissionId: 'legacy', rawPower: 1 }, 409);
+  assert.equal((await request('dig', a, { submissionId: 'legacy', rawPower: 1 }, 409)).code, 'REFRESH_REQUIRED');
+  await envelope('record_dig_raw', {p_player_uid: 'fixture', p_submission_id: 'legacy', p_raw_power: 1}, 'P0005', /^REFRESH_REQUIRED$/);
+  await envelope('settle_v1', {...probe, p_generation: 1}, 'P0005', /^REFRESH_REQUIRED:2$/);
   assert.equal(
     (await request('v1/dig', a, { ...payload, worldGeneration: 1 }, 409)).currentWorldGeneration,
     2,
@@ -73,13 +100,14 @@ async function exercise() {
   const first = await request('v1/dig', a, payload);
   assert.equal(first.receipt.appliedRawPower, 4096);
   assert.equal(first.receipt.deferredRawPower, 7904);
-  const lookup = 'v1/receipts?worldGeneration=2&submissionId=private-key';
+  await envelope('settle_v1', {...probe, p_id: payload.submissionId}, '23505', /^Conflict$/);
+  claim(first.receipt);
   assert.deepEqual((await request(lookup, a)).receipt, first.receipt);
   assert.deepEqual(
     await request(lookup, b, null, 404),
     await request(lookup + '-absent', b, null, 404),
   );
-  await request('v1/dig', b, payload, 409);
+  assert.equal((await request('v1/dig', b, payload, 409)).code, 'DUPLICATE_SUBMISSION');
   const update = {
     contractVersion: 1,
     worldGeneration: 2,
@@ -94,6 +122,9 @@ async function exercise() {
   });
   assert.equal(edited.profile.expeditionDigPower, '4096');
   await request('v1/profile', a, { contractVersion: 1, worldGeneration: 2, action: 'reroll' }, 429);
+  const owner = JSON.parse(Buffer.from(a.split('.')[1], 'base64url')).sub;
+  await envelope('edit_v1', { p_uid: owner, p_action: 'reroll', p_country: null, p_generation: 2 },
+    'P0004', /^REROLL_COOLDOWN:([1-9]|[1-5][0-9]|60)$/);
   const replay = await request('v1/dig', a, payload);
   assert.equal(replay.alreadyApplied, true);
   assert.deepEqual(replay.receipt, first.receipt);
@@ -104,7 +135,7 @@ async function exercise() {
     const data = await request('v1/' + path);
     assert.doesNotMatch(
       JSON.stringify(data),
-      /private-|claimId|budget|deferred|uid|receipt|auth|email/i,
+      /private-|claimId|claimReason|claimStatus|ALLOWANCE_EXCEEDED|UNRESOLVED|submissionId|budget|deferred|uid|receipt|auth|email/i,
     );
   }
   const actor = await token('throttled');
@@ -129,6 +160,7 @@ async function exercise() {
           rawPower: 10,
         });
         assert.equal(ack.receipt.appliedRawPower, 10);
+        claim(ack.receipt);
         times.push(performance.now() - t);
       }
     }),
@@ -141,11 +173,57 @@ async function exercise() {
     [59, 113, 118].map((i) => times[i]),
   );
 }
+async function recover() {
+  const newWork = { ...payload, submissionId: 'unsettled' };
+  if (mode === 'paused') {
+    await envelope('settle_v1', probe, 'P0007', /^Paused$/);
+    assert.deepEqual(await request('v1/dig', a, newWork, 503), { code: 'ADMISSION_PAUSED' });
+    await request(lookup.replace('private-key', 'unsettled'), a, null, 404);
+  } else if (mode === 'closing') {
+    const last = await token('finisher');
+    const ack = await request('v1/dig', last, { ...payload, submissionId: 'last' });
+    claim(ack.receipt);
+    assert.equal(ack.receipt.deltaTicks, '1');
+    assert.equal(ack.receipt.appliedRawPower, 1);
+    assert.ok(ack.receipt.surplusRawPower > 0);
+    await envelope('settle_v1', probe, 'P0006', /^Closed$/);
+    assert.equal((await request('v1/dig', a, newWork, 409)).code, 'EXCAVATION_COMPLETE');
+  } else {
+    assert.equal(mode, 'archived');
+    await envelope('settle_v1', probe, 'P0005', /^REFRESH_REQUIRED:23505$/);
+    assert.deepEqual(await request('v1/dig', a, newWork, 409), {
+      code: 'WORLD_GENERATION_MISMATCH', currentWorldGeneration: 23505,
+    });
+  }
+  const recovered = await request(lookup, a);
+  assert.equal(recovered.receiptPhase, { paused: 'open', closing: 'closed', archived: 'archived' }[mode]);
+  const retry = await request('v1/dig', a, payload);
+  assert.equal(retry.alreadyApplied, true);
+  assert.equal(retry.world.worldGeneration, mode === 'archived' ? 23505 : 2);
+  assert.equal(retry.profile.expeditionDigPower, mode === 'archived' ? '0' : '4096');
+  assert.equal(retry.profile.lifetimeDigPower, '4096');
+  assert.equal(retry.receipt.worldGeneration, 2);
+  assert.deepEqual(retry.receipt, recovered.receipt);
+  claim(retry.receipt);
+  const page = (await request('v1/history', a)).receipts;
+  assert.equal(page.length, 50);
+  page.forEach((r, i) => {
+    assert.equal(r.submissionId, 'page-' + (50 - i));
+    assert.equal(r.deferredRawPower, 1);
+    assert.equal(r.eventId, null);
+    assert.equal(r.deltaTicks, '0');
+    claim(r);
+  });
+  const cursor = page.at(-1).receiptRevision;
+  assert.deepEqual((await request('v1/history?before=' + cursor, a)).receipts, [retry.receipt]);
+  console.log(mode, 'owner-only paginated deferred claims, lookup and exact replay passed');
+}
 try {
   const [line] = await Promise.race([once(server.stdout, 'data'), once(server, 'exit')]);
   assert.match(String(line), /listening/);
   a = await token('owner');
-  if (enabled) await exercise();
+  if (mode === 'enabled') await exercise();
+  else if (enabled) await recover();
   else {
     await request('v1/world', null, null, 404);
     await request('v1/dig', a, payload, 404);

@@ -14,6 +14,12 @@ Base 8e32033ff125b055afa8128715d989129aacf3fe includes #16's launch design, #15 
 * A receipt doubles as the immutable contribution and claim record. requested = applied + surplus + deferred. Only applied enters the board. Applied plus terminal surplus enters lifetime and spends allowance. A zero or partial disposition remains queryable forever under the retention assumption. Do not replay deferred work with another ID. No time-based promotion, automatic repair or historical award endpoint. Future evidence-backed corrections must be separate linked records. Identity sequence gaps after rollback are harmless.
 * Closure is the exact final tick in the locked world row plus the unique terminal receipt. The score ledger freezes because fresh settlement is refused. The generation/UID rows retain completion participation. Metadata may still change independently. No new-world creator, reset path, award UI or public completion workflow ships here.
 
+## Receipt recovery
+
+First retain the original owner, generation, submission ID, contract, kind and amount. An absent or invalid acknowledgement leaves this reservation intact. A valid owner receipt resolves the submission once, including a zero disposition. Compare its original fields before retirement. Use the same ID after lost responses, closure, admission pauses or rollover. The separate current world may already have advanced.
+
+Recover one disposition by exact key or page through authenticated history by exclusive receipt revision. A deferred claim is permanently recorded as `ALLOWANCE_EXCEEDED` / `UNRESOLVED` in the v1 projection, with no credit, timer, automatic resubmission or redemption. A claim does not keep the original reservation outstanding. See the [owner contract](api.md#owner-receipts-and-deferred-claims) and [error mapping](api.md#recovery-at-the-sql-boundary). No database migration or backfill is needed for these derived fields.
+
 ## Migration and release gate
 
 1. Use only an isolated rehearsal until separately authorized. Review [launch inventory](../launch/data-inventory.md), [generation proposal](../launch/world-generation-proposal.md) and [backup procedure](../launch/backup-and-recovery.md). Have the operator verify the SQL Connect service role, private schema ownership, backups and recovery. Allow a maintenance window for exclusive migration locks. Run all three new migrations in filename order in one transaction. Preserve all earlier filenames and checksums.

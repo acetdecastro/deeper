@@ -45,3 +45,30 @@ INSERT INTO economy.expeditions VALUES (2,1,floor(extract(epoch FROM now())*1000
 UPDATE world_state SET world_generation=2,depth_ticks=0,total_depth_meters=0,world_revision=0;
 SQL
 node tests/settlement/http.mjs enabled
+# Build a second history page via the actual RPC. Pin an empty allowance in
+# this disposable DB so the 50 deferred-only receipts cannot earn new credit.
+fixture <<'SQL'
+UPDATE economy.budgets SET credit_at=now()+interval '1 hour', manual_credit=0, drone_credit=0
+WHERE uid=(SELECT uid FROM economy.receipts WHERE submission_id='private-key') AND generation=2;
+DO $$ DECLARE owner_uid text;
+BEGIN
+  SELECT uid INTO STRICT owner_uid FROM economy.receipts WHERE submission_id='private-key';
+  FOR i IN 1..50 LOOP
+    PERFORM settle_v1(owner_uid,2,'page-'||i,1,NULL);
+  END LOOP;
+END $$;
+UPDATE economy.expeditions SET writable=false WHERE generation=2;
+SQL
+node tests/settlement/http.mjs paused
+fixture <<'SQL'
+UPDATE economy.expeditions SET writable=true WHERE generation=2;
+UPDATE world_state SET depth_ticks=3420404580351999,total_depth_meters=6370999;
+SQL
+node tests/settlement/http.mjs closing
+fixture <<'SQL'
+UPDATE economy.expeditions SET writable=false,archived_ticks=(SELECT depth_ticks FROM world_state) WHERE generation=2;
+INSERT INTO economy.expeditions VALUES (23505,1,floor(extract(epoch FROM now())*1000),NULL,true);
+UPDATE world_state SET world_generation=23505,depth_ticks=0,total_depth_meters=0,
+  active_count=0,unique_count=0,clock_ms=0,peak=1,anchor_ms=0,world_revision=0;
+SQL
+node tests/settlement/http.mjs archived

@@ -85,6 +85,15 @@ def parity():
 def dig(uid,key,raw=10,g=2):
     return f"select settle_v1('{uid}',{g},'{key}',{raw},null);"
 
+def verify_receipt(r):
+    # Immutable SQL facts used to derive the HTTP claim, including zero credit.
+    applied, surplus, deferred = (r[k] for k in ('appliedRawPower','surplusRawPower','deferredRawPower'))
+    assert r['requestedRawPower']==applied+surplus+deferred
+    assert r['verifiedRawPower']==applied+surplus
+    assert bool(r['claimId'])==(deferred>0)
+    assert bool(r['eventId'])==(applied>0)==(int(r['deltaTicks'])>0)
+    assert not surplus or applied>0
+
 def race(*commands, refusal=None):
     # Hold the contested row briefly to encourage overlapping waits.
     def client(s):
@@ -146,6 +155,7 @@ def correctness():
         assert sql(state)==before
     sql("update economy.expeditions set opened_ms=floor(extract(epoch from now())*1000)-86400000 where generation=2")
     first=json.loads(sql(dig('failure','retry',12000)))
+    verify_receipt(first['receipt'])
     assert first['receipt']['appliedRawPower']==4096 and first['receipt']['deferredRawPower']==7904
     assert json.loads(sql(dig('failure','retry',12000)))['receipt']==first['receipt']
     assert sql("select read_v1('receipts','b','retry',2)->'receipt'")=='null'
@@ -165,6 +175,7 @@ def correctness():
     rs=race(dig('devices','phone',100),dig('devices','desktop',100))
     assert sorted(x['receipt']['appliedRawPower'] for x in rs)==[0,100]
     for r in rs:
+        verify_receipt(r['receipt'])
         assert json.loads(sql(dig('devices',r['receipt']['submissionId'],100)))['receipt']==r['receipt']
     rs=race(dig('metadata','edit'),"select edit_v1('metadata',2,'set_country','PH')")
     p=json.loads(sql("select read_v1('profile','metadata')"))['profile']
@@ -179,10 +190,12 @@ def correctness():
     rs=race(*(dig('end'+str(i),'last'+str(i),12000) for i in range(6)),refusal='Closed')
     assert len(rs)==1
     r=rs[0]['receipt']
+    verify_receipt(r)
     assert [r[k] for k in ('appliedRawPower','surplusRawPower','deferredRawPower')]==[1,4095,7904]
     assert rs[0]['profile']['expeditionDigPower']=='1' and rs[0]['profile']['lifetimeDigPower']=='4096'
     winner=dig('end'+r['submissionId'][4:],r['submissionId'],12000)
     assert json.loads(sql(winner))['receipt']==r
+    assert json.loads(sql("select read_v1('receipts','failure','retry',2)"))['receipt']==first['receipt']
     sql(dig('late','late'),'Closed')
     sql("select * from record_dig_raw('fenced','legacy',10)",'REFRESH_REQUIRED')
     fresh(3)
@@ -196,6 +209,12 @@ def correctness():
     assert next_ack['profile']['lifetimeDigPower']=='8192'
     assert next_ack['profile']['expeditionDigPower']=='4096'
     assert next_ack['world']['worldGeneration']==3
+    history=json.loads(sql("select read_v1('history','failure')"))['receipts']
+    assert history==[next_ack['receipt'],first['receipt']]
+    assert history[0]['claimId']!=history[1]['claimId']
+    assert json.loads(sql("select read_v1('receipts','failure','retry',3)"))['receipt'] is None
+    assert json.loads(sql("select read_v1('receipts','failure','retry',2)"))['receipt']==first['receipt']
+    print('Immutable partial, zero, positive and surplus dispositions, closed and archived recovery passed')
     sql("update economy.expeditions set writable=false where generation=3")
     sql(dig('late','paused',10,3),'Paused')
     assert json.loads(sql(winner))['receipt']==r
