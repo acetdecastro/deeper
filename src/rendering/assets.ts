@@ -1,6 +1,7 @@
 import animations from './clips.json';
 import crust from './crust.json';
 import mantle from './mantle.json';
+import core from './core.json';
 import assembly from './rig.json';
 import { assetPath, registerClip, type Clip, type Point } from './animation';
 
@@ -22,7 +23,7 @@ interface Rig {
   anchors: Record<string, Point & { z: number }>;
 }
 
-export type EnvironmentId = 'crust' | 'mantle';
+export type EnvironmentId = 'crust' | 'mantle' | 'core';
 
 export interface EnvironmentTexture {
   width: number;
@@ -90,9 +91,15 @@ export const mantleTextures: Record<
   { width: number; height: number; frames: number; effects: boolean; critical: boolean; frameMs?: number }
 > = mantle.assets;
 
+export const coreTextures: Record<
+  string,
+  { width: number; height: number; frames: number; effects: boolean; critical: boolean }
+> = core.assets;
+
 export const environmentTextures: Record<EnvironmentId, Record<string, EnvironmentTexture>> = {
   crust: textures,
   mantle: mantleTextures,
+  core: coreTextures,
 };
 
 export function envAssetKey(env: EnvironmentId, id: string): string {

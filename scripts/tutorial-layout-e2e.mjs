@@ -273,15 +273,19 @@ async function verifySurfaceChanges(contextFor, origin) {
     await inspect(false);
     gate.resolve();
     await inspect(true);
-    const mantle = await page.evaluate(
-      async () => !!(await import('/src/rendering/assets.ts')).environmentTextures?.mantle,
-    );
+    const { mantle, core } = await page.evaluate(async () => {
+      const { environmentTextures } = await import('/src/rendering/assets.ts');
+      return {
+        mantle: !!environmentTextures?.mantle,
+        core: !!environmentTextures?.core,
+      };
+    });
     for (depth of [35000, 35964, 2900000]) {
       await page.evaluate(async (depth) => {
         const { useGameStore } = await import('/src/stores/gameStore.ts');
         useGameStore.getState().updateGlobalDepth(depth);
       }, depth);
-      await inspect(mantle && depth < 2900000);
+      await inspect(depth < 2900000 ? mantle : core);
     }
   } finally {
     gate.resolve();
