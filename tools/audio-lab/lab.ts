@@ -180,18 +180,23 @@ button('visibility').onclick = () => {
   update();
 };
 button('failure').onclick = async () => {
+  if (corrupt) {
+    corrupt = false;
+    update();
+    return;
+  }
   busy = true;
   stopAll();
   await engine.dispose();
-  corrupt = !corrupt;
-  engine = new AudioEngine(corrupt ? {
+  corrupt = true;
+  engine = new AudioEngine({
     fetchAsset: async (id, url, signal) => {
-      if (id === 'ui_primary') return new ArrayBuffer(8);
+      if (corrupt && id === 'ui_primary') return new ArrayBuffer(8);
       const response = await fetch(url, { signal });
       if (!response.ok) throw new Error(response.statusText);
       return response.arrayBuffer();
     },
-  } : {});
+  });
   engine.setOwned(owned);
   engine.setVisible(foreground);
   busy = unlocked = false;
@@ -262,6 +267,7 @@ function update() {
   const d = engine.diagnostics();
   const prefs = engine.preferences;
   const ready = unlocked && d.state === 'running';
+  const complete = ready && !d.failed.length;
   const muted = prefs.masterMuted || prefs.sfxMuted || !prefs.masterVolume || !prefs.sfxVolume;
   const disabled = busy || !ready || !foreground || !owned || muted;
   for (const id of ['drill', 'sync']) {
@@ -273,9 +279,9 @@ function update() {
     if (manifest[id].loop) control.setAttribute('aria-pressed', String(d.loops.includes(id)));
   }
   button('failure').disabled = busy;
-  button('unlock').disabled = busy || ready || !owned || !foreground;
-  button('unlock').dataset.ready = String(ready);
-  write('unlock', busy ? 'Loading…' : ready ? 'Audio ready' : 'Unlock audio');
+  button('unlock').disabled = busy || complete || !owned || !foreground;
+  button('unlock').dataset.ready = String(complete);
+  write('unlock', busy ? 'Loading…' : d.failed.length ? 'Retry audio' : ready ? 'Audio ready' : 'Unlock audio');
   write('ownership', owned ? 'Lose ownership' : 'Restore ownership');
   write('visibility', foreground ? 'Background' : 'Foreground');
   write('failure', corrupt ? 'Repair ui_primary' : 'Fail ui_primary');

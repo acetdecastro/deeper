@@ -14,6 +14,7 @@ try {
   page.setDefaultTimeout(7000);
   const errors = [];
   const audio = [];
+  let offline = true;
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
@@ -21,7 +22,10 @@ try {
       errors.push(url.href);
       return route.abort();
     }
-    if (url.pathname.endsWith('.m4a')) audio.push(url.pathname);
+    if (url.pathname.endsWith('.m4a')) {
+      audio.push(url.pathname);
+      if (offline) return route.abort('internetdisconnected');
+    }
     return route.continue();
   });
   const click = id => page.locator('#' + id).click();
@@ -35,8 +39,15 @@ try {
   assert.equal(await page.locator('[data-sound]').count(), 30);
   assert.ok(await page.locator('#dig').isDisabled());
   await click('unlock');
-  await text('cached', '30 / 30');
+  await text('unlock', 'Retry audio');
+  await text('cached', '0 / 30');
+  assert.ok(await page.locator('#dig').isDisabled());
+  assert.equal(audio.length, 30);
   assert.equal(new Set(audio).size, 30);
+  offline = false;
+  await click('unlock');
+  await text('cached', '30 / 30');
+  assert.deepEqual(audio.slice(30).sort(), audio.slice(0, 30).sort());
   await click('dig');
   await text('events', 'dig_impact');
   await click('passive');
@@ -89,9 +100,12 @@ try {
   await click('unlock');
   await text('cached', '29 / 30');
   await text('notice', 'ui_primary');
+  const beforeRepair = audio.length;
   await click('failure');
+  await text('unlock', 'Retry audio');
   await click('unlock');
   await text('cached', '30 / 30');
+  assert.deepEqual(audio.slice(beforeRepair), ['/assets/deeper/audio/sfx/ui_primary.m4a']);
   await click('show-drill');
   for (const bus of ['master', 'sfx']) {
     await click('thirty');

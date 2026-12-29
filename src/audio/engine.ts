@@ -24,6 +24,7 @@ const ids = Object.keys(manifest) as SoundId[];
 const first: SoundId[] = ['ui_primary', 'dig_impact_01', 'dig_impact_02', 'dig_impact_03', 'dig_impact_04',
   'sync_success', 'drill_start', 'drill_loop', 'rock_crunch_01', 'rock_crunch_02', 'rock_crunch_03',
   'rock_crunch_04', 'drill_stop_01', 'drill_stop_02'];
+const preloadOrder = [...new Set([...first, ...ids])];
 
 // One instance per application. The caller owns gestures and gameplay state.
 // Transients are never queued, even while assets are loading.
@@ -39,7 +40,6 @@ export class AudioEngine {
   private readonly nextStop;
   private readonly nextOre;
   private oreReady = 0;
-  private loading?: Promise<void>;
   private unlocking?: Promise<boolean>;
   private suspendTimer?: ReturnType<typeof setTimeout>;
   private prefs = readPreferences();
@@ -60,7 +60,8 @@ export class AudioEngine {
   }
 
   private async preload(ctx: Context) {
-    const queue = [...new Set([...first, ...ids])];
+    // One pass per deliberate unlock. Failed entries wait for another gesture.
+    const queue = preloadOrder.filter(id => !this.buffers.has(id));
     const load = this.options.fetchAsset ?? fetchAsset;
     const worker = async () => {
       while (!this.disposed && queue.length) {
@@ -71,10 +72,12 @@ export class AudioEngine {
           const buffer = await ctx.decodeAudioData(bytes);
           if (this.disposed) return;
           this.buffers.set(id, prepareBuffer(id, buffer));
+          this.failed.delete(id);
           if (id === 'passive_rig') this.reconcileRig();
           if (id === 'drill_loop') this.reconcileMotor();
         } catch {
           if (this.disposed) return;
+          if (this.failed.has(id)) continue;
           this.failed.add(id);
           console.warn('Unavailable DEEPER sound:', id);
         }
@@ -115,10 +118,12 @@ export class AudioEngine {
       }
       const ctx = this.ctx;
       this.mixer ??= new Mixer(ctx, this.prefs);
-      if (!('startRendering' in ctx) && ctx.state !== 'running') await ctx.resume();
+      // Resume on the gesture stack, then let unlock publish its shared promise
+      // before even a synchronous loader can call back into the engine.
+      const resume = !('startRendering' in ctx) && ctx.state !== 'running' ? ctx.resume() : undefined;
+      await resume;
       if (this.disposed || !this.visible || !this.running) return false;
-      this.loading ??= this.preload(ctx);
-      await this.loading;
+      if (this.buffers.size < ids.length) await this.preload(ctx);
       this.reconcileRig();
       return this.running && this.visible && this.buffers.size > 0;
     } catch {

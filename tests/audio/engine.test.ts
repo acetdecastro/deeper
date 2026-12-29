@@ -110,18 +110,113 @@ it('stays silent on unsupported or blocked audio and retries resume on the next 
   expect(inspect().played).toBe(0);
 });
 
-it('isolates network and decode failures from working sounds', async () => {
+it('recovers a completely blocked preload on the same context and shares the retry', async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  const { engine, ctx, fetchAsset, inspect } = fixture();
+  const { engine, ctx, createContext, fetchAsset, inspect } = fixture();
+  const load = fetchAsset.getMockImplementation()!;
+  fetchAsset.mockRejectedValue(new Error('offline'));
+  expect(await engine.unlock()).toBe(false);
+  expect(fetchAsset).toHaveBeenCalledTimes(30);
+  expect(inspect().cached).toBe(0);
+  expect(inspect().failed).toHaveLength(30);
+  engine.cue('ui_primary');
+
+  let fromLoader: Promise<boolean> | undefined;
+  fetchAsset.mockImplementation(load).mockImplementationOnce((...args) => {
+    fromLoader = engine.unlock();
+    return load(...args);
+  });
+  const retry = engine.unlock();
+  expect(engine.unlock()).toBe(retry);
+  expect(await retry).toBe(true);
+  expect(fromLoader).toBe(retry);
+  expect(inspect()).toMatchObject({ cached: 30, failed: [], played: 0 });
+  expect(await engine.unlock()).toBe(true);
+  expect(fetchAsset.mock.calls.slice(30).map(([id]) => id).sort()).toEqual([...ids].sort());
+  expect(ctx.decodeAudioData).toHaveBeenCalledTimes(30);
+  expect(createContext).toHaveBeenCalledOnce();
+  engine.cue('ui_primary');
+  expect(inspect().played).toBe(1);
+});
+
+it('retries only network and decode failures and keeps working buffers playable', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { engine, ctx, fetchAsset, inspect, source } = fixture();
   fetchAsset.mockRejectedValueOnce(new Error('404'));
   ctx.decodeAudioData.mockRejectedValueOnce(new Error('bad AAC'));
   expect(await engine.unlock()).toBe(true);
   expect(inspect().cached).toBe(28);
-  expect(inspect().failed).toHaveLength(2);
-  for (const id of inspect().failed) engine.audition(id);
+  const { failed } = inspect();
+  expect(failed).toHaveLength(2);
+  for (const id of failed) engine.audition(id);
   expect(inspect()).toMatchObject({ played: 0, dropped: 2 });
   engine.cue('offline_collect');
   expect(inspect().played).toBe(1);
+  const retained = source(-1).buffer;
+  expect(await engine.unlock()).toBe(true);
+  expect(fetchAsset.mock.calls.slice(30).map(([id]) => id).sort()).toEqual(failed.sort());
+  expect(ctx.decodeAudioData).toHaveBeenCalledTimes(31);
+  expect(inspect()).toMatchObject({ cached: 30, failed: [], played: 1 });
+  ctx.currentTime = 1;
+  engine.cue('offline_collect');
+  expect(inspect().played).toBe(2);
+  expect(source(-1).buffer).toBe(retained);
+});
+
+it('limits unavailable sounds to one attempt per deliberate unlock and stays silent', async () => {
+  vi.useFakeTimers();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { engine, ctx, createContext, fetchAsset, inspect } = fixture();
+  fetchAsset.mockRejectedValue(new Error('offline'));
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    expect(await engine.unlock()).toBe(false);
+    engine.cue('ui_primary');
+    engine.setVisible(false);
+    engine.setVisible(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetchAsset).toHaveBeenCalledTimes(30 * attempt);
+    expect(new Set(fetchAsset.mock.calls.slice(-30).map(([id]) => id)).size).toBe(30);
+    expect(inspect().failed).toHaveLength(30);
+    expect(inspect()).toMatchObject({ cached: 0, played: 0, voices: 0 });
+  }
+  expect(warn).toHaveBeenCalledTimes(30);
+  expect(ctx.createBufferSource).not.toHaveBeenCalled();
+  expect(createContext).toHaveBeenCalledOnce();
+});
+
+it.each(['fetch', 'decode'])('discards a late %s after disposal during retry', async stage => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { engine, ctx, createContext, fetchAsset, connected, inspect } = fixture();
+  fetchAsset.mockRejectedValueOnce(new Error('offline'));
+  expect(await engine.unlock()).toBe(true);
+  const started = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  async function pause<T>(result: Promise<T>) {
+    started.resolve();
+    await gate.promise;
+    return result;
+  }
+  if (stage === 'fetch') {
+    const load = fetchAsset.getMockImplementation()!;
+    fetchAsset.mockImplementationOnce((...args) => pause(load(...args)));
+  } else {
+    const decode = ctx.decodeAudioData.getMockImplementation()!;
+    ctx.decodeAudioData.mockImplementationOnce(bytes => pause(decode(bytes)));
+  }
+  const retry = engine.unlock();
+  await Promise.race([started.promise, retry]);
+  expect(fetchAsset).toHaveBeenCalledTimes(31);
+  expect(engine.unlock()).toBe(retry);
+  await engine.dispose();
+  expect(fetchAsset.mock.calls[30][2].aborted).toBe(true);
+  gate.resolve();
+  expect(await retry).toBe(false);
+  expect(await engine.unlock()).toBe(false);
+  expect(ctx.decodeAudioData).toHaveBeenCalledTimes(stage === 'fetch' ? 29 : 30);
+  expect(inspect()).toMatchObject({ state: 'closed', cached: 0, failed: [], voices: 0 });
+  expect(connected.size).toBe(0);
+  expect(ctx.close).toHaveBeenCalledOnce();
+  expect(createContext).toHaveBeenCalledOnce();
 });
 
 it('keeps the audible impact sequence non-repeating with a missing variant', async () => {

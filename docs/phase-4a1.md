@@ -15,12 +15,14 @@ Open [the lab](http://127.0.0.1:5274/tools/audio-lab/) in a fresh browser profil
 
 1. Try a single dig, repeated taps, then hold the drill button with a pointer, Space or Enter. Release or move focus away. Toggle Auto-Rig and compare drilling with the return to passive operation.
 2. Run **Drill 30 s** and **Drill 120 s**. Listen at 3, 10, 14 and 24 seconds. The transient should soften and recover without the motor wavering. Use the loop-only search to audition each four-second boundary for at least three cycles.
-3. Compare manual and automatic sync at least 400 ms apart. Check duplicate, multi-batch, failure, recovery and breakthrough suppression. Use **Lifecycle** to interrupt a hold, corrupt one decode, unlock again and check the other 29 sounds.
+3. Compare manual and automatic sync at least 400 ms apart. Check duplicate, multi-batch, failure, recovery and breakthrough suppression. Use **Lifecycle** to interrupt a hold. Choose **Fail ui_primary**, unlock and check the other 29 sounds. Choose **Repair ui_primary** and **Retry audio** to recover the missing sound on the same engine.
 4. **Stop all** or Escape ends the simulation. Close the page and stop Vite with Ctrl+C. The review ZIP also includes a prebuilt lab with local serving instructions.
 
 ## Runtime contract
 
-Import from `src/audio/index.ts` only when integration is authorized. One `AudioEngine` instance owns one lazy Web Audio context. Imports do no work on the page. The constructor reads only the browser-local preference key. The caller invokes `unlock()` on a deliberate gesture. The method constructs and resumes the context on that stack and shares in-flight requests. It returns a boolean after loading. Never await it on a gameplay path. Four workers prioritize the primary UI, impact, sync and drill assets. Each asset decodes once per engine. An unavailable file is recorded once and the rest remain usable. A rejected resume can be retried on the next gesture.
+Import from `src/audio/index.ts` only when integration is authorized. One `AudioEngine` instance owns one lazy Web Audio context. Imports do no work on the page. The constructor reads only the browser-local preference key. The caller invokes `unlock()` on a deliberate gesture. The method constructs and resumes the context on that stack. Concurrent calls share one promise. Never await it on a gameplay path.
+
+Four workers prioritize the primary UI, impact, sync and drill assets. Each unlock attempts each missing sound at most once. It returns true when the engine is running and visible with at least one usable buffer. A later deliberate unlock can retry a blocked resume or failed fetch, decode or preparation. Successful buffers stay cached. Recovered sounds leave the failure list. There are no background retries or queued transients.
 
 | Input | Behavior |
 | --- | --- |
