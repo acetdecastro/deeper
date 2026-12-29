@@ -33,8 +33,9 @@ export function configure(a: Case, k: Kit) {
     common: { geo, costs, step: p.step, firstDelay: 5000, fractional: true, openingOre: () => 0 },
   };
 }
-export function run(a: Case, k: Kit, factors: number[], mult = 1) {
+export function run(a: Case, k: Kit, factors: number[], mult = 1, costTable?: number[][]) {
   const { s, common } = configure(a, k);
+  if (costTable) common.costs = costTable;
   const worlds = factors.map((factor) => ({
     factor,
     k,
