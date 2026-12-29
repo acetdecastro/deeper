@@ -12,9 +12,9 @@ Every item is explicitly classified so nothing is overstated as "live-verified" 
 
 ## 1. Product & Policy Decisions
 
-- [ ] **[Requires product decision]** Approve pre-launch reset policy: **Option C** (full dev-data reset, excl. Firebase Auth) vs. **Option B** (retain dev/tester `players` callsigns & flags, reset all progression). See `docs/launch/reset-policy-options.md`.
+- [ ] **[Requires product decision]** Grant final explicit authorization for the preferred pre-launch reset policy: **Option C** (full development-data reset, preserving Firebase Auth and Google links) vs. Option B. Future expedition resets remain a separate product decision. See `docs/launch/reset-policy-options.md`.
 - [ ] **[Requires product decision]** Authorize implementing the minimal `world_generation` contract (`docs/launch/world-generation-proposal.md`) prior to v1.0 cutover.
-- [ ] **[Requires product decision]** Confirm v1.0 launch window and whether a brief read-only/maintenance gate is acceptable during the 1–2 minute cutover.
+- [ ] **[Requires product decision]** Confirm v1.0 launch window and write-quiescence maintenance gate (`docs/launch/v1-launch-runbook.md`).
 
 ## 2. Application & Release Readiness
 

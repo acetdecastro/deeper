@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Guarded pre-launch reset rehearsal script for DEEPER Phase 6A.0.
 # Dry-run by default. Mutates ONLY verified disposable local PostgreSQL fixtures
-# when --execute and a checksum-verified --backup-dir are explicitly provided.
+# when --execute and a provenance- + recoverability-verified --backup-dir are
+# explicitly provided.
 
 set -euo pipefail
 
@@ -10,10 +11,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SCRIPT_DIR}/lib.sh"
 
 CONTAINER_NAME=""
-POLICY="option-b"
+POLICY="option-c"
 EXECUTE=0
 BACKUP_DIR=""
-LOCK_DIR=""
 INJECT_FAILURE=0
 
 while [ "$#" -gt 0 ]; do
@@ -36,11 +36,6 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -gt 0 ] || launch_die "Missing value for --backup-dir"
       BACKUP_DIR="$1"
       ;;
-    --lock-dir)
-      shift
-      [ "$#" -gt 0 ] || launch_die "Missing value for --lock-dir"
-      LOCK_DIR="$1"
-      ;;
     --inject-failure-for-test)
       INJECT_FAILURE=1
       ;;
@@ -49,7 +44,6 @@ while [ "$#" -gt 0 ]; do
 Usage:
   rehearse-reset.sh --container <fixture> --policy <option-a|option-b|option-c>
                     [--execute --backup-dir <verified-backup-dir>]
-                    [--lock-dir <lock-dir>]
 EOF
       exit 0
       ;;
@@ -78,37 +72,109 @@ if [ "$EXECUTE" -ne 1 ]; then
   exit 0
 fi
 
-# Require a verified backup before any mutation.
 [ -n "$BACKUP_DIR" ] || launch_die "MISSING_BACKUP_DIR: --execute requires --backup-dir with a verified backup."
+
+CID="$(launch_get_container_id "$CONTAINER_NAME")"
+launch_acquire_fixture_lock "$CID" "reset"
+
+VERIFY_RUN_ID="verify-$(launch_generate_uuid)"
+VERIFY_CONTAINER=""
+VERIFY_CID=""
+
+cleanup_reset() {
+  local rc=$?
+  if [ -n "$VERIFY_CONTAINER" ] && [ -n "$VERIFY_CID" ]; then
+    "${SCRIPT_DIR}/fixture.sh" destroy \
+      --container "$VERIFY_CONTAINER" \
+      --expected-id "$VERIFY_CID" \
+      --expected-run-id "$VERIFY_RUN_ID" >/dev/null 2>&1 || true
+  fi
+  launch_release_fixture_lock
+  exit "$rc"
+}
+trap cleanup_reset EXIT
+
+# 1. Validate backup files, checksum, and strict JSON manifest v2.
 BACKUP_FILE="${BACKUP_DIR}/backup.sql"
 CHECKSUM_FILE="${BACKUP_DIR}/backup.sql.sha256"
+MANIFEST_FILE="${BACKUP_DIR}/manifest.json"
+
 [ -f "$BACKUP_FILE" ] || launch_die "MISSING_BACKUP: ${BACKUP_FILE} does not exist."
 [ -s "$BACKUP_FILE" ] || launch_die "CORRUPT_BACKUP: ${BACKUP_FILE} is empty."
 [ -f "$CHECKSUM_FILE" ] || launch_die "MISSING_CHECKSUM: ${CHECKSUM_FILE} does not exist."
+[ -f "$MANIFEST_FILE" ] || launch_die "MISSING_MANIFEST: ${MANIFEST_FILE} does not exist."
 
-EXPECTED_SHA="$(awk '{print $1}' "$CHECKSUM_FILE" | head -n 1)"
 ACTUAL_SHA="$(launch_sha256_file "$BACKUP_FILE")"
-if [ -z "$EXPECTED_SHA" ] || [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
-  launch_die "CHECKSUM_MISMATCH: refusing to execute reset because backup checksum verification failed."
+ACTUAL_BYTES="$(launch_file_bytes "$BACKUP_FILE")"
+EXPECTED_SHA_FILE="$(awk '{print $1}' "$CHECKSUM_FILE" | head -n 1)"
+if [ -z "$EXPECTED_SHA_FILE" ] || [ "$EXPECTED_SHA_FILE" != "$ACTUAL_SHA" ]; then
+  launch_die "CHECKSUM_MISMATCH: refusing to execute reset because backup.sql.sha256 verification failed."
 fi
 
-# Acquire per-container concurrency lock so duplicate/concurrent executions fail cleanly.
-if [ -z "$LOCK_DIR" ]; then
-  LOCK_DIR="${TMPDIR:-/tmp}/deeper-launch-lock-${CONTAINER_NAME}"
-fi
-launch_acquire_lock "$LOCK_DIR"
-cleanup_lock() {
-  local rc=$?
-  launch_release_lock "$LOCK_DIR"
-  exit "$rc"
-}
-trap cleanup_lock EXIT
+SRC_FIXTURE_ID="$(launch_pg_query "$CID" "SELECT fixture_id FROM ${LAUNCH_FIXTURE_MARKER_TABLE} LIMIT 1;")"
+SRC_SCHEMA_FP="$(launch_pg_query "$CID" "SELECT schema_fingerprint FROM ${LAUNCH_FIXTURE_MARKER_TABLE} LIMIT 1;")"
+REPO_SCHEMA_FP="$(launch_schema_fingerprint)"
 
-# Capture before metrics and reject duplicate execution on an already-clean fixture.
-BEFORE_DEPTH="$(launch_pg_query "$CONTAINER_NAME" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
-BEFORE_PLAYERS="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.players;")"
-BEFORE_CONTRIB="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.contributions;")"
-BEFORE_ZERO="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.dig_zero_receipts;")"
+if [ "$SRC_SCHEMA_FP" != "$REPO_SCHEMA_FP" ]; then
+  launch_die "SCHEMA_MISMATCH: source fixture schema fingerprint does not match repository sql/migrations."
+fi
+
+# Capture live pre-reset digest under the exclusive per-fixture lock to reject
+# any source fixture mutation that occurred after the backup was taken.
+LIVE_DIGEST="$(launch_compute_data_digest "$CID")"
+
+node -e "
+  const fs = require('fs');
+  let m;
+  try {
+    m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+  } catch {
+    console.error('INVALID_MANIFEST: malformed JSON in manifest.json');
+    process.exit(1);
+  }
+  if (!m || typeof m !== 'object' || Array.isArray(m)) {
+    console.error('INVALID_MANIFEST: manifest.json must be a JSON object');
+    process.exit(1);
+  }
+  const hex64 = /^[0-9a-f]{64}$/;
+  const isNonNegInt = (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  if (m.manifest_version !== 2 || m.backup_file !== 'backup.sql') {
+    console.error('INVALID_MANIFEST: unsupported manifest_version or backup_file');
+    process.exit(1);
+  }
+  for (const k of ['backup_bytes','world_depth_meters','players_count','players_total_meters_sum','contributions_count','contributions_delta_meters_sum','dig_zero_receipts_count']) {
+    if (!isNonNegInt(m[k])) {
+      console.error('INVALID_MANIFEST: field ' + k + ' must be a non-negative integer');
+      process.exit(1);
+    }
+  }
+  if (!hex64.test(String(m.sha256)) || !hex64.test(String(m.schema_fingerprint)) || !hex64.test(String(m.data_digest))) {
+    console.error('INVALID_MANIFEST: invalid digest field format');
+    process.exit(1);
+  }
+  if (m.backup_bytes !== Number(process.argv[2])) {
+    console.error('BACKUP_SIZE_MISMATCH: backup.sql byte size does not match manifest');
+    process.exit(1);
+  }
+  if (m.sha256 !== process.argv[3]) {
+    console.error('CHECKSUM_MISMATCH: backup.sql sha256 does not match manifest');
+    process.exit(1);
+  }
+  if (m.fixture_id !== process.argv[4] || m.container_id !== process.argv[5]) {
+    console.error('BACKUP_PROVENANCE_MISMATCH: backup does not originate from the target disposable source fixture');
+    process.exit(1);
+  }
+  if (m.schema_fingerprint !== process.argv[6]) {
+    console.error('SCHEMA_MISMATCH: backup schema_fingerprint does not match current repository migrations');
+    process.exit(1);
+  }
+" "$MANIFEST_FILE" "$ACTUAL_BYTES" "$ACTUAL_SHA" "$SRC_FIXTURE_ID" "$CID" "$REPO_SCHEMA_FP" || exit 1
+
+# 2. Reject duplicate execution on an already-clean fixture before drift/restore verification.
+BEFORE_DEPTH="$(launch_pg_query "$CID" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
+BEFORE_PLAYERS="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.players;")"
+BEFORE_CONTRIB="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.contributions;")"
+BEFORE_ZERO="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.dig_zero_receipts;")"
 
 if [ "$BEFORE_DEPTH" = "0" ] && [ "$BEFORE_CONTRIB" = "0" ] && [ "$BEFORE_ZERO" = "0" ]; then
   if [ "$POLICY" != "option-c" ] || [ "$BEFORE_PLAYERS" = "0" ]; then
@@ -116,6 +182,33 @@ if [ "$BEFORE_DEPTH" = "0" ] && [ "$BEFORE_CONTRIB" = "0" ] && [ "$BEFORE_ZERO" 
   fi
 fi
 
+# 2b. Verify no post-backup drift occurred on the locked source fixture.
+MANIFEST_DIGEST="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).data_digest)" "$MANIFEST_FILE")"
+if [ "$LIVE_DIGEST" != "$MANIFEST_DIGEST" ]; then
+  launch_die "BACKUP_STALE_DRIFT: source fixture data changed after backup was captured."
+fi
+
+# 3. Prove backup recoverability through an isolated restore rehearsal on a
+#    DISTINCT disposable verification fixture before mutating the source fixture.
+VERIFY_NAME="${LAUNCH_FIXTURE_PREFIX}verify-$$-$(date -u +%H%M%S)"
+VERIFY_OUT="$("${SCRIPT_DIR}/fixture.sh" create --name "$VERIFY_NAME" --run-id "$VERIFY_RUN_ID" --print-id)"
+VERIFY_CONTAINER="${VERIFY_OUT%% *}"
+VERIFY_CID="${VERIFY_OUT#* }"
+
+if [ -z "$VERIFY_CID" ] || [ "$VERIFY_CID" = "$CID" ]; then
+  launch_die "RECOVERABILITY_ERROR: verification fixture must be distinct from the source fixture."
+fi
+
+"${SCRIPT_DIR}/restore.sh" --container "$VERIFY_CONTAINER" --backup-dir "$BACKUP_DIR"
+
+"${SCRIPT_DIR}/fixture.sh" destroy \
+  --container "$VERIFY_CONTAINER" \
+  --expected-id "$VERIFY_CID" \
+  --expected-run-id "$VERIFY_RUN_ID" >/dev/null
+VERIFY_CONTAINER=""
+VERIFY_CID=""
+
+# 4. Execute atomic reset transaction on the locked source fixture.
 FAILURE_SQL=""
 if [ "$INJECT_FAILURE" -eq 1 ]; then
   FAILURE_SQL="DO \$\$ BEGIN RAISE EXCEPTION 'INJECTED_RESET_FAILURE_FOR_TEST'; END \$\$;"
@@ -160,21 +253,21 @@ case "$POLICY" in
     ;;
 esac
 
-if ! launch_pg_exec "$CONTAINER_NAME" "$RESET_SQL"; then
+if ! launch_pg_exec "$CID" "$RESET_SQL"; then
   launch_die "RESET_TRANSACTION_ABORTED: transaction failed and was rolled back atomically."
 fi
 
-# Post-reset verification
-AFTER_DEPTH="$(launch_pg_query "$CONTAINER_NAME" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
-AFTER_PLAYERS="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.players;")"
-AFTER_CONTRIB="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.contributions;")"
-AFTER_ZERO="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.dig_zero_receipts;")"
-AFTER_NONZERO_PLAYERS="$(launch_pg_query "$CONTAINER_NAME" \
+# 5. Post-reset validation
+AFTER_DEPTH="$(launch_pg_query "$CID" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
+AFTER_PLAYERS="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.players;")"
+AFTER_CONTRIB="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.contributions;")"
+AFTER_ZERO="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.dig_zero_receipts;")"
+AFTER_NONZERO_PLAYERS="$(launch_pg_query "$CID" \
   "SELECT COUNT(*) FROM public.players WHERE total_meters <> 0 OR lifetime_raw_power <> 0 OR manual_credit <> 0 OR drone_credit <> 0 OR credit_at IS NOT NULL;")"
-AFTER_MISMATCHES="$(launch_pg_query "$CONTAINER_NAME" \
+AFTER_MISMATCHES="$(launch_pg_query "$CID" \
   "SELECT CASE WHEN world_depth = 0 AND sum_contributions = 0 AND sum_players = 0 AND total_players = 0 THEN 0 ELSE 1 END FROM public.verify_player_totals_integrity();")"
-AFTER_LB="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.get_community_leaderboard();")"
-AFTER_ACT="$(launch_pg_query "$CONTAINER_NAME" "SELECT COUNT(*) FROM public.get_recent_activity();")"
+AFTER_LB="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.get_community_leaderboard();")"
+AFTER_ACT="$(launch_pg_query "$CID" "SELECT COUNT(*) FROM public.get_recent_activity();")"
 
 if [ "$AFTER_DEPTH" != "0" ] \
   || [ "$AFTER_CONTRIB" != "0" ] \

@@ -28,13 +28,15 @@
 
 ---
 
-## Recommendation for Explicit Product Approval
+## Recommendation & Current Policy Direction
 
-**Recommended Policy: Option C (Full Development-Data Reset, excluding Firebase Auth) paired with the `world_generation` contract — OR Option B if retaining developer/early-tester callsigns and country flags is explicitly desired.**
+**Preferred Candidate (Pending Final Explicit Authorization): Option C — Full Development-Data Reset (Excluding Firebase Auth), paired with the `world_generation` contract.**
 
-Why **Option A is NOT recommended:**
-- Retaining pre-launch `drillLevel`, `droneLevel`, `capacitorLevel`, `ore`, and `unresolvedSubmission` in existing test browsers compromises v1.0 fairness and allows pre-launch test submissions to be replayed into the fresh `0 m` Crust world (proven in our local rehearsal suite).
+- Option C clears all pre-launch development game data (`contributions`, `dig_zero_receipts`, `players`) and resets `world_state` to `0 m` while preserving Firebase Authentication accounts and Google authentication relationships.
+- **Option B** remains documented as the alternative if product leadership explicitly elects to retain developer/early-tester callsigns and country flags while still resetting all economic progression.
+- **Option A is NOT recommended** because retaining pre-launch `drillLevel`, `droneLevel`, `capacitorLevel`, `ore`, and `unresolvedSubmission` compromises v1.0 fairness and allows pre-launch submissions to be replayed into `0 m` Crust (proven in our local rehearsal suite).
+- **Future expedition completion resets** (e.g., Season 2 after reaching 6,371 km) remain a separate product decision and are not coupled to this one-time pre-launch cutover.
 
-Decision required from product owner before any v1.0 cutover:
-1. Approve **Option C** (clean slate including dev `players` rows) vs. **Option B** (preserve dev/tester `players` callsigns & flags while resetting all progression).
-2. Confirm authorization to implement the minimal `world_generation` contract (`docs/launch/world-generation-proposal.md`) in a dedicated pre-launch application PR prior to cutover.
+Explicit authorization required before any production cutover:
+1. Final sign-off confirming **Option C** (preferred) vs. **Option B**.
+2. Authorization to implement and deploy the minimal `world_generation` contract (`docs/launch/world-generation-proposal.md`) prior to cutover.
