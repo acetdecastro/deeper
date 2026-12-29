@@ -437,3 +437,137 @@ it('keeps a confirmed country edit when a delayed contribution carries the old f
     totalContributedMeters: 767,
   });
 });
+
+it.each(['receipt', 'replay', 'country', 'reroll'])(
+  'settles a delayed %s race once without replacing the newer 770 m snapshot',
+  async (scenario) => {
+    pendingRetry();
+    const response = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const sent: unknown[] = [];
+    const sync = state().syncContributions(auth, {
+      storage,
+      fetchImpl: async (_url, init) => {
+        sent.push(JSON.parse(String(init?.body)));
+        started.resolve();
+        return response.promise;
+      },
+    });
+    await started.promise;
+    const newer = {
+      ...profile,
+      countryCode: 'CA',
+      displayName: 'QuartzMiner-43',
+      totalMeters: 770,
+    };
+    const edit = async () => Response.json({ ok: true, profile: newer });
+    if (scenario === 'country') await state().updateCountry(auth, 'CA', edit);
+    else if (scenario === 'reroll') await state().rerollCallsign(auth, edit);
+    else
+      await state().loadProfile(auth, async () => Response.json({ exists: true, profile: newer }));
+    expect(state()).toMatchObject({ profile: newer, totalContributedMeters: 770 });
+
+    // A fractional in-flight earning must survive both settlement and persistence.
+    store.setState({ pendingRawPower: 2.5 });
+    response.resolve(
+      Response.json({
+        ok: true,
+        alreadyApplied: scenario === 'replay',
+        submissionId: 'retry',
+        acceptedRawPower: 2,
+        acceptedDeltaMeters: 2,
+        world: { total_depth_meters: 900 },
+        player: { ...profile, totalMeters: 767 },
+      }),
+    );
+    await sync;
+    const settled = {
+      totalContributedMeters: 770,
+      pendingRawPower: 0.5,
+      unresolvedSubmission: null,
+      confirmedGlobalDepthMeters: 900,
+    };
+    expect(state()).toMatchObject({
+      ...settled,
+      profile: newer,
+      isSyncing: false,
+      syncState: 'synced',
+      lastAcceptedSummary: { acceptedDeltaMeters: 2, acceptedRawPower: 2 },
+    });
+    expect(sent).toEqual([{ submissionId: 'retry', rawPower: 2 }]);
+    expect(loadGameSave(storage)).toMatchObject({ status: 'ok', state: settled });
+    await state().loadProfile(auth, async () => snapshot(760));
+    expect(state()).toMatchObject({ profile: { totalMeters: 760 }, totalContributedMeters: 760 });
+  },
+);
+
+it.each(['country', 'reroll'])(
+  'publishes both totals from a %s response at 770 m',
+  async (edit) => {
+    await state().loadProfile(auth, async () => snapshot(767));
+    const updated = {
+      ...profile,
+      ...(edit === 'country' ? { countryCode: 'CA' } : { displayName: 'QuartzMiner-43' }),
+      totalMeters: 770,
+    };
+    const fetchImpl = async () => Response.json({ ok: true, profile: updated });
+    if (edit === 'country') await state().updateCountry(auth, 'CA', fetchImpl);
+    else await state().rerollCallsign(auth, fetchImpl);
+    expect(state()).toMatchObject({ profile: updated, totalContributedMeters: 770 });
+  },
+);
+
+it.each(['read', 'country', 'reroll'])(
+  'retains higher cross-device progress from a %s overlapping a retry',
+  async (action) => {
+    pendingRetry();
+    const response = Promise.withResolvers<Response>();
+    const fetchImpl = vi.fn(() => response.promise);
+    const done =
+      action === 'read'
+        ? state().loadProfile(auth, fetchImpl)
+        : action === 'country'
+          ? state().updateCountry(auth, 'CA', fetchImpl)
+          : state().rerollCallsign(auth, fetchImpl);
+    await Promise.resolve();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await settleRetry();
+    response.resolve(
+      Response.json({ ok: true, exists: true, profile: { ...profile, totalMeters: 770 } }),
+    );
+    await done;
+    expect(state()).toMatchObject({ profile: { totalMeters: 770 }, totalContributedMeters: 770 });
+  },
+);
+
+it.each(['switch', 'transfer'])('ignores a retired edit after a %s', async (change) => {
+  const response = Promise.withResolvers<Response>();
+  const fetchImpl = vi.fn(() => response.promise);
+  const edit = state().updateCountry(auth, 'CA', fetchImpl);
+  await Promise.resolve();
+  expect(fetchImpl).toHaveBeenCalledOnce();
+  if (change === 'switch') state().retireIdentity();
+  else state().setSecondaryTab(true);
+  activate(change === 'switch' ? 'new' : 'old');
+  await state().loadProfile(change === 'switch' ? other : auth, async () => snapshot(12));
+  const current = state();
+  response.resolve(
+    Response.json({ ok: true, profile: { ...profile, countryCode: 'CA', totalMeters: 770 } }),
+  );
+  await edit;
+  expect(state()).toBe(current);
+  expect(state()).toMatchObject({ profile: { totalMeters: 12 }, totalContributedMeters: 12 });
+});
+
+it.each(['country', 'reroll'])(
+  'rejects a malformed %s total before updating progress',
+  async (edit) => {
+    await state().loadProfile(auth, async () => snapshot(767));
+    const fetchImpl = async () =>
+      Response.json({ ok: true, profile: { ...profile, totalMeters: -1 } });
+    if (edit === 'country') await state().updateCountry(auth, 'CA', fetchImpl);
+    else await state().rerollCallsign(auth, fetchImpl);
+    expect(state()).toMatchObject({ profile: { totalMeters: 767 }, totalContributedMeters: 767 });
+    expect(state().profileError).toBeTruthy();
+  },
+);

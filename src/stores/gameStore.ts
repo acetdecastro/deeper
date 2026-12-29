@@ -294,12 +294,18 @@ function checkProfileOwner(state: GameStoreState, uid: string) {
   }
 }
 
-// Callsign and country edits own their metadata, but their embedded total
-// may predate a contribution that finished while the edit was in flight.
-function editedProfile(state: GameStoreState, profile: MinerProfile, startedAt: number) {
-  return state.profileMutationVersion === startedAt
-    ? profile
-    : { ...profile, totalMeters: state.totalContributedMeters };
+// Call only after the owner/session checks. The endpoints have no shared
+// server revision. If another snapshot landed during this request, keep
+// the higher confirmed total. An uncontested snapshot can correct it down.
+function profileSnapshot(state: GameStoreState, profile: MinerProfile, startVersion: number) {
+  const totalMeters = state.profileMutationVersion === startVersion
+    ? profile.totalMeters
+    : Math.max(state.totalContributedMeters, profile.totalMeters);
+  return {
+    profile: { ...profile, totalMeters },
+    totalContributedMeters: totalMeters,
+    profileMutationVersion: state.profileMutationVersion + 1,
+  };
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
@@ -815,22 +821,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               ? `+${totalAcceptedMetersInRun.toLocaleString()} m contributed to Earth!`
               : `Need at least ${layerAfter.resistance} raw power for 1 m in ${layerAfter.name}. Progress preserved.`;
 
-          // A receipt (including a replay) reports the server's current total.
-          // Never add its delta twice or undo a concurrent callsign/flag edit.
-          const nextTotalContributedMeters =
-            result.player?.totalMeters ?? confirmed.totalContributedMeters;
-          const edited = latest.profileMutationVersion !== profileVersion;
-          const updatedProfile = result.player
-            ? {
-                ...(edited && latest.profile ? latest.profile : result.player),
-                totalMeters: nextTotalContributedMeters,
-                rerollCooldownSeconds: latest.profile?.rerollCooldownSeconds ?? 0,
-              }
-            : latest.profile;
+          // Always settle the receipt, including replays. Its player snapshot
+          // may predate a profile read or edit that finished during submission.
+          const player = result.player;
+          const concurrent = latest.profileMutationVersion !== profileVersion;
+          const snapshot = player
+            ? profileSnapshot(
+                latest,
+                {
+                  ...(concurrent && latest.profile ? latest.profile : player),
+                  totalMeters: player.totalMeters,
+                  rerollCooldownSeconds: latest.profile?.rerollCooldownSeconds ?? 0,
+                },
+                profileVersion,
+              )
+            : { totalContributedMeters: confirmed.totalContributedMeters };
 
           set({
+            ...snapshot,
             pendingRawPower: confirmed.pendingRawPower,
-            totalContributedMeters: nextTotalContributedMeters,
             confirmedGlobalDepthMeters: confirmed.confirmedGlobalDepthMeters,
             unresolvedSubmission: null,
             worldUpdatedAt: result.world.updated_at,
@@ -857,10 +866,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                     at: effectiveNow,
                   }
                 : latest.lastAcceptedSummary,
-            profile: updatedProfile,
-            profileMutationVersion: latest.profileMutationVersion + (result.player ? 1 : 0),
-            profileUid: updatedProfile ? authCtx.uid : latest.profileUid,
-            profileLoaded: updatedProfile !== null ? true : latest.profileLoaded,
+            profileUid: player ? authCtx.uid : latest.profileUid,
+            profileLoaded: !!player || latest.profileLoaded,
           });
 
           const postSave = writeGameSave(extractProgress(get()), storage);
@@ -979,19 +986,20 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (version !== profileSession) return;
       const latest = get();
       checkProfileOwner(latest, requestUid);
-      // A contribution confirmed during this read supersedes the snapshot,
-      // including an old "missing" result. Only the GET supplies cooldown.
+      // Retain the concurrent receipt's identity and metadata even on an
+      // old "missing" result. The GET still supplies cooldown and a total.
       const superseded = latest.profileMutationVersion !== mutationVersionBefore;
       const profile = superseded && latest.profile
         ? {
             ...latest.profile,
+            totalMeters: snapshot?.totalMeters ?? latest.profile.totalMeters,
             rerollCooldownSeconds:
               snapshot?.rerollCooldownSeconds ?? latest.profile.rerollCooldownSeconds,
           }
         : snapshot;
       const now = Date.now();
       set((state) => ({
-        profile,
+        ...(profile ? profileSnapshot(state, profile, mutationVersionBefore) : { profile: null }),
         profileUid: requestUid,
         profileLoaded: true,
         profileLoading: false,
@@ -999,7 +1007,6 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           profile && profile.rerollCooldownSeconds > 0
             ? now + profile.rerollCooldownSeconds * 1000
             : state.rerollCooldownUntil,
-        totalContributedMeters: profile?.totalMeters ?? state.totalContributedMeters,
       }));
     } catch {
       if (version !== profileSession) return;
@@ -1038,11 +1045,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       if (res.status === 'ok') {
         const cooldownMs = Math.max(0, res.profile.rerollCooldownSeconds) * 1000;
         set((state) => ({
-          profile: editedProfile(state, res.profile, mutationVersionBefore),
+          ...profileSnapshot(state, res.profile, mutationVersionBefore),
           profileUid: requestUid,
           profileLoaded: true,
           profileLoading: false,
-          profileMutationVersion: state.profileMutationVersion + 1,
           rerollCooldownUntil: nowMs + cooldownMs,
           leaderboard: overlayProfileOnLeaderboard(state.leaderboard, res.profile),
           recentActivity: overlayProfileOnActivity(state.recentActivity, res.profile),
@@ -1082,11 +1088,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
       if (res.status === 'ok') {
         set((state) => ({
-          profile: editedProfile(state, res.profile, mutationVersionBefore),
+          ...profileSnapshot(state, res.profile, mutationVersionBefore),
           profileUid: requestUid,
           profileLoaded: true,
           profileLoading: false,
-          profileMutationVersion: state.profileMutationVersion + 1,
           leaderboard: overlayProfileOnLeaderboard(state.leaderboard, res.profile),
           recentActivity: overlayProfileOnActivity(state.recentActivity, res.profile),
         }));
