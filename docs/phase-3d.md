@@ -78,18 +78,23 @@ write.
    signup follows automatically. A final publication failure pauses the owner. Retry writes only
    the empty marker. Signing out from the launch recovery screen seals its vacant slot under the
    game lock before disconnecting the provider.
-4. A deliberate entry records the marker's writer and sequence at the click, along with the
-   intended identity and action. The game owner checks the exact revision and UID at acquisition,
-   under a non-queued identity lock and after reading the archive. If either lock is busy, nested
-   acquisition never waits. Stale requests stop before hydration, offline earnings or sync. Use
-   **Reload** to check the current session. A completed sign-out requires a fresh Google popup
-   result to restore a miner. Guest entry, including the download fallback, requires an empty
-   session and cannot read archived miners.
-5. A crash before the pending marker leaves the active V2 authoritative. A failed Firebase
-   sign-out lets the owner restore that V2. If the owner closes mid-operation and Firebase still
-   has the session, **Resume your Google miner** can recover the pending checkpoint. If the session
-   is gone, sign in again. The selected UID restores only its own archive. Missing archives start
-   fresh and invalid archives block entry. Offline reconciliation starts at the saved cursor.
+4. A deliberate entry records the marker's writer and sequence at the click. **START DIGGING**
+   on either launch screen captures any visible UID for a pending switch. If Firebase is still
+   restoring the session, the controller binds the identity once after authentication settles,
+   before it queues for ownership. The game owner checks the exact revision, UID and account
+   type at acquisition, under a non-queued identity lock and after reading the archive. Stale
+   requests stop before hydration, offline earnings or sync. Use **Reload** to check the session.
+   After completed sign-out, guest entry requires an empty session. Restoring a Google miner
+   requires a fresh popup result.
+5. A crash before the pending marker leaves the active V2 authoritative. If the owner closes
+   during sign-out and Firebase retains the session, **START DIGGING** can resume that anonymous
+   guest and **Resume your Google miner** can resume that Google account. The archived V2 and
+   any pending receipt must belong to the same UID. The archive must immediately precede the
+   marker under the same writer. The ledger must confirm the marker or its predecessor if
+   interrupted during publication. A missing or unreadable archive pauses recovery. Keep the
+   original browser data, enable site storage and retry. Offline earnings use the saved cursor.
+   With no remaining session, deliberate guest entry starts fresh without reading any archive.
+   A fresh Google popup restores only the selected UID's archive if present.
 6. Firebase propagation cannot confer a Web Lock. A changed UID freezes the current tab and retires
    the old session after safe handoff. Private callbacks check owner and session generation. A late
    token, stale profile update or old response cannot credit a replacement miner. A link does not

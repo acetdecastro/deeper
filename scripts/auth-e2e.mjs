@@ -880,6 +880,176 @@ async function waitingLaunch(context, origin) {
   );
 }
 
+// Hold only the outgoing document's last Firebase step. The collision,
+// empty-profile check, Web Locks, archive and marker are the real flow.
+async function interruptedGuestRecovery(context, origin, email, fallback = false) {
+  const counts = countRequests(context);
+  const page = await context.newPage();
+  await page.goto(origin);
+  await start(page).click();
+  await ready(page);
+  const guest = await miner(page);
+  assert(guest.guest && guest.profile === null);
+  empty(guest);
+  await world(page).click();
+  await choose(await openPopup(page), email);
+  const modal = page.locator('dialog.account-confirm:modal');
+  await modal.waitFor();
+  await page.evaluate(async () => {
+    const { auth } = await import('/src/firebase.ts');
+    auth.signOut = () =>
+      new Promise(() => {
+        window.leavingGuest = true;
+      });
+  });
+  await button(modal, 'Sign in to existing miner').click();
+  await page.waitForFunction(() => window.leavingGuest);
+  const marker = await page.evaluate(() => localStorage['deeper:save:v2']);
+  assert(JSON.parse(marker).signOutPending);
+  if (!fallback) {
+    const waiting = await context.newPage();
+    await waiting.goto(origin);
+    await start(waiting).click();
+    await waiting.getByText('Waiting for the other tab').waitFor();
+    assert.equal(await dig(waiting).count(), 0);
+    assert.equal(await waiting.evaluate(() => localStorage['deeper:save:v2']), marker);
+    await waiting.close();
+  }
+  await page.close();
+
+  const tab = await context.newPage();
+  if (fallback) await tab.route(/\/src\/launch\/Launch\.tsx(?:\?|$)/, (route) => route.abort());
+  const action = fallback ? tab.locator('.guest-fallback') : start(tab);
+  await tab.goto(origin);
+  await action.waitFor();
+  await tab.reload();
+  await action.waitFor();
+  assert.equal(await tab.evaluate(() => localStorage['deeper:save:v2']), marker);
+  if (fallback) {
+    // Serve only local art as cached files. Firebase and the API are offline.
+    await tab.route(origin + '/assets/deeper/**', async (route) =>
+      route.fulfill({ response: await route.fetch({ maxRedirects: 0 }) }),
+    );
+    await context.setOffline(true);
+    assert.equal(await tab.evaluate(() => navigator.onLine), false);
+    // Hold the SDK readiness signal until after the deliberate fallback click.
+    await tab.evaluate(async () => {
+      const { auth } = await import('/src/firebase.ts');
+      const ready = auth.authStateReady();
+      const gate = Promise.withResolvers();
+      auth.authStateReady = async () => {
+        window.settle = gate.resolve;
+        await gate.promise;
+        await ready;
+      };
+    });
+  } else {
+    // A transient missing archive must not mint an empty replacement.
+    await tab.evaluate(() => {
+      const get = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function (key) {
+        if (this.name === 'deeper:commits' && String(key).startsWith('miner:')) {
+          IDBObjectStore.prototype.get = get;
+          return get.call(this, 'missing');
+        }
+        return get.call(this, key);
+      };
+    });
+  }
+  await action.click();
+  if (fallback) {
+    await tab.waitForFunction(() => !!window.settle);
+    assert.equal(await dig(tab).count(), 0);
+    assert.equal(await tab.evaluate(() => localStorage['deeper:save:v2']), marker);
+    await tab.evaluate(() => window.settle());
+  } else {
+    await tab.getByText('Save unavailable').waitFor();
+    await tab.locator('.first-descent').waitFor({ state: 'detached' });
+    assert.equal(await dig(tab).count(), 0);
+    assert.equal(await tab.evaluate(() => localStorage['deeper:save:v2']), marker);
+    await screen(tab, 'guest-checkpoint-retry');
+    await button(tab.locator('.tab-notice'), 'Retry').click();
+  }
+  await dig(tab).waitFor();
+  const restored = await miner(tab);
+  assert(restored.guest && restored.playerUid === guest.playerUid);
+  empty(restored);
+  const label = fallback ? 'guest-fallback-offline' : 'guest-resumed';
+  await dig(tab).tap();
+  await tab.waitForFunction(() => JSON.parse(localStorage['deeper:save:v2']).ore === 1);
+  assert.equal((await miner(tab)).pendingRawPower, 1);
+  assert.equal(counts.dig, 0);
+  await screen(tab, label);
+  await tab.close();
+  await context.setOffline(false);
+
+  const next = await context.newPage();
+  const sent = next.waitForResponse(origin + '/api/dig');
+  await next.goto(origin);
+  await ready(next);
+  assert.equal((await (await sent).json()).rejectedRawPower, 0);
+  await next.waitForFunction(async () => {
+    const { useGameStore } = await import('/src/stores/gameStore.ts');
+    return useGameStore.getState().totalContributedMeters === 1;
+  });
+  await next.reload();
+  await ready(next);
+  const returned = await miner(next);
+  assert(returned.guest && returned.playerUid === guest.playerUid);
+  assert.equal(returned.ore, 1);
+  assert.equal(returned.pendingRawPower, 0);
+  assert.equal(returned.unresolvedSubmission, null);
+  assert.equal(returned.totalContributedMeters, 1);
+  assert.equal(counts.signup, 1);
+  assert.equal(counts.dig, 1);
+  await world(next).click();
+  await next.locator('.account-status').scrollIntoViewIfNeeded();
+  await screen(next, label + '-synced');
+  console.log(
+    label,
+    'interrupted switch recovered on original UID, one signup and one 1m submission',
+  );
+  return { marker, uid: guest.playerUid };
+}
+
+// Replay the interrupted marker in independent browser profiles. Neither
+// unrelated emulator account may turn it into an active save.
+async function unrelatedSession(context, origin, checkpoint, email) {
+  const page = await context.newPage();
+  await page.goto(origin);
+  if (email) await choose(await openPopup(page), email);
+  else await start(page).click();
+  await ready(page);
+  const other = await miner(page);
+  assert(other.playerUid !== checkpoint.uid && other.guest === !email);
+  const counts = countRequests(context);
+  await page.addInitScript((marker) => {
+    if (window === top) localStorage['deeper:save:v2'] = marker;
+  }, checkpoint.marker);
+  await page.reload();
+  await start(page).waitFor();
+  await page.waitForFunction(
+    async (uid) => (await import('/src/firebase.ts')).auth.currentUser?.uid === uid,
+    other.playerUid,
+  );
+  if (email) await page.getByText('Resume your Google miner').waitFor();
+  await start(page).click();
+  await page.getByText('Save unavailable').waitFor();
+  assert.equal(await dig(page).count(), 0);
+  assert.equal(await page.evaluate(() => localStorage['deeper:save:v2']), checkpoint.marker);
+  if (email) {
+    // A failed download offers only guest entry, even to a Google session.
+    await page.route(/\/src\/launch\/Launch\.tsx(?:\?|$)/, (route) => route.abort());
+    await page.reload();
+    await page.locator('.guest-fallback').click();
+    await page.getByText('Miner session changed').waitFor();
+    assert.equal(await dig(page).count(), 0);
+    assert.equal(await page.evaluate(() => localStorage['deeper:save:v2']), checkpoint.marker);
+  }
+  assert.equal(counts.dig + counts.signup + counts.profile, 0);
+  console.log('Unrelated', email ? 'Google' : 'anonymous', 'UID blocked without writes or signup');
+}
+
 export async function verifyAccounts(contextFor, origin) {
   async function isolated(test, ...args) {
     const context = await contextFor();
@@ -898,6 +1068,10 @@ export async function verifyAccounts(contextFor, origin) {
   await isolated(collision, email, false);
   await isolated(collision, email, true);
   console.log('Credential collision with valuable and empty guests passed');
+  const checkpoint = await isolated(interruptedGuestRecovery, email);
+  await isolated(unrelatedSession, checkpoint);
+  await isolated(unrelatedSession, checkpoint, email);
+  await isolated(interruptedGuestRecovery, email, true);
   await isolated(orphanedGuest);
   await isolated(waitingLaunch);
   await isolated(multipleTabs);

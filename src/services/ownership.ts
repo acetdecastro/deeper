@@ -24,22 +24,26 @@ export type TabStatus =
 export type RestoreIntent = {
   revision: Revision;
   uid: string | null;
-  action: 'guest' | 'popup' | 'resume';
+  action: 'guest' | 'popup' | 'resume' | 'resumeGuest';
 };
 
-function authorized(saved: LoadSaveResult, intent: RestoreIntent | undefined, uid: string | null) {
-  return (
-    saved.status === 'ok' &&
-    saved.signedOut &&
-    saved.revision &&
-    intent &&
-    saved.revision.writer === intent.revision.writer &&
-    saved.revision.sequence === intent.revision.sequence &&
-    intent.uid === uid &&
-    (intent.action === 'guest'
-      ? uid === null
-      : !!uid && (intent.action === 'popup' || saved.signOutPending))
-  );
+type Identity = { uid: string; isAnonymous: boolean } | null;
+
+function authorized(saved: LoadSaveResult, intent: RestoreIntent, user: Identity) {
+  if (
+    saved.status !== 'ok' ||
+    !saved.signedOut ||
+    !saved.revision ||
+    saved.revision.writer !== intent.revision.writer ||
+    saved.revision.sequence !== intent.revision.sequence ||
+    intent.uid !== (user?.uid ?? null)
+  )
+    return false;
+  if (intent.action === 'guest') return !user;
+  if (!user?.uid) return false;
+  if (intent.action === 'popup') return !user.isAnonymous;
+  if (!saved.signOutPending) return false;
+  return intent.action === 'resumeGuest' ? user.isAnonymous : !user.isAnonymous;
 }
 
 export function createActiveTabController(
@@ -47,7 +51,7 @@ export function createActiveTabController(
   report: (status: TabStatus) => void,
   onAcquired: () => void,
   session?: {
-    current: () => { uid: string; isAnonymous: boolean } | null;
+    current: () => Identity;
     intent?: RestoreIntent;
     missing?: (uid: string) => void;
   },
@@ -62,6 +66,7 @@ export function createActiveTabController(
   let signedOut = false;
   let changed = false;
   let acquired = false;
+  let entry = session?.intent;
   let restoring = false;
   let linking = false;
 
@@ -112,13 +117,17 @@ export function createActiveTabController(
   // In particular, a queued takeover is never permission to start a new miner.
   async function activate(confirmedLegacy = false) {
     const saved = visibility.load(undefined, confirmedLegacy);
+    const intent = entry;
     if (saved.status !== 'ok' || !saved.signedOut) {
+      // Another tab may have consumed the checkpoint while this tab waited.
+      if (!acquired && session?.intent?.action === 'resumeGuest') return retire();
       return hydrate(saved, confirmedLegacy, false);
     }
 
-    const uid = session?.current()?.uid ?? null;
-    const intent = session?.intent;
-    if (acquired || !authorized(saved, intent, uid)) return retire();
+    const current = () => session?.current() ?? null;
+    if (acquired || !intent || !authorized(saved, intent, current())) return retire();
+    const { uid } = intent;
+    const pending = intent.action === 'resumeGuest' || intent.action === 'resume';
     const grant = release;
     restoring = true;
     try {
@@ -126,18 +135,24 @@ export function createActiveTabController(
       // lock. Keep both grants through the archive read and active write.
       await navigator.locks.request('deeper:identity', { ifAvailable: true }, async (lock) => {
         const live = () => grant === release && !changed && !disposed;
-        const valid = () =>
-          !legacy.present() &&
-          authorized(visibility.load(), intent, session?.current()?.uid ?? null);
+        const valid = () => !legacy.present() && authorized(visibility.load(), intent, current());
         if (!live()) return;
         if (!lock || !valid()) return retire();
-        const archive: LoadSaveResult = uid ? await visibility.restore(uid) : { status: 'missing' };
+        const archive: LoadSaveResult = uid
+          ? await visibility.restore(uid, pending ? intent.revision : undefined)
+          : { status: 'missing' };
         if (!live()) return;
         if (!valid()) return retire();
         hydrate(archive, confirmedLegacy, true);
       });
     } catch {
       if (grant === release && !changed && !disposed) {
+        if (pending) {
+          store.setState({
+            saveError:
+              'Use the original browser session and allow site storage, then retry. Don’t clear your site data.',
+          });
+        }
         report('unreadable');
         relinquish();
       }
@@ -441,6 +456,12 @@ export function createActiveTabController(
       return;
     }
     if (request) return;
+    // App waits for authStateReady before the first claim. Bind once, before
+    // queueing. A later identity change or retry cannot select a new archive.
+    if (entry?.action === 'resumeGuest' && entry.uid === null) {
+      const user = session?.current();
+      entry = user ? { ...entry, uid: user.uid } : { ...entry, action: 'guest' };
+    }
     const claim = new AbortController();
     let granted = false;
     request = claim;

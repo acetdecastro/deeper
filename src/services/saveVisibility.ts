@@ -156,10 +156,14 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     verifyWrite();
   }
 
-  async function restore(uid: string): Promise<LoadSaveResult> {
+  async function restore(uid: string, pending?: Revision): Promise<LoadSaveResult> {
     if (!ledger) throw new Error('No ownership grant');
+    const { minimum } = ledger;
     const raw = await ledger.miner(uid);
-    if (raw === undefined) return { status: 'missing' };
+    if (raw === undefined) {
+      if (pending) throw new Error('Missing sign-out checkpoint');
+      return { status: 'missing' };
+    }
     const saved = parseAndValidateSaveV2(raw);
     if (
       saved.status !== 'ok' ||
@@ -168,6 +172,19 @@ export function createSaveVisibility(onCommitFailure: () => void) {
     ) {
       throw new Error('Cannot verify parked save');
     }
+    // The outgoing owner parks its final revision and immediately writes
+    // the pending marker under the same writer. An older snapshot for the
+    // same UID is not evidence of ownership of this interrupted switch.
+    // At a crash the ledger may still be committing the marker, in which
+    // case it must point to that exact parked save.
+    if (
+      pending &&
+      (saved.revision?.writer !== pending.writer ||
+        saved.revision.sequence + 1 !== pending.sequence ||
+        minimum?.writer !== pending.writer ||
+        (minimum.sequence !== pending.sequence && minimum.sequence !== saved.revision.sequence))
+    )
+      throw new Error('Unrelated sign-out checkpoint');
     return saved;
   }
 

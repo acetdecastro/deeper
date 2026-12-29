@@ -13,6 +13,7 @@ import './index.css';
 import App from './App';
 import { useAccount } from './services/useAccount';
 import { returning, signedOutMarker } from './startup';
+import { auth } from './firebase';
 import type { RestoreIntent } from './services/ownership';
 
 const Launch = lazy(() => import('./launch/Launch'));
@@ -79,7 +80,17 @@ function Entry() {
     } catch {
       // Retain the normal guarded inspection and storage retry.
     }
-    start(marker && { revision: marker.revision, uid: null, action: 'guest' });
+    if (marker?.pending) {
+      // Remember the identity already visible at the click. A cold start may
+      // still be waiting for Firebase to restore its persisted user.
+      start({
+        revision: marker.revision,
+        uid: auth.currentUser?.uid ?? null,
+        action: 'resumeGuest',
+      });
+    } else {
+      start(marker && { revision: marker.revision, uid: null, action: 'guest' });
+    }
   }
 
   function start(entry?: RestoreIntent) {

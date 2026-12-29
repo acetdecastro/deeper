@@ -1119,3 +1119,236 @@ it('retries only an empty revision after the provider has already signed out', a
   expect(saved().signOutPending).toBeUndefined();
   expect(JSON.parse(ledger.parked.get('miner')!).ore).toBe(1);
 });
+
+const anonymous = { uid: 'guest', isAnonymous: true };
+const guestReceipt = {
+  playerUid: anonymous.uid,
+  submissionId: 'pending-guest',
+  amount: 6,
+  kind: 'rawPower' as const,
+  createdAt: 99000,
+};
+
+async function pendingSwitch(withProgress = false) {
+  const a = await owner({ current: () => anonymous });
+  if (withProgress) {
+    a.store.setState({
+      ore: 6,
+      pendingRawPower: 6,
+      droneLevel: 1,
+      unresolvedSubmission: guestReceipt,
+    });
+  }
+  const gate = Promise.withResolvers<void>();
+  const leaving = a.controller.disconnect(anonymous.uid, () => gate.promise);
+  await drain();
+  expect(saved()).toMatchObject({
+    signedOut: true,
+    signOutPending: true,
+    revision: ledger.minimum,
+  });
+  const intent = { action: 'resumeGuest' as const, uid: anonymous.uid, revision: saved().revision };
+  return {
+    intent,
+    marker: data.get(SAVE_STORAGE_KEY),
+    async finish(interrupted = true) {
+      if (interrupted) {
+        a.close();
+        gate.reject(Error('document closed'));
+      } else gate.resolve();
+      expect(await leaving).toBe(!interrupted);
+      await drain();
+    },
+  };
+}
+
+it.each(['settled', 'cold start', 'publication interrupted'])(
+  'resumes the same anonymous guest once after a closed switch (%s)',
+  async (phase) => {
+    const { intent, finish } = await pendingSwitch();
+    await finish();
+    if (phase === 'publication interrupted') {
+      // localStorage is synchronous, IndexedDB can still be at the parked save.
+      ledger.minimum = JSON.parse(ledger.parked.get(anonymous.uid)!).revision;
+    }
+    const b = await owner({
+      current: () => anonymous,
+      intent: phase === 'cold start' ? { ...intent, uid: null } : intent,
+    });
+    expect(b.acquired).toHaveBeenCalledOnce();
+    expect(b.state().dig()).toBe(1);
+    expect(b.state().saveGame()).toBe(true);
+    b.close();
+    await drain();
+    const stale = await tab({ current: () => anonymous, intent });
+    stale.claim();
+    await drain();
+    expect(stale.acquired).not.toHaveBeenCalled();
+    const c = await owner({ current: () => anonymous });
+    expect(c.state()).toMatchObject({ playerUid: anonymous.uid, ore: 1, pendingRawPower: 1 });
+  },
+);
+
+it('resumes an offline guest with its exact receipt and reconciles elapsed time only once', async () => {
+  const { intent, finish } = await pendingSwitch(true);
+  await finish();
+  vi.mocked(Date.now).mockReturnValue(105000);
+  const expected = {
+    playerUid: anonymous.uid,
+    ore: 11,
+    pendingRawPower: 11,
+    droneLevel: 1,
+    unresolvedSubmission: guestReceipt,
+  };
+  const b = await owner({ current: () => anonymous, intent });
+  expect(b.state()).toMatchObject(expected);
+  b.close();
+  await drain();
+  expect((await owner({ current: () => anonymous })).state()).toMatchObject(expected);
+  expect(saved()).toMatchObject(expected);
+});
+
+it('never converts a queued anonymous recovery into permission after completed sign-out', async () => {
+  const { intent, marker, finish } = await pendingSwitch();
+  const queued = await tab({ current: () => anonymous, intent });
+  queued.claim();
+  await drain();
+  expect(queued.status).toHaveBeenCalledWith('waiting');
+  expect(queued.acquired).not.toHaveBeenCalled();
+  expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+  // The owner completed sign-out. Delivery to the waiting document is still delayed.
+  await finish(false);
+  expect(queued.acquired).not.toHaveBeenCalled();
+  expect(saved().signOutPending).toBeUndefined();
+  const completed = data.get(SAVE_STORAGE_KEY);
+  for (const action of ['guest', 'resumeGuest'] as const) {
+    const b = await tab({
+      current: () => anonymous,
+      intent: {
+        action,
+        uid: action === 'guest' ? null : anonymous.uid,
+        revision: saved().revision,
+      },
+    });
+    b.claim();
+    await drain();
+    expect(b.acquired).not.toHaveBeenCalled();
+    expect(data.get(SAVE_STORAGE_KEY)).toBe(completed);
+  }
+});
+
+it.each([
+  'other guest',
+  'other Google',
+  'provider changed',
+  'signed out',
+  'stale revision',
+  'ordinary guest',
+])('refuses an unrelated guest recovery (%s)', async (reason) => {
+  const { intent, finish, marker } = await pendingSwitch();
+  await finish();
+  const user =
+    reason === 'signed out'
+      ? null
+      : {
+          uid: reason.startsWith('other') ? 'other' : anonymous.uid,
+          isAnonymous: reason !== 'other Google' && reason !== 'provider changed',
+        };
+  if (reason === 'other guest') {
+    // A valid, unrelated archive for this guest is still the wrong checkpoint.
+    const other = JSON.parse(ledger.parked.get(anonymous.uid)!);
+    other.playerUid = 'other';
+    other.revision.sequence--;
+    ledger.parked.set('other', JSON.stringify(other));
+  }
+  const b = await tab({
+    current: () => user,
+    intent: {
+      ...intent,
+      uid: reason === 'ordinary guest' ? null : (user?.uid ?? intent.uid),
+      action: reason === 'ordinary guest' ? 'guest' : 'resumeGuest',
+      revision:
+        reason === 'stale revision'
+          ? { ...intent.revision, sequence: intent.revision.sequence - 1 }
+          : intent.revision,
+    },
+  });
+  b.claim();
+  await drain();
+  expect(b.acquired).not.toHaveBeenCalled();
+  expect(b.state().hydrated).toBe(false);
+  expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+});
+
+it.each(['missing', 'unreadable', 'miner', 'receipt', 'writer', 'sequence', 'ledger'])(
+  'protects the interrupted checkpoint when its archive cannot be verified (%s)',
+  async (reason) => {
+    const { intent, finish, marker } = await pendingSwitch(true);
+    await finish();
+    const bytes = ledger.parked.get(anonymous.uid)!;
+    const archive = JSON.parse(bytes);
+    if (reason === 'miner') archive.playerUid = 'other';
+    if (reason === 'receipt') archive.unresolvedSubmission.playerUid = 'other';
+    if (reason === 'writer') archive.revision.writer++;
+    if (reason === 'sequence') archive.revision.sequence--;
+    if (reason === 'ledger') ledger.minimum = null;
+    if (reason === 'missing') ledger.parked.delete(anonymous.uid);
+    else ledger.parked.set(anonymous.uid, reason === 'unreadable' ? '{' : JSON.stringify(archive));
+    const b = await tab({ current: () => anonymous, intent });
+    b.claim();
+    await drain();
+    expect(b.status).toHaveBeenLastCalledWith('unreadable');
+    expect(b.state().saveError).toMatch(/retry/i);
+    expect(b.state().hydrated).toBe(false);
+    expect(b.acquired).not.toHaveBeenCalled();
+    expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+    ledger.parked.set(anonymous.uid, bytes);
+    ledger.minimum = intent.revision;
+    b.claim();
+    await drain();
+    expect(b.acquired).toHaveBeenCalledOnce();
+    expect(b.state().unresolvedSubmission).toEqual(guestReceipt);
+  },
+);
+
+it.each(['uid', 'provider', 'revision'])(
+  'stops guest recovery when the %s changes during the archive read',
+  async (change) => {
+    const { intent, finish } = await pendingSwitch();
+    await finish();
+    const gate = Promise.withResolvers<void>();
+    ledger.restoreBarrier = gate.promise;
+    let user = anonymous;
+    const b = await tab({ current: () => user, intent });
+    b.claim();
+    await drain();
+    expect((await navigator.locks.query()).held?.map((l) => l.name)).toContain('deeper:identity');
+    if (change === 'revision') {
+      const next = saved();
+      next.revision.sequence++;
+      data.set(SAVE_STORAGE_KEY, JSON.stringify(next));
+    } else
+      user =
+        change === 'uid' ? { ...anonymous, uid: 'other' } : { ...anonymous, isAnonymous: false };
+    const latest = data.get(SAVE_STORAGE_KEY);
+    gate.resolve();
+    await drain();
+    expect(b.acquired).not.toHaveBeenCalled();
+    expect(b.state().hydrated).toBe(false);
+    expect(data.get(SAVE_STORAGE_KEY)).toBe(latest);
+  },
+);
+
+it('requires a deliberate new guest action if the interrupted session is already gone', async () => {
+  const { intent, finish, marker } = await pendingSwitch();
+  await finish();
+  const parked = ledger.parked.get(anonymous.uid);
+  const automatic = await tab({ current: () => null });
+  automatic.claim();
+  await drain();
+  expect(automatic.acquired).not.toHaveBeenCalled();
+  expect(data.get(SAVE_STORAGE_KEY)).toBe(marker);
+  const b = await owner({ current: () => null, intent: { ...intent, uid: null } });
+  expect(b.state()).toMatchObject({ playerUid: null, ore: 0, unresolvedSubmission: null });
+  expect(ledger.parked.get(anonymous.uid)).toBe(parked);
+});
