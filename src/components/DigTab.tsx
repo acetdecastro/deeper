@@ -92,6 +92,7 @@ export function DigTab({
   const dig = useCallback(() => {
     const earned = onDig();
     if (earned > 0) renderer.current?.feedback('impact', earned);
+    return earned;
   }, [onDig, renderer]);
 
   return (

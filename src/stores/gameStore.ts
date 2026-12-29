@@ -36,7 +36,7 @@ import {
 } from '../services/community';
 import type { LoadSaveResult } from '../services/persistence';
 import { createSaveVisibility } from '../services/saveVisibility';
-import { submitDigBatch, type FetchLike } from '../services/sync';
+import { submitDigBatch, type DigSubmitResult, type FetchLike } from '../services/sync';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'offline';
 export type SyncState =
@@ -67,7 +67,13 @@ export type GetAuthContextFn = (
   signal?: AbortSignal,
 ) => Promise<AuthContext>;
 
+type SettledBatch = Pick<Extract<DigSubmitResult, { status: 'ok' }>,
+  'submissionId' | 'acceptedRawPower' | 'acceptedDeltaMeters' | 'alreadyApplied'>;
+
 export interface SyncContributionsOptions {
+  // One optional observer per eligible operation. Never expose player data.
+  observe?: (trigger: SyncTrigger) =>
+    ((result: { receipts: readonly SettledBatch[]; failed: boolean }) => void) | undefined;
   trigger?: SyncTrigger;
   fetchImpl?: FetchLike;
   storage?: Storage | null;
@@ -659,6 +665,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     // result cannot re-enter this run once the race has settled.
     const controller = new AbortController();
     activeSync = controller;
+    const receipts: SettledBatch[] = [];
+    let notify: ReturnType<NonNullable<SyncContributionsOptions['observe']>>;
+    try { notify = options.observe?.(trigger); } catch { /* optional feedback */ }
     const { signal } = controller;
     const cancelled = new Promise<null>((resolve) => {
       signal.addEventListener('abort', () => resolve(null), { once: true });
@@ -891,6 +900,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             profileLoaded: !!player || latest.profileLoaded,
           });
 
+          if (notify) {
+            const { submissionId, acceptedRawPower, acceptedDeltaMeters, alreadyApplied } = result;
+            receipts.push({ submissionId, acceptedRawPower, acceptedDeltaMeters, alreadyApplied });
+          }
           const postSave = writeGameSave(extractProgress(get()), storage);
           if (!postSave.ok) {
             set({
@@ -987,6 +1000,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           });
         } else {
           set({ isSyncing: false });
+          const settled = get();
+          if (notify && session === profileSession && !settled.isSecondaryTab && !settled.identityRetired) {
+            const failed = ['retry_available', 'permanent_error', 'conflict'].includes(settled.syncState);
+            try { notify({ receipts, failed }); } catch { /* settlement is already final */ }
+          }
         }
       }
     }

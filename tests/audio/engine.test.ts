@@ -1,3 +1,6 @@
+import { GameplayAudio } from '../../src/audio/gameplay';
+import { useGameStore } from '../../src/stores/gameStore';
+
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AudioEngine, manifest, type SoundId } from '../../src/audio';
 
@@ -16,12 +19,13 @@ class Samples {
 class Param {
   value = 1;
   cancelAndHoldAtTime() {}
+  setValueCurveAtTime() {}
   setValueAtTime(value: number) { this.value = value; return this; }
   linearRampToValueAtTime(value: number) { this.value = value; return this; }
 }
 
 // Observe connections and scheduled times. Rendering is verified separately in Chromium.
-function fixture() {
+function fixture(motorHandoff = false) {
   const connected = new Set<object>();
   function node<T extends object>(fields: T) {
     return Object.assign(fields, {
@@ -53,7 +57,7 @@ function fixture() {
   const createContext = vi.fn(() => ctx as unknown as AudioContext);
   const fetchAsset = vi.fn(async (id: SoundId, _url: string, _signal: AbortSignal) =>
     new Uint8Array([ids.indexOf(id)]).buffer);
-  const engine = new AudioEngine({ seed: 42, createContext, fetchAsset });
+  const engine = new AudioEngine({ seed: 42, createContext, fetchAsset, motorHandoff });
   engines.push(engine);
   const source = (index: number) => ctx.createBufferSource.mock.results.at(index)!.value;
   const gain = (index: number) => ctx.createGain.mock.results.at(index)!.value.gain;
@@ -435,4 +439,195 @@ it('handles blur, page lifecycle, stale receipts, timer cancellation and repeate
   expect(connected.size).toBe(0);
   expect(inspect()).toMatchObject({ state: 'closed', cached: 0, bytes: 0, voices: 0, events: [] });
   expect(await engine.unlock()).toBe(false);
+});
+
+it('resumes a pending touch-down activation on release without duplicating the preload', async () => {
+  const { engine, ctx, fetchAsset, createContext } = fixture();
+  const down = Promise.withResolvers<void>();
+  ctx.resume.mockImplementationOnce(() => down.promise).mockImplementationOnce(async () => {
+    ctx.state = 'running';
+    down.resolve();
+  });
+  const activation = engine.unlock();
+  expect(fetchAsset).not.toHaveBeenCalled();
+  engine.resumeOnRelease();
+  expect(engine.unlock()).toBe(activation);
+  expect(await activation).toBe(true);
+  engine.resumeOnRelease();
+  expect(ctx.resume).toHaveBeenCalledTimes(2);
+  expect(createContext).toHaveBeenCalledOnce();
+  expect(fetchAsset).toHaveBeenCalledTimes(30);
+});
+
+it.each(['suspended', 'interrupted'])('silences a %s device and resumes only the current rig', async state => {
+  const { engine, ctx, inspect, createContext } = fixture();
+  const events = new EventTarget();
+  Object.assign(ctx, { addEventListener: events.addEventListener.bind(events) });
+  await engine.unlock();
+  engine.setPassive(true);
+  engine.startHold();
+  const token = engine.beginSync('manual');
+  ctx.state = state;
+  events.dispatchEvent(new Event('statechange'));
+  expect(inspect()).toMatchObject({ loops: [], voices: 0 });
+  const played = inspect().played;
+  ctx.state = 'running';
+  events.dispatchEvent(new Event('statechange'));
+  engine.finishSync(token, success);
+  expect(inspect()).toMatchObject({ loops: ['passive_rig'], played: played + 1 });
+  expect(createContext).toHaveBeenCalledOnce();
+});
+
+it.each([1, 4])('recovers %i permanently stalled fetches on a deliberate retry', async count => {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { engine, fetchAsset, createContext, inspect } = fixture();
+  for (let i = 0; i < count; i++) fetchAsset.mockImplementationOnce(() => new Promise(() => {}));
+  const first = engine.unlock();
+  expect(engine.unlock()).toBe(first);
+  await vi.advanceTimersByTimeAsync(120_000);
+  const retry = engine.unlock();
+  expect(fetchAsset).toHaveBeenCalledTimes(30);
+  expect(fetchAsset.mock.calls[0][2].aborted).toBe(true);
+  expect(inspect().cached).toBe(30 - count);
+  expect(retry).not.toBe(first);
+  expect(engine.unlock()).toBe(retry);
+  await retry;
+  expect(inspect().cached).toBe(30);
+  expect(fetchAsset).toHaveBeenCalledTimes(30 + count);
+  expect(createContext).toHaveBeenCalledOnce();
+});
+
+it.each(['interrupted', 'suspended', 'passive', 'release', 'transfer', 'mute', 'hidden', 'complete', 'blocked'])(
+  'handles sustained motor interruption with %s', async scenario => {
+    const { engine, ctx, inspect } = fixture(true);
+    const state = scenario === 'suspended' ? scenario : 'interrupted';
+    const events = new EventTarget();
+    Object.assign(ctx, { addEventListener: events.addEventListener.bind(events) });
+    vi.stubGlobal('window', new EventTarget());
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { hidden: false, querySelector: () => null }));
+    vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} });
+    const audio = new GameplayAudio(() => engine);
+    const original = useGameStore.getState();
+    useGameStore.setState({ hydrated: true, isSecondaryTab: false, droneLevel: scenario === 'passive' ? 1 : 0 });
+    audio.simulation(true);
+    const disconnect = audio.connect(useGameStore);
+    audio.setBlocked(false);
+    const change = (value: string) => {
+      ctx.state = value;
+      events.dispatchEvent(new Event('statechange'));
+    };
+    try {
+      audio.guest();
+      await engine.unlock();
+      ctx.currentTime = 1;
+      audio.dig(1);
+      audio.sustain();
+      expect(inspect().loops).toContain('drill_loop');
+      change(state);
+      expect(inspect().voices).toBe(0);
+      if (scenario === 'release') audio.release();
+      if (scenario === 'transfer') useGameStore.getState().setSecondaryTab(true);
+      if (scenario === 'mute') audio.toggle();
+      if (scenario === 'hidden') window.dispatchEvent(new Event('pagehide'));
+      if (scenario === 'complete') useGameStore.getState().updateGlobalDepth(1e10);
+      if (scenario === 'blocked') audio.setBlocked(true);
+      change('running');
+      expect(inspect().loops).not.toContain('drill_loop');
+      if (scenario === 'passive') expect(inspect().loops).toEqual(['passive_rig']);
+      if (scenario === 'release') {
+        audio.dig(1);
+        audio.sustain(true);
+        expect(inspect().loops).toEqual([]);
+        return;
+      }
+      const restart = vi.spyOn(engine, 'startHold');
+      for (let i = 0; i < 6; i++) {
+        ctx.currentTime += 0.167;
+        audio.dig(1);
+        audio.sustain();
+      }
+      if (['interrupted', 'suspended', 'passive'].includes(scenario)) {
+        expect(inspect().loops).toEqual(['drill_loop']);
+        expect(restart).toHaveBeenCalledOnce();
+        change(state);
+        change('running');
+        ctx.currentTime += 0.2;
+        audio.dig(1);
+        audio.sustain();
+        expect(restart).toHaveBeenCalledTimes(2);
+        expect(inspect().voices).toBeLessThanOrEqual(10);
+      } else expect(inspect().loops).toEqual([]);
+    } finally {
+      disconnect();
+      audio.dispose();
+      useGameStore.setState(original, true);
+    }
+  });
+
+it.each(['fetch', 'body', 'decode'])('retires overdue %s and ignores its late result', async stage => {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { ctx, createContext, fetchAsset } = fixture();
+  const gate = Promise.withResolvers<ArrayBuffer>();
+  const bytes = () => new Uint8Array([ids.indexOf('ui_primary')]).buffer;
+  const request = vi.fn(async (url: string) => ({
+    ok: true,
+    arrayBuffer: async () => url.endsWith(manifest.ui_primary.file) && request.mock.calls.length <= 4
+      ? gate.promise : new Uint8Array([ids.findIndex(id => url.endsWith(manifest[id].file))]).buffer,
+  }));
+  vi.stubGlobal('fetch', request);
+  const engine = new AudioEngine({ createContext, fetchAsset: stage === 'body' ? undefined : fetchAsset });
+  engines.push(engine);
+  if (stage === 'fetch') fetchAsset.mockImplementationOnce(() => gate.promise);
+  if (stage === 'decode') ctx.decodeAudioData.mockImplementationOnce(async () => {
+    await gate.promise;
+    return new AudioBuffer({ length: 1, sampleRate: 48_000 });
+  });
+  const pass = engine.unlock();
+  await vi.advanceTimersByTimeAsync(10_001);
+  await pass;
+  expect(engine.diagnostics().cached).toBe(29);
+  await engine.unlock();
+  const result = engine.diagnostics();
+  expect(result.cached).toBe(30);
+  gate.resolve(bytes());
+  await vi.advanceTimersByTimeAsync(1);
+  expect(engine.diagnostics()).toEqual(result);
+  expect(ctx.decodeAudioData).toHaveBeenCalledTimes(stage === 'decode' ? 31 : 30);
+});
+
+it('caps uncooperative decodes and frees the retry slot only when one settles', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { engine, ctx, fetchAsset, inspect } = fixture();
+  const gate = Promise.withResolvers<AudioBuffer>();
+  ctx.decodeAudioData.mockImplementationOnce(() => gate.promise);
+  for (let i = 0; i < 8; i++) {
+    if (i === 1) ctx.decodeAudioData.mockImplementationOnce(() => new Promise(() => {}));
+    const attempt = engine.unlock();
+    await vi.advanceTimersByTimeAsync(12_000);
+    await attempt;
+  }
+  expect(fetchAsset).toHaveBeenCalledTimes(31);
+  expect(inspect().cached).toBe(29);
+  gate.resolve(new AudioBuffer({ length: 1, sampleRate: 48_000 }));
+  await vi.advanceTimersByTimeAsync(0);
+  await engine.unlock();
+  expect(inspect().cached).toBe(30);
+  expect(fetchAsset).toHaveBeenCalledTimes(32);
+});
+
+it('disposal settles a pending unlock even when the loader ignores cancellation', async () => {
+  vi.useFakeTimers();
+  const { engine, fetchAsset, inspect } = fixture();
+  fetchAsset.mockImplementation(() => new Promise(() => {}));
+  const pass = engine.unlock();
+  await vi.advanceTimersByTimeAsync(0);
+  await engine.dispose();
+  expect(await pass).toBe(false);
+  expect(fetchAsset).toHaveBeenCalledTimes(4);
+  expect(fetchAsset.mock.calls.every(call => call[2].aborted)).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(inspect().cached).toBe(0);
 });

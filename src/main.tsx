@@ -11,6 +11,7 @@ import {
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { gameplayAudio } from './audio/gameplay';
 import { useAccount } from './services/useAccount';
 import { returning, signedOutMarker } from './startup';
 import { auth } from './firebase';
@@ -73,7 +74,9 @@ function Entry() {
   }, [phase]);
 
   const account = useAccount(start);
-  function guest() {
+  useEffect(() => () => gameplayAudio.dispose(), []);
+  function guest(event?: React.MouseEvent) {
+    if (event?.isTrusted) gameplayAudio.guest();
     // Both the illustrated and download-fallback buttons request guest play.
     // Neither can grant access to a previously signed-out Google miner.
     let marker;

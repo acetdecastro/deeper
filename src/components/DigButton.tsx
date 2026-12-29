@@ -1,3 +1,4 @@
+import { gameplayAudio } from '../audio/gameplay';
 import { Icon } from './Icon';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { createDigHold } from '../game/manualDig';
@@ -7,7 +8,7 @@ interface DigButtonProps {
   orePerTap: number;
   effectiveMetersPerTap: number;
   disabled: boolean;
-  onDig: () => void;
+  onDig: () => number;
   onHold: (held: boolean) => void;
 }
 
@@ -20,7 +21,12 @@ export function DigButton({
 }: DigButtonProps) {
   const [pose, setPose] = useState('');
   const hold = useMemo(() => {
-    const controller = createDigHold(onDig);
+    let accepted = false;
+    let sustained = false;
+    const controller = createDigHold(() => {
+      accepted = onDig() > 0;
+      if (accepted && sustained) gameplayAudio.sustain();
+    });
     let timer: ReturnType<typeof setTimeout>;
     return {
       ...controller,
@@ -28,10 +34,17 @@ export function DigButton({
         if (!controller.start(input)) return;
         onHold(true);
         setPose('pressed');
-        timer = setTimeout(() => setPose('holding'), 200);
+        if (accepted) gameplayAudio.sustain(true);
+        timer = setTimeout(() => {
+          setPose('holding');
+          sustained = true;
+          if (accepted) gameplayAudio.sustain();
+        }, 200);
       },
       stop(input?: string | number) {
         if (!controller.stop(input)) return;
+        sustained = false;
+        gameplayAudio.release();
         onHold(false);
         clearTimeout(timer);
         setPose('');

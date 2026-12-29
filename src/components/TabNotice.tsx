@@ -121,6 +121,12 @@ export function TabNotice({
 
 export function SaveWarning({ message }: { message: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  // A successful autosave can dismiss this warning while it is open. Let
+  // the audio and tutorial dialog observers see the close before removal.
+  useLayoutEffect(() => {
+    const node = dialog.current!;
+    return () => node.close();
+  }, []);
   return (
     <>
       <span className="sr-only" role="alert">

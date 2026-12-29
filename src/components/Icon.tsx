@@ -11,6 +11,8 @@ type IconName =
   | 'collapse'
   | 'cinematic-hide-hud'
   | 'show-hud'
+  | 'sound-on'
+  | 'sound-muted'
   | 'sync'
   | 'recent-activity'
   | 'rank-1'
@@ -21,10 +23,12 @@ export function Icon({
   name,
   size = 24,
   variant = '',
+  onError,
 }: {
   name: IconName;
   size?: 16 | 24 | 32 | 48;
   variant?: '' | '-selected' | '-on-yellow';
+  onError?: () => void;
 }) {
   const src = `/assets/deeper/ui/deeper-ui-${name}-${size}${variant}-v02.png`;
   // Decorative images always accompany a label. Reserve their space even on failure.
@@ -39,6 +43,7 @@ export function Icon({
       draggable={false}
       onError={(e) => {
         e.currentTarget.style.visibility = 'hidden';
+        onError?.();
       }}
     />
   );
