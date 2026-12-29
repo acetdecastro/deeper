@@ -1,3 +1,4 @@
+import { commitKey, generation, roundKey } from './services/generation';
 import { hasCommitHistory } from './services/commitLedger';
 import {
   parseAndValidateSaveV2,
@@ -7,7 +8,7 @@ import {
 import { fetchWorldFromServer } from './services/sync';
 
 export function hasSaveSignal(storage: Pick<Storage, 'getItem'>) {
-  return [SAVE_STORAGE_KEY, LEGACY_SAVE_STORAGE_KEY_V1, 'deeper:active_tab', 'deeper:commit'].some(
+  return [SAVE_STORAGE_KEY, LEGACY_SAVE_STORAGE_KEY_V1, 'deeper:active_tab', commitKey].some(
     (key) => storage.getItem(key) !== null,
   );
 }
@@ -62,4 +63,19 @@ export function worldRequest(launch = false) {
       pending = undefined;
     });
   return pending;
+}
+
+// A completed logout may still be propagating through Firebase at rollover.
+// Keep its veto, never its archive or restoration authority.
+export function previousLogout() {
+  if (generation === 1 || localStorage.getItem(SAVE_STORAGE_KEY) !== null) return false;
+  let latest = 1;
+  for (let i = 0; i < localStorage.length; i++) {
+    const match = /^deeper:save:v2:round:(\d+)$/.exec(localStorage.key(i) ?? '');
+    if (match && Number(match[1]) < generation) latest = Math.max(latest, Number(match[1]));
+  }
+  const bytes = localStorage.getItem(roundKey('deeper:save:v2', latest));
+  if (!bytes) return false;
+  const saved = parseAndValidateSaveV2(bytes);
+  return saved.status !== 'ok' || !!saved.signedOut;
 }

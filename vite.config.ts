@@ -7,7 +7,18 @@ const local = process.env.VITE_USE_FIREBASE_EMULATOR === 'true';
 export default defineConfig({
   // The local launcher supplies all client settings, independent of .env files.
   ...(local && { envDir: false }),
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    // Mirror Hono's runtime marker only for the paired local demo stack.
+    local && process.env.DEEPER_PLAYTEST_ENABLED === 'true' && {
+      name: 'playtest-demo',
+      apply: 'serve',
+      transformIndexHtml: () => [
+        { tag: 'meta', attrs: { name: 'deeper-playtest', content: 'enabled' }, injectTo: 'head' },
+      ],
+    },
+  ],
   build: {
     outDir: 'dist/client',
     emptyOutDir: true,

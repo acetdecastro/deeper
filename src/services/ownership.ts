@@ -25,13 +25,13 @@ export type RestoreIntent = {
   revision: Revision;
   uid: string | null;
   action: 'guest' | 'popup' | 'resume' | 'resumeGuest';
-};
+} | { action: 'freshGuest' };
 
 type Identity = { uid: string; isAnonymous: boolean } | null;
 
 function authorized(saved: LoadSaveResult, intent: RestoreIntent, user: Identity) {
   if (
-    saved.status !== 'ok' ||
+    intent.action === 'freshGuest' || saved.status !== 'ok' ||
     !saved.signedOut ||
     !saved.revision ||
     saved.revision.writer !== intent.revision.writer ||
@@ -67,7 +67,7 @@ export function createActiveTabController(
   let changed = false;
   let acquired = false;
   let entry = session?.intent;
-  let restoring = false;
+  let restoring: Promise<unknown> | undefined;
   let linking = false;
 
   const visibility = state().saveVisibility;
@@ -118,6 +118,7 @@ export function createActiveTabController(
   async function activate(confirmedLegacy = false) {
     const saved = visibility.load(undefined, confirmedLegacy);
     const intent = entry;
+    if (intent?.action === 'freshGuest' && !acquired && session?.current()) return retire();
     if (saved.status !== 'ok' || !saved.signedOut) {
       // Another tab may have consumed the checkpoint while this tab waited.
       if (!acquired && session?.intent?.action === 'resumeGuest') return retire();
@@ -125,15 +126,14 @@ export function createActiveTabController(
     }
 
     const current = () => session?.current() ?? null;
-    if (acquired || !intent || !authorized(saved, intent, current())) return retire();
+    if (acquired || !intent || intent.action === 'freshGuest' || !authorized(saved, intent, current())) return retire();
     const { uid } = intent;
     const pending = intent.action === 'resumeGuest' || intent.action === 'resume';
     const grant = release;
-    restoring = true;
     try {
       // Never queue behind an identity transition while holding the game
       // lock. Keep both grants through the archive read and active write.
-      await navigator.locks.request('deeper:identity', { ifAvailable: true }, async (lock) => {
+      restoring = navigator.locks.request('deeper:identity', { ifAvailable: true }, async (lock) => {
         const live = () => grant === release && !changed && !disposed;
         const valid = () => !legacy.present() && authorized(visibility.load(), intent, current());
         if (!live()) return;
@@ -145,6 +145,7 @@ export function createActiveTabController(
         if (!valid()) return retire();
         hydrate(archive, confirmedLegacy, true);
       });
+      await restoring;
     } catch {
       if (grant === release && !changed && !disposed) {
         if (pending) {
@@ -157,7 +158,7 @@ export function createActiveTabController(
         relinquish();
       }
     } finally {
-      restoring = false;
+      restoring = undefined;
     }
   }
 
@@ -526,6 +527,7 @@ export function createActiveTabController(
   }
   return {
     claimLeadership,
+    restoration: () => restoring,
     canChange,
     link,
     disconnect,

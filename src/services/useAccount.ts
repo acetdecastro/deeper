@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { onIdTokenChanged, signOut, type User } from 'firebase/auth';
 import { auth } from '../firebase';
+import { playtestEnabled } from './admission';
 import { useGameStore, hasGuestProgress } from '../stores/gameStore';
-import { signedOutMarker } from '../startup';
+import { previousLogout, signedOutMarker } from '../startup';
 import type { ActiveTabController, RestoreIntent } from './ownership';
 import {
   accountError,
@@ -93,14 +94,30 @@ export function useAccount(
         },
       );
     };
-    if (!retry) connect();
+    // Admission needs a UID before play. Hydration can render while this
+    // same tab still holds the identity lock for a signed-out checkpoint.
+    // Await only our own release. Guest creation still takes a nonqueued
+    // grant and checks the live user, save and tab again.
+    const restoration = playtestEnabled && owner?.current?.restoration();
+    if (!retry) {
+      if (restoration) {
+        void restoration.then(
+          () => {
+            if (live) connect();
+          },
+          () => {
+            if (live) setRetry(true);
+          },
+        );
+      } else connect();
+    }
     const online = () => setRetry(false);
     window.addEventListener('online', online);
     return () => {
       live = false;
       window.removeEventListener('online', online);
     };
-  }, [active, retry]);
+  }, [active, retry, owner]);
 
   function run(label: string, action: () => Promise<void>) {
     if (pending.current || !ready || (owner && !active && !recoverUid)) return;
@@ -160,7 +177,7 @@ export function useAccount(
       const previous = auth.currentUser;
       if (!owner) {
         const marker = signedOutMarker();
-        const popup = !previous || previous.isAnonymous || (marker && !marker.pending);
+        const popup = previousLogout() || !previous || previous.isAnonymous || (marker && !marker.pending);
         // A still-live provider session can resume an interrupted checkpoint.
         // Never issue that permission alongside an in-flight sign-out.
         if (marker?.pending && !popup && !(await exclusive((granted) => granted))) {

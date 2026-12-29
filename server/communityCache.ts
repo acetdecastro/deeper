@@ -149,9 +149,11 @@ export async function getCachedLeaderboard(
     }
   }
 
+  const started = epoch;
   const refreshStartedAt = nowMs;
   leaderboardPending = fetcher()
     .then((incoming) => {
+      if (started !== epoch) throw new Error('Retired world snapshot');
       const protectedEntries = applyAppearanceOverridesToLeaderboard(
         incoming.leaderboard,
         refreshStartedAt,
@@ -170,7 +172,7 @@ export async function getCachedLeaderboard(
       return leaderboardCache.data;
     })
     .finally(() => {
-      leaderboardPending = null;
+      if (started === epoch) leaderboardPending = null;
     });
 
   try {
@@ -213,9 +215,11 @@ export async function getCachedRecentActivity(
     }
   }
 
+  const started = epoch;
   const refreshStartedAt = nowMs;
   activityPending = fetcher()
     .then((incoming) => {
+      if (started !== epoch) throw new Error('Retired world snapshot');
       const merged = mergeActivityEvents(
         incoming,
         activityCache?.data.recentActivity ?? [],
@@ -236,7 +240,7 @@ export async function getCachedRecentActivity(
       return snapshot;
     })
     .finally(() => {
-      activityPending = null;
+      if (started === epoch) activityPending = null;
     });
 
   try {
@@ -316,7 +320,10 @@ export function updateCachedPlayerAppearance(
   }
 }
 
-export function resetCommunityCachesForTests(): void {
+let epoch = 0;
+export const resetCommunityCachesForTests = resetCommunityCaches;
+export function resetCommunityCaches(): void {
+  epoch++;
   leaderboardCache = null;
   leaderboardPending = null;
   activityCache = null;

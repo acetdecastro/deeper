@@ -1,3 +1,4 @@
+import { admission, playtestEnabled, PLAYTEST_LIMIT } from '../services/admission';
 import { create } from 'zustand';
 import {
   AUTO_SYNC_INTERVAL_MS,
@@ -56,6 +57,14 @@ export type SyncTrigger =
   | 'offline_return'
   | 'background'
   | 'network_recovery';
+
+const depthLimit = playtestEnabled ? PLAYTEST_LIMIT : EARTH_TOTAL_DEPTH_METERS;
+const completeMessage = playtestEnabled ? 'The Core awaits.' : 'Global excavation has reached 6,371 km.';
+
+function playBlocked(state: GameStoreState) {
+  return state.isSecondaryTab || !admission.canPlay(state.playerUid) ||
+    (playtestEnabled && state.confirmedGlobalDepthMeters >= depthLimit);
+}
 
 export interface AuthContext {
   uid: string;
@@ -382,14 +391,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       return false;
     }
 
-    const { nextState, summary } = reconcileOfflineState(
-      baseState,
-      nowMs,
-      baseState.confirmedGlobalDepthMeters,
-    );
+    const { nextState, summary } =
+      playtestEnabled && baseState.confirmedGlobalDepthMeters >= depthLimit
+        ? { nextState: baseState, summary: null }
+        : reconcileOfflineState(baseState, nowMs, baseState.confirmedGlobalDepthMeters);
 
     const isComplete =
-      nextState.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS &&
+      nextState.confirmedGlobalDepthMeters >= depthLimit &&
       !nextState.unresolvedSubmission;
     const initialSyncState: SyncState = isComplete
       ? 'complete'
@@ -430,7 +438,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   dig: () => {
     const current = get();
-    if (current.isSecondaryTab || !takeManualDig(performance.now())) return 0;
+    if (playBlocked(current) || !takeManualDig(performance.now())) return 0;
     const progress = extractProgress(current);
     const { nextState, oreEarned } = applyManualDig(progress);
     set({
@@ -444,7 +452,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   purchaseUpgrade: (upgradeId, storage) => {
     const current = get();
-    if (current.isSecondaryTab) return false;
+    if (playBlocked(current)) return false;
     const progress = extractProgress(current);
     const result = purchaseUpgradeState(progress, upgradeId);
     if (!result.purchased) {
@@ -473,7 +481,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   tick: (elapsedSeconds, nowMs = Date.now()) => {
     const current = get();
-    if (current.isSecondaryTab) return;
+    if (playBlocked(current)) return;
     if (!Number.isFinite(elapsedSeconds) || elapsedSeconds <= 0) return;
 
     const progress = extractProgress(current);
@@ -497,7 +505,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   reconcileOfflineProgress: (nowMs = Date.now(), storage) => {
     const current = get();
-    if (current.isSecondaryTab) return;
+    if (playBlocked(current)) return;
 
     const progress = extractProgress(current);
     const { nextState, summary } = reconcileOfflineState(
@@ -583,7 +591,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     const current = get();
     const nextDepth = Math.max(current.confirmedGlobalDepthMeters, clamped);
     const isComplete =
-      nextDepth >= EARTH_TOTAL_DEPTH_METERS && !current.unresolvedSubmission;
+      nextDepth >= depthLimit && !current.unresolvedSubmission;
 
     set({
       confirmedGlobalDepthMeters: nextDepth,
@@ -611,7 +619,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     } = options;
 
     const initial = get();
-    if (initial.isSyncing || initial.isSecondaryTab) {
+    if (initial.isSyncing || initial.isSecondaryTab || !admission.canPlay(initial.playerUid)) {
       return;
     }
 
@@ -637,12 +645,12 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
     }
 
     if (
-      initial.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS &&
+      initial.confirmedGlobalDepthMeters >= depthLimit &&
       !initial.unresolvedSubmission
     ) {
       set({
         syncState: 'complete',
-        syncMessage: 'Global excavation has reached 6,371 km.',
+        syncMessage: completeMessage,
       });
       return;
     }
@@ -698,7 +706,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
       while (batchesSent < Math.max(1, maxBatches)) {
         const current = get();
-        if (signal.aborted || current.isSecondaryTab) break;
+        if (signal.aborted || current.isSecondaryTab || !admission.canPlay(current.playerUid)) break;
         if (!matchesOwner(current, authCtx.uid)) {
           set({
             syncState: 'identity_mismatch',
@@ -726,10 +734,10 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
             set({ playerUid: authCtx.uid, unresolvedSubmission: submission });
           }
         } else {
-          if (current.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS) {
+          if (current.confirmedGlobalDepthMeters >= depthLimit) {
             set({
               syncState: 'complete',
-              syncMessage: 'Global excavation has reached 6,371 km.',
+              syncMessage: completeMessage,
             });
             break;
           }
@@ -827,7 +835,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           batchesSent += 1;
 
           const isComplete =
-            confirmed.confirmedGlobalDepthMeters >= EARTH_TOTAL_DEPTH_METERS;
+            confirmed.confirmedGlobalDepthMeters >= depthLimit;
           const effectiveNow = Math.max(nowMs, Date.now());
           const layerAfter = getLayerForDepth(
             confirmed.confirmedGlobalDepthMeters,
@@ -931,7 +939,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
         if (result.status === 'excavation_complete') {
           set({
-            confirmedGlobalDepthMeters: EARTH_TOTAL_DEPTH_METERS,
+            confirmedGlobalDepthMeters: depthLimit,
             unresolvedSubmission: null,
             syncState: 'complete',
             syncMessage: result.message,

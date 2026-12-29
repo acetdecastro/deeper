@@ -21,7 +21,9 @@ type SettlementError =
   | { code: 'P0005'; generation: number | null }
   | { code: 'P0004'; seconds: number }
   | { code: 'P0006' }
-  | { code: 'P0007' };
+  | { code: 'P0007' }
+  | { code: 'PT409' }
+  | { code: 'PT403' };
 
 // Match only the exceptions explicitly raised by our RPCs. An ordinary unique
 // violation is not evidence that this submission ID has already been used.
@@ -30,6 +32,10 @@ export function decodeSettlementError(body: string): SettlementError | null {
   if (!error) return null;
   const { code, message } = error;
   switch (code) {
+    case 'PT409':
+      return message === 'WORLD_GENERATION_MISMATCH' ? { code } : null;
+    case 'PT403':
+      return message === 'LEASE_REQUIRED' ? { code } : null;
     case '23505':
       return message === 'Conflict' ? { code } : null;
     case 'P0005': {

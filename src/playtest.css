@@ -1,0 +1,126 @@
+body:has(.playtest-notice[open]) {
+  overflow: hidden;
+}
+.playtest-notice.shell {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: max(12px, var(--top)) max(12px, var(--right)) max(12px, var(--bottom))
+    max(12px, var(--left));
+  border: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: transparent;
+}
+.playtest-notice[open] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(14px, 3dvh, 28px);
+}
+.playtest-notice::backdrop {
+  background:
+    linear-gradient(#05072442, #0507249c),
+    #080e21 url('/assets/deeper/environments/crust/far-cavern.png') center / cover;
+  image-rendering: pixelated;
+}
+.playtest-logo {
+  width: clamp(145px, 50vw, 250px);
+  margin-top: auto;
+  flex: none;
+}
+.playtest-notice .modal {
+  margin: 0 0 auto;
+  inset: auto;
+  flex: none;
+  width: min(100%, 440px);
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  padding: clamp(22px, 6vw, 32px);
+  font-size: clamp(19px, 5.5vw, 24px);
+  line-height: 1.07;
+  text-wrap: balance;
+}
+.playtest-notice .modal h2 {
+  color: #ffcf45;
+  font-size: clamp(32px, 10vw, 46px);
+  text-shadow: var(--edge);
+  outline: none;
+}
+.playtest-notice p {
+  margin-block: 14px;
+}
+.playtest-notice .playtest-count {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  background: #080e21;
+  border-block: 2px solid #354465;
+  padding: 8px;
+  font-size: clamp(16px, 4.7vw, 21px);
+  color: #82f7ed;
+}
+.playtest-count img {
+  flex: none;
+}
+@media (max-height: 460px) {
+  .playtest-logo {
+    display: none;
+  }
+  .playtest-notice .modal {
+    margin-block: auto;
+    padding-block: 20px;
+    font-size: 19px;
+  }
+  .playtest-notice .modal h2 {
+    font-size: 32px;
+  }
+  .playtest-notice p {
+    margin-block: 8px;
+  }
+  .playtest-notice .playtest-count {
+    padding: 4px;
+    font-size: 18px;
+  }
+  .playtest-notice .gold {
+    padding-block: 6px;
+    font-size: 30px;
+  }
+}
+.mast h1:where(:has(.early-access)) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.mast h1:has(.early-access) img {
+  min-width: 0;
+}
+.early-access {
+  color: #ffda79;
+  font: 16px/0.9 var(--display);
+  text-align: center;
+  text-shadow: var(--edge);
+  max-width: min-content;
+}
+@media (min-width: 640px) and (min-height: 650px) {
+  .early-access {
+    max-width: none;
+    font-size: 20px;
+  }
+}
+.playtest-notice .send-feedback,
+.miner-profile .send-feedback {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  text-align: center;
+  color: #82f7ed;
+  touch-action: manipulation;
+}
