@@ -106,11 +106,23 @@ async function choose(popup, email) {
   await close;
 }
 
+// Import once outside the predicate. Playwright can treat a pending Promise
+// as truthy and stop polling before the store actually settles.
+async function waitForStore(page, predicate) {
+  const read = await page.evaluateHandle(
+    async () => (await import('/src/stores/gameStore.ts')).useGameStore.getState,
+  );
+  try {
+    await page.waitForFunction(predicate, read);
+  } finally {
+    await read.dispose();
+  }
+}
+
 async function ready(page) {
   await dig(page).waitFor();
-  await page.waitForFunction(async () => {
-    const { useGameStore } = await import('/src/stores/gameStore.ts');
-    const s = useGameStore.getState();
+  await waitForStore(page, (read) => {
+    const s = read();
     return s.playerUid && s.profileLoaded && !s.isSecondaryTab;
   });
 }
@@ -368,6 +380,26 @@ async function linking(context, origin, email) {
   await world(page).click();
   await signOut(page);
 
+  // Force the real profile GET to snapshot the account before the restored
+  // submission reaches the server, but deliver it after confirmation.
+  const captured = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  // Keep interception active until the held route is fulfilled.
+  const holdProfile = async (route) => {
+    const response = await route.fetch();
+    captured.resolve((await response.json()).profile.totalMeters);
+    await release.promise;
+    await route.fulfill({ response });
+  };
+  await page.route('**/api/profile', holdProfile);
+  await page.route(
+    '**/api/dig',
+    async (route) => {
+      await captured.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   const retry = page.waitForResponse(origin + '/api/dig');
   await choose(await openPopup(page), email);
   await ready(page);
@@ -375,7 +407,23 @@ async function linking(context, origin, email) {
   assert(result.submissionId === before.unresolvedSubmission.submissionId);
   assert.equal(result.player.publicPlayerId, before.profile.publicPlayerId);
   assert.equal(result.rejectedRawPower, 0);
+  assert((await captured.promise) < result.player.totalMeters);
+  await waitForStore(page, (read) => read().profileLoading && !read().isSyncing);
+  const confirmed = await miner(page);
+  assert.equal(confirmed.profile.totalMeters, confirmed.totalContributedMeters);
+  assert(confirmed.totalContributedMeters >= result.player.totalMeters);
+  release.resolve();
+  await waitForStore(page, (read) => !read().profileLoading);
+  await page.unroute('**/api/profile', holdProfile);
   const restored = await miner(page);
+  assert.equal(restored.profile.totalMeters, confirmed.totalContributedMeters);
+  assert.equal(restored.totalContributedMeters, confirmed.totalContributedMeters);
+  console.log(
+    'Delayed profile preserved retry total',
+    await captured.promise,
+    '→',
+    restored.profile.totalMeters,
+  );
   assert(restored.playerUid === linked.playerUid && !restored.guest);
   assert.deepEqual(restored.equipment, linked.equipment);
   assert(restored.ore >= linked.ore);
@@ -383,13 +431,12 @@ async function linking(context, origin, email) {
   await screen(page, 'restored-miner');
   await page.reload();
   await ready(page);
-  await page.waitForFunction(
-    async () => !(await import('/src/stores/gameStore.ts')).useGameStore.getState().isSyncing,
-  );
+  await waitForStore(page, (read) => !read().isSyncing && !read().profileLoading);
   assert.equal(await page.locator('.first-descent').count(), 0);
   const returning = await miner(page);
   assert(returning.playerUid === linked.playerUid && !returning.guest);
   assert.equal(returning.profile.publicPlayerId, linked.profile.publicPlayerId);
+  assert.equal(returning.profile.totalMeters, returning.totalContributedMeters);
   assert.equal(count.signup, 1);
   assert.equal(count.popup, 3);
   await world(page).click();
@@ -472,6 +519,7 @@ async function newDevice(context, origin, email, known) {
   assert(!m.guest && m.playerUid === known.playerUid);
   assert.equal(await tutorial(page), null);
   assert.deepEqual(m.profile, known.profile);
+  assert.equal(m.totalContributedMeters, known.totalContributedMeters);
   empty(m);
   assert.equal(await page.evaluate(() => window.descents), 1);
   assert.deepEqual(count, { signup: 0, popup: 1, google: 1, profile: 1, dig: 0 });

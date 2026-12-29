@@ -103,7 +103,7 @@ export async function postRerollCallsign(
       retryAfterSeconds?: number;
     };
 
-    if (res.ok && payload.ok && payload.profile) {
+    if (res.ok && payload.ok && validProfile(payload.profile)) {
       return { status: 'ok', profile: payload.profile };
     }
     if (res.status === 429) {
@@ -153,7 +153,7 @@ export async function postUpdateCountry(
       error?: string;
     };
 
-    if (res.ok && payload.ok && payload.profile) {
+    if (res.ok && payload.ok && validProfile(payload.profile)) {
       return { status: 'ok', profile: payload.profile };
     }
     return {

@@ -204,7 +204,12 @@ export default function App({
   // Only a hydrated owner may request a private profile. A successful link
   // has the same UID and needs neither a second fetch nor a store reset.
   useEffect(() => {
-    if (!playerUid || isSecondaryTab || auth.currentUser?.uid !== playerUid) return;
+    if (isSecondaryTab) {
+      // A returning owner can have the same UID and a newer checkpoint.
+      profileFetchedUidRef.current = null;
+      return;
+    }
+    if (!playerUid || auth.currentUser?.uid !== playerUid) return;
     const refresh = () => {
       if (useGameStore.getState().isSecondaryTab) return;
       if (profileFetchedUidRef.current !== playerUid || useGameStore.getState().profileError) {

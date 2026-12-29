@@ -257,12 +257,16 @@ const writeGameSave = saveVisibility.write;
 const takeManualDig = createDigLimiter();
 let activeSync: AbortController | null = null;
 let identityVersion = 0;
+// Profile requests also end when this tab yields ownership, even if the
+// same Firebase identity later takes it back. In-flight digs drain separately.
+let profileSession = 0;
 
 // A UID comparison alone cannot distinguish A → B → A. Invalidate all
 // outstanding requests, including ones that ignore AbortSignal. Leave the
 // old save and its exact submission untouched for same-ID reconciliation.
 function retireRequests() {
   identityVersion++;
+  profileSession++;
   activeSync?.abort();
   activeSync = null;
   return {
@@ -288,6 +292,26 @@ function checkProfileOwner(state: GameStoreState, uid: string) {
   if (state.isSecondaryTab || !matchesOwner(state, uid)) {
     throw new Error('Miner session changed');
   }
+}
+
+// A receipt can confirm meters without identifying a player. Preserve any
+// current metadata and invalidate older reads even if no profile exists.
+function confirmedMeters(state: GameStoreState, totalMeters: number, profile = state.profile) {
+  return {
+    profile: profile && { ...profile, totalMeters },
+    totalContributedMeters: totalMeters,
+    profileMutationVersion: state.profileMutationVersion + 1,
+  };
+}
+
+// Call only after the owner/session checks. The endpoints have no shared
+// server revision. If another snapshot landed during this request, keep
+// the higher confirmed total. An uncontested snapshot can correct it down.
+function profileSnapshot(state: GameStoreState, profile: MinerProfile, startVersion: number) {
+  const totalMeters = state.profileMutationVersion === startVersion
+    ? profile.totalMeters
+    : Math.max(state.totalContributedMeters, profile.totalMeters);
+  return confirmedMeters(state, totalMeters, profile);
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
@@ -541,7 +565,11 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   },
 
   setSecondaryTab: (isSecondary) => {
-    if (!get().identityRetired) set({ isSecondaryTab: isSecondary });
+    if (get().identityRetired || get().isSecondaryTab === isSecondary) return;
+    if (isSecondary) profileSession++;
+    set(isSecondary
+      ? { isSecondaryTab: true, profileLoading: false, profileLoaded: false }
+      : { isSecondaryTab: false });
   },
 
   updateGlobalDepth: (depthMeters, updatedAt) => {
@@ -622,6 +650,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         return;
       }
     }
+
+    const session = profileSession;
+    let refresh: AuthContext | null = null;
 
     // Race each external wait, never the whole state-mutating sync routine.
     // An auth provider or fetch that ignores abort can finish later, but its
@@ -748,6 +779,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               keepalive: trigger === 'background',
             }),
           );
+        const profileVersion = get().profileMutationVersion;
         let result = await submit(authCtx.idToken);
         if (!stillPending()) return;
         if (result?.status === 'unauthorized' && !get().isSecondaryTab) {
@@ -798,29 +830,37 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
               ? `+${totalAcceptedMetersInRun.toLocaleString()} m contributed to Earth!`
               : `Need at least ${layerAfter.resistance} raw power for 1 m in ${layerAfter.name}. Progress preserved.`;
 
-          // Issue #1 fix: When the server returns authoritative player.totalMeters,
-          // use it directly (monotonically against latest.totalContributedMeters)
-          // instead of adding acceptedDeltaMeters a second time!
-          const nextTotalContributedMeters =
-            result.player
-              ? Math.max(latest.totalContributedMeters, result.player.totalMeters)
-              : confirmed.totalContributedMeters;
-
-          const updatedProfile: MinerProfile | null =
-            result.player
-              ? {
-                  publicPlayerId: result.player.publicPlayerId,
-                  displayName: result.player.displayName,
-                  countryCode: result.player.countryCode,
-                  totalMeters: nextTotalContributedMeters,
-                  rerollCooldownSeconds:
-                    latest.profile?.rerollCooldownSeconds ?? 0,
-                }
-              : latest.profile;
+          // Always settle the receipt, including replays. Its player snapshot
+          // may predate a profile read or edit that finished during submission.
+          const player = result.player;
+          let snapshot;
+          if (player) {
+            refresh = null;
+            const concurrent = latest.profileMutationVersion !== profileVersion;
+            snapshot = profileSnapshot(
+              latest,
+              {
+                ...(concurrent && latest.profile ? latest.profile : player),
+                totalMeters: player.totalMeters,
+                rerollCooldownSeconds: latest.profile?.rerollCooldownSeconds ?? 0,
+              },
+              profileVersion,
+            );
+          } else {
+            // A concurrent read may include this award. A replay may even
+            // be in the pre-submit total, so its delta is only a lower bound.
+            const delta = result.acceptedDeltaMeters;
+            const baseline = current.totalContributedMeters;
+            const projected = result.alreadyApplied ? delta : baseline + delta;
+            snapshot = confirmedMeters(latest, Math.max(latest.totalContributedMeters, projected));
+            const ambiguous = (result.alreadyApplied && baseline > 0) ||
+              latest.totalContributedMeters !== baseline;
+            if (delta > 0 && ambiguous) refresh = authCtx;
+          }
 
           set({
+            ...snapshot,
             pendingRawPower: confirmed.pendingRawPower,
-            totalContributedMeters: nextTotalContributedMeters,
             confirmedGlobalDepthMeters: confirmed.confirmedGlobalDepthMeters,
             unresolvedSubmission: null,
             worldUpdatedAt: result.world.updated_at,
@@ -847,9 +887,8 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
                     at: effectiveNow,
                   }
                 : latest.lastAcceptedSummary,
-            profile: updatedProfile,
-            profileUid: updatedProfile ? authCtx.uid : latest.profileUid,
-            profileLoaded: updatedProfile !== null ? true : latest.profileLoaded,
+            profileUid: player ? authCtx.uid : latest.profileUid,
+            profileLoaded: !!player || latest.profileLoaded,
           });
 
           const postSave = writeGameSave(extractProgress(get()), storage);
@@ -951,28 +990,54 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         }
       }
     }
+
+    // No receipt field tells us which awards a profile already counted.
+    // Settle and persist first. One optional read can resolve ambiguity
+    // without holding up handoff or putting a settled ID back in the queue.
+    if (refresh && session === profileSession && !get().isSecondaryTab) {
+      const version = get().profileMutationVersion;
+      const fresh = await fetchProfile(refresh.idToken, fetchImpl).catch(() => null);
+      const latest = get();
+      if (
+        fresh && session === profileSession && !latest.isSecondaryTab &&
+        latest.playerUid === refresh.uid && latest.profileMutationVersion === version &&
+        fresh.totalMeters !== latest.totalContributedMeters
+      ) {
+        set(confirmedMeters(latest, fresh.totalMeters));
+        get().saveGame(storage);
+      }
+    }
   },
 
   loadProfile: async (getAuthContext, fetchImpl = fetch) => {
     const mutationVersionBefore = get().profileMutationVersion;
     if (get().isSecondaryTab || get().profileLoading) return;
-    const version = identityVersion;
+    const version = profileSession;
     set({ profileLoading: true, profileError: null });
     try {
       const authCtx = await getAuthContext(false);
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
       const requestUid = authCtx.uid;
       checkProfileOwner(get(), requestUid);
-      const profile = await fetchProfile(authCtx.idToken, fetchImpl);
+      const snapshot = await fetchProfile(authCtx.idToken, fetchImpl);
 
-      // Ignore delayed response if UID changed or a newer profile mutation landed
+      if (version !== profileSession) return;
       const latest = get();
-      if (version !== identityVersion || latest.profileMutationVersion !== mutationVersionBefore) return;
       checkProfileOwner(latest, requestUid);
-
+      // Retain the concurrent receipt's identity and metadata even on an
+      // old "missing" result. The GET still supplies cooldown and a total.
+      const superseded = latest.profileMutationVersion !== mutationVersionBefore;
+      const profile = superseded && latest.profile
+        ? {
+            ...latest.profile,
+            totalMeters: snapshot?.totalMeters ?? latest.profile.totalMeters,
+            rerollCooldownSeconds:
+              snapshot?.rerollCooldownSeconds ?? latest.profile.rerollCooldownSeconds,
+          }
+        : snapshot;
       const now = Date.now();
       set((state) => ({
-        profile,
+        ...(profile ? profileSnapshot(state, profile, mutationVersionBefore) : { profile: null }),
         profileUid: requestUid,
         profileLoaded: true,
         profileLoading: false,
@@ -980,12 +1045,13 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           profile && profile.rerollCooldownSeconds > 0
             ? now + profile.rerollCooldownSeconds * 1000
             : state.rerollCooldownUntil,
-        totalContributedMeters: profile
-          ? Math.max(state.totalContributedMeters, profile.totalMeters)
-          : state.totalContributedMeters,
       }));
     } catch {
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
+      if (get().profileMutationVersion !== mutationVersionBefore) {
+        set({ profileLoading: false });
+        return;
+      }
       set({
         profileLoading: false,
         profileLoaded: false,
@@ -1001,26 +1067,26 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
   ) => {
     if (nowMs < get().rerollCooldownUntil) return;
     if (get().isSecondaryTab || get().profileLoading) return;
-    const version = identityVersion;
+    const version = profileSession;
+    const mutationVersionBefore = get().profileMutationVersion;
     set({ profileLoading: true, profileError: null });
     try {
       const authCtx = await getAuthContext(false);
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
       const requestUid = authCtx.uid;
       checkProfileOwner(get(), requestUid);
       const res = await postRerollCallsign(authCtx.idToken, fetchImpl);
 
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
       checkProfileOwner(get(), requestUid);
 
       if (res.status === 'ok') {
         const cooldownMs = Math.max(0, res.profile.rerollCooldownSeconds) * 1000;
         set((state) => ({
-          profile: res.profile,
+          ...profileSnapshot(state, res.profile, mutationVersionBefore),
           profileUid: requestUid,
           profileLoaded: true,
           profileLoading: false,
-          profileMutationVersion: state.profileMutationVersion + 1,
           rerollCooldownUntil: nowMs + cooldownMs,
           leaderboard: overlayProfileOnLeaderboard(state.leaderboard, res.profile),
           recentActivity: overlayProfileOnActivity(state.recentActivity, res.profile),
@@ -1035,7 +1101,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         set({ profileLoading: false, profileError: 'Could not reroll callsign right now.' });
       }
     } catch {
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
       set({
         profileLoading: false,
         profileError: 'Could not reroll callsign right now.',
@@ -1045,25 +1111,25 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
 
   updateCountry: async (getAuthContext, countryCode, fetchImpl = fetch) => {
     if (get().isSecondaryTab || get().profileLoading) return;
-    const version = identityVersion;
+    const version = profileSession;
+    const mutationVersionBefore = get().profileMutationVersion;
     set({ profileLoading: true, profileError: null });
     try {
       const authCtx = await getAuthContext(false);
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
       const requestUid = authCtx.uid;
       checkProfileOwner(get(), requestUid);
       const res = await postUpdateCountry(authCtx.idToken, countryCode, fetchImpl);
 
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
       checkProfileOwner(get(), requestUid);
 
       if (res.status === 'ok') {
         set((state) => ({
-          profile: res.profile,
+          ...profileSnapshot(state, res.profile, mutationVersionBefore),
           profileUid: requestUid,
           profileLoaded: true,
           profileLoading: false,
-          profileMutationVersion: state.profileMutationVersion + 1,
           leaderboard: overlayProfileOnLeaderboard(state.leaderboard, res.profile),
           recentActivity: overlayProfileOnActivity(state.recentActivity, res.profile),
         }));
@@ -1071,7 +1137,7 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         set({ profileLoading: false, profileError: 'Could not update country right now.' });
       }
     } catch {
-      if (version !== identityVersion) return;
+      if (version !== profileSession) return;
       set({
         profileLoading: false,
         profileError: 'Could not update country right now.',
