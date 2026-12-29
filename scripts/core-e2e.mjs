@@ -328,6 +328,16 @@ function isThermalAssetRequest(rawUrl, thermalPathSet) {
   return pathname !== null && thermalPathSet.has(pathname);
 }
 
+function assertNoThermalRequests(urls, thermalPathSet, stage) {
+  const matches = urls.filter((u) => isThermalAssetRequest(u, thermalPathSet));
+  assert.equal(
+    matches.length,
+    0,
+    `Reduced motion requested optional thermal assets (${stage}): ${JSON.stringify(matches)}`,
+  );
+  return matches.length;
+}
+
 async function fetchAuthoritativeThermalPaths(page) {
   const ids = await page.evaluate(async (profiles) => {
     const { coreThermalAssets } = await import('/src/rendering/core.ts');
@@ -830,12 +840,8 @@ async function run() {
       await waitForCoreReady(page);
 
       const thermalPathSet = await fetchAuthoritativeThermalPaths(page);
-      const thermalRequests = recordedUrls.filter((u) => isThermalAssetRequest(u, thermalPathSet));
-      assert.equal(
-        thermalRequests.length,
-        0,
-        `Reduced motion requested optional thermal assets: ${JSON.stringify(thermalRequests)}`,
-      );
+      const initialThermalSnapshot = recordedUrls.filter((u) => isThermalAssetRequest(u, thermalPathSet));
+      const initialThermalCount = assertNoThermalRequests(recordedUrls, thermalPathSet, 'initial load');
 
       // Verify static Iron Ocean renders, gameplay remains operational, and no errors occurred.
       const oceanRef = await loadIronOceanReferencePatch(page, OCEAN_REGION);
@@ -861,6 +867,13 @@ async function run() {
       const b = await sampleThermalOnlyBuffers(page, '1440x900');
       const diff = diffThermalRegions(a, b);
       assert.equal(diff.total, 0, `Reduced motion output must remain pixel-stable (got ${JSON.stringify(diff)})`);
+
+      // Re-evaluate the complete request inventory after static verification, dig, and 700 ms observation.
+      const finalThermalCount = assertNoThermalRequests(
+        recordedUrls,
+        thermalPathSet,
+        'after dig and 700 ms observation',
+      );
       assert.equal(errors.length, 0, `Reduced motion produced errors: ${errors.join('; ')}`);
 
       // Self-test matcher negative controls (all 5 previously omitted shared assets + 1 mask per profile + query strings)
@@ -895,6 +908,18 @@ async function run() {
           `Thermal matcher produced false positive on non-thermal asset URL: ${staticUrl}`,
         );
       }
+      // Late-request negative control: a matching request with a query string appended after
+      // the initial snapshot leaves initialThermalSnapshot empty, while the final re-evaluation detects it.
+      const lateControlUrls = [
+        ...recordedUrls,
+        'http://127.0.0.1/assets/deeper/environments/core/glints.png?late=1',
+      ];
+      assert.equal(initialThermalSnapshot.length, 0, 'Initial filtered snapshot must remain empty');
+      assert.throws(
+        () => assertNoThermalRequests(lateControlUrls, thermalPathSet, 'late-request control'),
+        /after|late-request control.*glints\.png\?late=1/,
+        'Final reduced-motion check must detect late thermal asset requests including query strings',
+      );
       // Self-test stalled-inactivity assertion throws when nonzero diff is present.
       assert.throws(
         () => assertThermalInactiveWhileStalled({ total: 1, perRegion: { center_lower_vent: 1 } }, true, false),
@@ -906,7 +931,7 @@ async function run() {
       }
       await ctx.close();
       passed.push(
-        `Reduced motion verified (${thermalPathSet.size} authoritative thermal paths monitored, 0 requests, 0 pixel diff over 700 ms, ocean warm=${oceanEval.warm} mae=${oceanEval.mae}, dig works, 0 errors, P2/P3 matcher negative controls verified)`,
+        `Reduced motion verified (${thermalPathSet.size} authoritative thermal paths monitored, initialRequests=${initialThermalCount}, finalRequests=${finalThermalCount}, 0 pixel diff over 700 ms, ocean warm=${oceanEval.warm} mae=${oceanEval.mae}, dig works, 0 errors, late-request & P2/P3 negative controls verified)`,
       );
     }
 
