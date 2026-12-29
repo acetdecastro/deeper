@@ -15,7 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   history.mockReset();
 });
-it('never creates saves and routes unknown histories to normal acquisition', async () => {
+it('never creates saves and rejects unknown histories before acquisition', async () => {
   const data = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: (k: string) => data.get(k) ?? null });
   history.mockResolvedValue(false);
@@ -29,13 +29,13 @@ it('never creates saves and routes unknown histories to normal acquisition', asy
   history.mockResolvedValue(true);
   expect(await returning()).toBe(true);
   history.mockRejectedValue(Error('blocked'));
-  expect(await returning()).toBe(true);
+  await expect(returning()).rejects.toThrow();
   vi.stubGlobal('localStorage', {
     getItem: () => {
       throw Error('denied');
     },
   });
-  expect(await returning()).toBe(true);
+  await expect(returning()).rejects.toThrow();
 });
 it('retains all approved PNG bytes', () => {
   expect(Object.keys(hashes)).toHaveLength(47);

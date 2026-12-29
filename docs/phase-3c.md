@@ -2,7 +2,9 @@
 
 ## Entry and progress
 
-`main.tsx` waits for an advisory inspection before choosing the lazy launch chunk or the normal App. V2 or V1 bytes (even invalid), ownership markers, a revision record or an inspection error route to the existing acquisition and recovery path. Opening an empty IndexedDB may create its schema. Inspection allocates no writer, revision, lease or save. An anonymous identity alone is insufficient evidence of a game. A fresh visit can be closed and reopened before START DIGGING.
+`main.tsx` immediately displays a status while inspecting storage. After a successful read, V2 or V1 bytes (even invalid), ownership markers or a revision record route to the normal App. Only a confirmed fresh visit loads the launch chunk. Opening an empty IndexedDB may create its schema. Inspection allocates no writer, revision, lease or save. An anonymous identity alone is insufficient evidence of a game. A fresh visit can be closed and reopened before START DIGGING.
+
+Both initial and guest checks give the ledger open and read a shared five-second deadline. A blocked event or storage error offers Retry immediately. A timed-out attempt aborts any read and closes even a late connection. No owner is acquired while storage is unknown. Retry repeats inspection and honors a prior deliberate start. The entry bundle catches launch import and initialization failures and offers manual Reload or a guest action using the same checks.
 
 The native button latches one request and checks again for another tab's progress. Only App owns acquisition, legacy bridging, migration, hydration, anonymous identity reuse/sign-in, offline progression and settlement. App mounts under the cover. Gameplay is inert and digging disabled until release. The coordinator then focuses an enabled DIG unless a modal has priority. No intro-complete flag, synthetic dig or alternate save exists. Storage eviction across all stores can make an old visitor indistinguishable from a new one.
 
@@ -20,7 +22,11 @@ Canvas 2D decodes the selected eleven-plane family, composites once at native re
 
 Activation holds ambient phase, depresses the button, ignites at 80 ms, accelerates at 180, lowers the carriage from 350 and sweeps rock from 500 to 600. The first crossing forces a full 550 ms cover even on a late frame. Gameplay paints beneath it. The animation clock never drives rewards. Missing transition art or reduced motion uses a direct cut. Optional effects can drop out. A gradient and native action remain when imagery or Canvas 2D is unavailable. Backgrounding during entry finishes it. Unmount cancels the loop, removes observers and releases launch references. A 1.8 s watchdog bounds the overlay after entry begins. Normal storage and gameplay recovery still apply.
 
-## Measurements
+The direct path stays direct even if decoding finishes on the next frame. Only drawing the centered rock counts as animated coverage. During handoff the gameplay renderer binds preloaded textures and marks its first painted destination on the canvas. It can reuse this frame while the shell is inert and the camera and geology are unchanged. Release requires hydration and a painted scene, or a recovery notice. At one second a painted procedural fallback is acceptable. The background and watchdog exits still apply.
+
+The fade at the bottom of the plate is cached on scenery preparation. It takes width × round(0.156 × height) × 4 bytes at CSS resolution, about 0.77 MiB at 1440 × 900. Early partial fades retain the original row calculation.
+
+## Original Phase 3C measurements
 
 Local cold Chromium, Vite development server, one trace per size. First contentful paint includes the loading fallback. Button and gameplay times use DOM availability. Separate cold screencasts first showed the launch UI around 766 / 893 ms and full artwork around 1,032 / 1,243 ms from the first recorded frame. The frame samples are short and depend on host load.
 

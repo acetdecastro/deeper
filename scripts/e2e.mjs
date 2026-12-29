@@ -1,3 +1,4 @@
+import { verifyTransfer } from './transfer-e2e.mjs';
 import { verifyLaunch } from './launch-e2e.mjs';
 import { verifyCommitVisibility } from './visibility-e2e.mjs';
 import { verifyRollout } from './rollout-e2e.mjs';
@@ -224,11 +225,13 @@ try {
   const hud = await miner(false);
   await verifyHud(hud.page);
   await hud.page.context().close();
-  await verifyLaunch(async () => {
+  const launchContext = async () => {
     const ctx = await isolatedContext();
     ctx.on('page', page => page.on('pageerror', e => errors.push(e.message)));
     return ctx;
-  }, origin);
+  };
+  await verifyLaunch(launchContext, origin);
+  await verifyTransfer(launchContext, origin);
   const visibility = await isolatedContext();
   visibility.on('page', page => page.on('pageerror', e => errors.push(e.message)));
   await verifyCommitVisibility(visibility, origin);

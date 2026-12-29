@@ -68,9 +68,10 @@ function update(db: IDBDatabase, commit?: Revision): Promise<RecordState> {
   });
 }
 
-async function connect() {
+async function connect(blocked?: () => void) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(name, 1);
+    if (blocked) request.onblocked = blocked;
     request.onupgradeneeded = () => request.result.createObjectStore(name);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => resolve(request.result);
@@ -80,18 +81,43 @@ async function connect() {
 }
 
 // Advisory only. Do not allocate a writer or advance a revision on launch.
-export async function hasCommitHistory() {
-  const db = await connect();
-  try {
-    return await new Promise<boolean>((resolve, reject) => {
-      const tx = db.transaction(name);
-      const read = tx.objectStore(name).get(key);
-      tx.oncomplete = () => resolve(read.result !== undefined);
-      tx.onabort = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
+export function hasCommitHistory() {
+  return new Promise<boolean>((resolve, reject) => {
+    let retired = false;
+    let db: IDBDatabase | undefined;
+    let tx: IDBTransaction | undefined;
+    const fail = () => {
+      if (retired) return;
+      retired = true;
+      clearTimeout(timer);
+      reject(new Error('Unable to inspect saved progress'));
+      // close() alone waits for active transactions, including a stalled read.
+      try {
+        tx?.abort();
+      } catch {
+        // The browser may already have aborted or completed it.
+      }
+      db?.close();
+    };
+    const timer = setTimeout(fail, 5000);
+    connect(fail)
+      .then((connection) => {
+        // An open request cannot be cancelled. Never read from a late grant.
+        if (retired) return connection.close();
+        db = connection;
+        tx = db.transaction(name);
+        const read = tx.objectStore(name).get(key);
+        tx.onabort = fail;
+        tx.oncomplete = () => {
+          if (retired) return;
+          retired = true;
+          clearTimeout(timer);
+          resolve(read.result !== undefined);
+          connection.close();
+        };
+      })
+      .catch(fail);
+  });
 }
 
 export async function openCommitLedger() {

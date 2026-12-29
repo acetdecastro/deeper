@@ -10,11 +10,11 @@ export function hasSaveSignal(storage: Pick<Storage, 'getItem'>) {
 
 // Even invalid bytes belong to the existing recovery pipeline.
 export async function returning() {
-  try {
-    return hasSaveSignal(localStorage) || (await hasCommitHistory()) || hasSaveSignal(localStorage);
-  } catch {
-    return true;
-  }
+  const existing = hasSaveSignal(localStorage);
+  // Check the ledger even for an existing save. A blocked open must not
+  // move us into unbounded ownership acquisition. Unknown status rejects.
+  const committed = await hasCommitHistory();
+  return existing || committed || hasSaveSignal(localStorage);
 }
 
 type World = Awaited<ReturnType<typeof fetchWorldFromServer>>;

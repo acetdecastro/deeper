@@ -359,6 +359,9 @@ export async function verifyShortcuts(page, dig) {
   await next.route('**/assets/deeper/characters/**/*.png', (route) => route.abort());
   await next.route('**/assets/deeper/environments/crust/*.png', route => route.abort());
   await next.goto(page.url());
+  // The real IndexedDB inspection can outlast navigation. Start the paused
+  // clock's paint window only once the gameplay canvas has mounted.
+  await next.locator('.cavern canvas').waitFor({ state: 'attached' });
   await next.clock.runFor(200);
   assert(
     await next.locator('canvas').evaluate((c) => {

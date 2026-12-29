@@ -2,7 +2,7 @@ import { useGameStore } from '../stores/gameStore';
 import { loadArt, textures, rig, clips } from '../rendering/assets';
 import { atmosphere, carriage, crew, extension } from './draw';
 import { layers } from './assembly.json';
-import { decode, environment, scenery, shade, type Images } from './scenery';
+import { decode, environment, panPlate, scenery, shade, type Images } from './scenery';
 import { duration, ease, exchange, pose, sample, type Layout } from './layout';
 
 const lift = '05 - Lift and Transition Assets/';
@@ -25,9 +25,10 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
     elapsed = 0,
     last = 0,
     start: number | undefined,
+    direct = false,
     covered = false;
   let l: Layout,
-    back: HTMLCanvasElement | undefined,
+    back: ReturnType<typeof panPlate> | undefined,
     contrast: HTMLCanvasElement,
     source: ImageData | undefined;
   let family: boolean | undefined;
@@ -63,6 +64,7 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
   }
   function resize(next: Layout) {
     l = next;
+    covered = false; // Resizing clears any previously painted mask.
     canvas.width = l.w;
     canvas.height = l.h;
     c.imageSmoothingEnabled = false;
@@ -74,18 +76,37 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
         .then((data) => {
           if (stopped || next.portrait !== family) return;
           source = data;
-          back = scenery(l, data);
+          back = panPlate(scenery(l, data));
           schedule();
         })
         .catch(() => {
           /* CSS fallback and guest action remain available. */
         });
-    } else if (source) back = scenery(l, source);
+    } else if (source) back = panPlate(scenery(l, source));
     schedule();
   }
   function end() {
     stopped = true;
     finish();
+  }
+  function supported() {
+    return layers.every((part) => !part.diagnostic || images.has(part.id));
+  }
+  function canAnimate() {
+    return (
+      back &&
+      supported() &&
+      transition.every((part) => images.has(part.id)) &&
+      required.every((id) => art.has(id))
+    );
+  }
+  function destinationReady(ms: number) {
+    if (document.querySelector('.tab-notice')) return true;
+    if (!useGameStore.getState().hydrated) return false;
+    const painted = document.querySelector<HTMLCanvasElement>('.cavern canvas')?.dataset.painted;
+    // Give late textures a short grace period before accepting the existing
+    // procedural fallback. The independent watchdog remains the outer limit.
+    return painted === 'ready' || (painted === 'fallback' && ms >= 1000);
   }
   function render(now: number) {
     frame = 0;
@@ -95,32 +116,18 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
     if (still) elapsed = 0;
     if (!entering && !still && last) elapsed += Math.min(64, now - last);
     last = now;
-    const t = entering ? sample(Math.max(0, now - start!), covered) : -1;
-    const steel = layers.every((part) => !part.diagnostic || images.has(part.id));
-    const ready =
-      back &&
-      steel &&
-      transition.every((part) => images.has(part.id)) &&
-      required.every((id) => art.has(id));
-    const hydrated = entering && useGameStore.getState().hydrated;
-    // Do not reveal the destination until gameplay can paint. Recovery dialogs
-    // and the independent watchdog remain reachable on storage failure.
-    if (entering && !hydrated && t >= exchange && !document.querySelector('.tab-notice')) {
-      schedule();
+    const ms = entering ? Math.max(0, now - start!) : -1;
+    const t = sample(ms, covered);
+    // Reduced motion and a change of camera family can cut an animation
+    // short. Late decodes must never turn a direct cut back into a wipe.
+    if (entering && (direct || still || !canAnimate())) {
+      direct = true;
+      if (destinationReady(ms)) end();
+      else schedule();
       return;
     }
-    if (entering && (still || !ready)) {
-      // Allow the destination to paint even on a direct cut.
-      if (!hydrated && !document.querySelector('.tab-notice')) {
-        schedule();
-        return;
-      }
-      if (!covered) {
-        covered = true;
-        schedule();
-        return;
-      }
-      end();
+    if (covered && !destinationReady(ms)) {
+      schedule();
       return;
     }
     if (t >= duration) {
@@ -135,15 +142,8 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
       if (back) {
         if (p.pan) {
           extension(c, l, art, ease((t - 350) / 150));
-          const height = h - p.pan,
-            rows = Math.min(p.pan, Math.round(0.156 * h));
-          c.drawImage(back, 0, p.pan, w, height - rows, 0, 0, w, height - rows);
-          for (let i = 1; i <= rows; i++) {
-            c.globalAlpha = ease(i / rows);
-            c.drawImage(back, 0, h - i, w, 1, 0, height - i, w, 1);
-          }
-          c.globalAlpha = 1;
-        } else c.drawImage(back, 0, 0);
+        }
+        back(c, p.pan);
         c.save();
         c.translate(0, -p.pan);
         const light = images.get('shaft-light');
@@ -161,10 +161,9 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
         c.globalAlpha = 1;
         crew(c, l, art, images, still ? 0 : elapsed);
         c.restore();
-        if (steel) drawCarriage(c, l, art, images, elapsed, t);
+        if (supported()) drawCarriage(c, l, art, images, elapsed, t);
       }
     } else {
-      covered = true;
       controls.style.opacity = '0';
       canvas.style.background = 'transparent';
     }
@@ -177,6 +176,7 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
         rockW,
         rockH,
       );
+      if (t === exchange) covered = true;
     }
     if (!prepared) requestAnimationFrame(prepare);
     if (entering || !still) schedule();
@@ -194,6 +194,7 @@ export function mountLaunch(canvas: HTMLCanvasElement, controls: HTMLElement, fi
   return {
     resize,
     enter() {
+      direct = motion.matches || !canAnimate();
       start = performance.now();
       if (document.hidden) end();
       else schedule();

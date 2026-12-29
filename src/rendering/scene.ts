@@ -217,7 +217,8 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
       }
       drawMiner(0, ms, reduced, cinematic);
       drawMiner(1, ms, reduced, cinematic);
-      if (!machine(c, art, motion.pilot, motion)) {
+      const assembled = machine(c, art, motion.pilot, motion);
+      if (!assembled) {
         c.save();
         c.translate(0, tip.y);
         bit(motion.bit * 2);
@@ -262,6 +263,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
         }
       }
       world?.present(output, impact && sinceImpact < 45 ? 1 : 0);
+      return (world !== undefined || !isCrust()) && assembled;
     },
   };
 }

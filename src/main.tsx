@@ -1,15 +1,79 @@
-import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  Component,
+  lazy,
+  StrictMode,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { returning } from './startup';
 
 const Launch = lazy(() => import('./launch/Launch'));
-function Entry({ resume }: { resume: boolean }) {
-  const [phase, setPhase] = useState(resume ? 'gameplay' : 'launch');
+
+// Keep recovery in the entry bundle. The boundary deliberately excludes App.
+class LaunchBoundary extends Component<{ children: ReactNode; failed: () => void }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch() {
+    this.props.failed();
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+const panel = 'grid min-h-dvh place-content-center justify-items-center gap-4 p-6 text-center';
+const action = 'min-h-12 cursor-pointer rounded bg-amber-300 px-6 font-bold text-slate-950';
+const checking = <p role="status">Checking saved progress…</p>;
+type Phase = 'checking' | 'retry' | 'launch' | 'starting' | 'entering' | 'gameplay';
+
+function Entry() {
+  const [phase, setPhase] = useState<Phase>('checking');
+  const [unavailable, setUnavailable] = useState(false);
   const requested = useRef(false);
+  const inspection = useRef<Promise<boolean> | null>(null);
+  const gameplay = phase === 'gameplay' || (phase === 'entering' && unavailable);
+
   useEffect(() => {
-    if (phase !== 'gameplay' || !requested.current) return;
+    if (phase !== 'checking' && phase !== 'starting') return;
+    // Share one check across StrictMode effect replays. Ignore retired observers.
+    let active = true;
+    const attempt = (inspection.current ??= returning());
+    function complete(next: Phase) {
+      if (!active) return;
+      inspection.current = null;
+      setPhase(next);
+    }
+    attempt.then(
+      (resume) => {
+        // A different tab may have started since the initial inspection.
+        if (resume) complete('gameplay');
+        else if (phase === 'starting') complete('entering');
+        // A storage retry after a deliberate start has no mounted launch scene.
+        else complete(requested.current ? 'gameplay' : 'launch');
+      },
+      () => complete('retry'),
+    );
+    return () => {
+      active = false;
+    };
+  }, [phase]);
+
+  function start() {
+    if (requested.current) return;
+    requested.current = true;
+    setPhase('starting');
+  }
+
+  useEffect(() => {
+    if (!gameplay || !requested.current) return;
     const focus = () => {
       if (!document.querySelector('dialog[open]'))
         document.querySelector<HTMLElement>('.dig:enabled')?.focus({ preventScroll: true });
@@ -25,32 +89,74 @@ function Entry({ resume }: { resume: boolean }) {
         attributeFilter: ['disabled'],
       });
     return () => observer.disconnect();
-  }, [phase]);
+  }, [gameplay]);
+
+  if (phase === 'checking') return <main className={panel}>{checking}</main>;
+  if (phase === 'retry')
+    return (
+      <main className={panel}>
+        <h1 className="text-2xl font-bold">Save unavailable</h1>
+        <p role="alert" className="max-w-sm">
+          We couldn’t check your saved progress. Allow site storage and try again.
+        </p>
+        <button type="button" className={action} onClick={() => setPhase('checking')}>
+          Retry
+        </button>
+      </main>
+    );
+
   return (
     <>
-      {phase !== 'launch' && <App entering={phase === 'entering'} />}
-      {phase !== 'gameplay' && (
-        <Suspense fallback={<p role="status">Preparing the descent…</p>}>
-          <Launch
-            start={async () => {
-              if (requested.current) return;
-              requested.current = true;
-              // A different tab may have started since the initial inspection.
-              setPhase((await returning()) ? 'gameplay' : 'entering');
-            }}
-            finish={() => setPhase('gameplay')}
-            entering={phase === 'entering'}
-          />
-        </Suspense>
-      )}
+      {(gameplay || phase === 'entering') && <App entering={!gameplay} />}
+      {!gameplay &&
+        (unavailable ? (
+          <main className={panel}>
+            <h1 className="text-2xl font-bold">Launch unavailable</h1>
+            <p role="alert" className="max-w-sm">
+              The launch screen couldn’t load. Reload the page or play as a guest.
+            </p>
+            <button
+              type="button"
+              className={action + ' guest-fallback'}
+              disabled={phase === 'starting'}
+              onClick={start}
+            >
+              START DIGGING
+            </button>
+            {phase === 'starting' ? checking : <p>Guest progress is saved on this device.</p>}
+            <button
+              type="button"
+              className="min-h-12 cursor-pointer px-6 underline"
+              disabled={phase === 'starting'}
+              onClick={() => window.location.reload()}
+            >
+              Reload
+            </button>
+          </main>
+        ) : (
+          <LaunchBoundary failed={() => setUnavailable(true)}>
+            <Suspense
+              fallback={
+                <p role="status" className={panel}>
+                  Preparing the descent…
+                </p>
+              }
+            >
+              <Launch
+                start={start}
+                finish={() => setPhase('gameplay')}
+                entering={phase === 'entering'}
+                checking={phase === 'starting'}
+              />
+            </Suspense>
+          </LaunchBoundary>
+        ))}
     </>
   );
 }
-const root = createRoot(document.getElementById('root')!);
-void returning().then((resume) =>
-  root.render(
-    <StrictMode>
-      <Entry resume={resume} />
-    </StrictMode>,
-  ),
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <Entry />
+  </StrictMode>,
 );

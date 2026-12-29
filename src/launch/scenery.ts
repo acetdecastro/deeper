@@ -1,5 +1,5 @@
 import assembly from './assembly.json';
-import { clamp, type Layout } from './layout';
+import { clamp, ease, type Layout } from './layout';
 export const base = '/assets/deeper/launch/';
 export const brand = base + '06 - Branding and UI/deeper-launch-';
 export type Images = Map<string, HTMLImageElement>;
@@ -155,4 +155,27 @@ export function shade(l: Layout) {
     }
   }
   return c.canvas;
+}
+
+// Only the first few pixels of pan change the length of the fade. Once
+// extended, the same translucent strip moves with the bottom of the plate.
+export function panPlate(back: HTMLCanvasElement) {
+  const { width: w, height: h } = back;
+  const full = Math.round(0.156 * h);
+  function fade(c: CanvasRenderingContext2D, bottom: number, rows: number) {
+    for (let i = 1; i <= rows; i++) {
+      c.globalAlpha = ease(i / rows);
+      c.drawImage(back, 0, h - i, w, 1, 0, bottom - i, w, 1);
+    }
+    c.globalAlpha = 1;
+  }
+  const strip = surface(w, full);
+  fade(strip, full, full);
+  return (c: CanvasRenderingContext2D, pan: number) => {
+    const bottom = h - pan;
+    const rows = Math.min(pan, full);
+    c.drawImage(back, 0, pan, w, bottom - rows, 0, 0, w, bottom - rows);
+    if (rows === full) c.drawImage(strip.canvas, 0, bottom - full);
+    else fade(c, bottom, rows);
+  };
 }

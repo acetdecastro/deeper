@@ -31,11 +31,13 @@ function measure(node: HTMLElement) {
 function Actions({
   l,
   entering,
+  checking,
   start,
   provider,
 }: {
   l: Layout;
   entering: boolean;
+  checking: boolean;
   start: () => void;
   provider?: ReactNode;
 }) {
@@ -77,7 +79,7 @@ function Actions({
   }, []);
   const { x, y, buttonW: w, buttonH: h, uiRef: r } = l;
   const profile = ui.profiles[r.profile as keyof typeof ui.profiles];
-  const face = profile.primary[pressed || entering ? 'pressed' : 'idle'];
+  const face = profile.primary[pressed || entering || checking ? 'pressed' : 'idle'];
   const sx = w / r.primary[2],
     sy = h / r.primary[3],
     d = profile.depth;
@@ -149,7 +151,7 @@ function Actions({
       <button
         type="button"
         className="launch-start"
-        disabled={entering}
+        disabled={entering || checking}
         onClick={start}
         onPointerDown={(e) => {
           if (e.isPrimary && e.button === 0) {
@@ -192,7 +194,11 @@ function Actions({
         className="launch-help"
         style={{ left: x, top: y + h + 15, fontSize: Math.min(l.label, side / 12.8), width: side }}
       >
-        Play instantly as a guest
+        {checking ? (
+          <span role="status">Checking saved progress…</span>
+        ) : (
+          'Play instantly as a guest'
+        )}
       </p>
       {provider}
       <p
@@ -212,10 +218,12 @@ function Actions({
 
 export default function Launch({
   entering,
+  checking,
   start,
   finish,
 }: {
   entering: boolean;
+  checking: boolean;
   start: () => void;
   finish: () => void;
 }) {
@@ -263,7 +271,7 @@ export default function Launch({
     <div ref={root} className="first-descent" role="region" aria-label="The First Descent">
       <canvas ref={canvas} aria-hidden="true" />
       <div ref={controls} className="launch-controls" aria-busy={entering}>
-        {view && <Actions l={view} entering={entering} start={start} />}
+        {view && <Actions l={view} checking={checking} entering={entering} start={start} />}
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { verifyStartup } from './startup-e2e.mjs';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { verifyLaunchSteel } from './launch-grounding.mjs';
@@ -350,4 +351,5 @@ export async function verifyLaunch(contextFor, origin) {
     await ctx.close();
     console.log('Launch interruption passed', scenario);
   }
+  await verifyStartup(contextFor, origin);
 }
