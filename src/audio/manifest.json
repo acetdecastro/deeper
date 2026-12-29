@@ -1,0 +1,872 @@
+{
+  "dig_impact_01": {
+    "id": "dig_impact_01",
+    "file": "dig_impact_01.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.108,
+    "priority": 70,
+    "gainDb": -1.41,
+    "pitch": [
+      -0.65,
+      0.65
+    ],
+    "variationDb": [
+      -0.85,
+      0.55
+    ],
+    "cooldownMs": 75,
+    "maxVoices": 3,
+    "fadeIn": 0.001,
+    "fadeOut": 0.012,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2399,
+    "sha256": "3457e0d6826cc052505cc2c85905a7bface196704976294c0a9fd6b1b7fca09d",
+    "masterBytes": 15596,
+    "masterSha256": "092e62bd094aabdce23afcb35dcce0db8c9233329911acd044b6fd31924783a1"
+  },
+  "dig_impact_02": {
+    "id": "dig_impact_02",
+    "file": "dig_impact_02.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.12,
+    "priority": 70,
+    "gainDb": -1.41,
+    "pitch": [
+      -0.65,
+      0.65
+    ],
+    "variationDb": [
+      -0.85,
+      0.55
+    ],
+    "cooldownMs": 75,
+    "maxVoices": 3,
+    "fadeIn": 0.001,
+    "fadeOut": 0.012,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2587,
+    "sha256": "a2342ae7a9a31948aca39389807f04853ff924e54fdef8618cfab36abca7f724",
+    "masterBytes": 17324,
+    "masterSha256": "9485a85b11b05e02cf61af78e4a487f270fcc32e24a6f44c6c8dd2d3bba06706"
+  },
+  "dig_impact_03": {
+    "id": "dig_impact_03",
+    "file": "dig_impact_03.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.098,
+    "priority": 70,
+    "gainDb": -1.41,
+    "pitch": [
+      -0.65,
+      0.65
+    ],
+    "variationDb": [
+      -0.85,
+      0.55
+    ],
+    "cooldownMs": 75,
+    "maxVoices": 3,
+    "fadeIn": 0.001,
+    "fadeOut": 0.012,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2376,
+    "sha256": "763a9c3bec4d63c0da4bfd399d8a334601ccd186c19eb2eb11165d53b860ae0e",
+    "masterBytes": 14156,
+    "masterSha256": "f9d05b57437e268b659575492ee6026051a5fb6549c6201906dc72f89a4d6469"
+  },
+  "dig_impact_04": {
+    "id": "dig_impact_04",
+    "file": "dig_impact_04.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.132,
+    "priority": 70,
+    "gainDb": -1.41,
+    "pitch": [
+      -0.65,
+      0.65
+    ],
+    "variationDb": [
+      -0.85,
+      0.55
+    ],
+    "cooldownMs": 75,
+    "maxVoices": 3,
+    "fadeIn": 0.001,
+    "fadeOut": 0.012,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2744,
+    "sha256": "5fa407af858ac3157b447acadd1638a70b894deb4cc84f609a4961d8f040f90e",
+    "masterBytes": 19052,
+    "masterSha256": "3dfbe57f52508a914400e75d203d2a3943ff65ca42e50e1a7012b3adca666aec"
+  },
+  "rock_crunch_01": {
+    "id": "rock_crunch_01",
+    "file": "rock_crunch_01.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.148,
+    "priority": 60,
+    "gainDb": -2.85,
+    "pitch": [
+      -0.85,
+      0.85
+    ],
+    "variationDb": [
+      -1.1,
+      0.7
+    ],
+    "cooldownMs": 90,
+    "maxVoices": 3,
+    "fadeIn": 0.002,
+    "fadeOut": 0.018,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2942,
+    "sha256": "40fe966044911a34624f96ba9bef47d8a7d806ab581221b28d4fac56c94f03dd",
+    "masterBytes": 21356,
+    "masterSha256": "616da7c2f2cd96e3d533cb8b90fc5ba307290af1d8d62c014b01dd56ac122c56"
+  },
+  "rock_crunch_02": {
+    "id": "rock_crunch_02",
+    "file": "rock_crunch_02.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.168,
+    "priority": 60,
+    "gainDb": -2.85,
+    "pitch": [
+      -0.85,
+      0.85
+    ],
+    "variationDb": [
+      -1.1,
+      0.7
+    ],
+    "cooldownMs": 90,
+    "maxVoices": 3,
+    "fadeIn": 0.002,
+    "fadeOut": 0.018,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3223,
+    "sha256": "aa74a113bf15a0faad267f14f056a8b00bb53ccb226914cc5b5851cb8eea84cd",
+    "masterBytes": 24236,
+    "masterSha256": "2bc4c7a9750f37447174723d1a3ac785052b8b6f2f829e83c04c422ea290af96"
+  },
+  "rock_crunch_03": {
+    "id": "rock_crunch_03",
+    "file": "rock_crunch_03.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.132,
+    "priority": 60,
+    "gainDb": -2.85,
+    "pitch": [
+      -0.85,
+      0.85
+    ],
+    "variationDb": [
+      -1.1,
+      0.7
+    ],
+    "cooldownMs": 90,
+    "maxVoices": 3,
+    "fadeIn": 0.002,
+    "fadeOut": 0.018,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2684,
+    "sha256": "f1f451c9546a2bbc7e487a48472e56a9e7f4085cc84d0ad4486e35538a22a400",
+    "masterBytes": 19052,
+    "masterSha256": "0466e49c5b6fdc08248c29b22acc476b1bf764841b7d8caedcc03e8c59059c5e"
+  },
+  "rock_crunch_04": {
+    "id": "rock_crunch_04",
+    "file": "rock_crunch_04.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.182,
+    "priority": 60,
+    "gainDb": -2.85,
+    "pitch": [
+      -0.85,
+      0.85
+    ],
+    "variationDb": [
+      -1.1,
+      0.7
+    ],
+    "cooldownMs": 90,
+    "maxVoices": 3,
+    "fadeIn": 0.002,
+    "fadeOut": 0.018,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3509,
+    "sha256": "a1a56b24f9f2c1f1a6146cc957ddf5bd461915acc0a72065becac0a04faeabc4",
+    "masterBytes": 26252,
+    "masterSha256": "070cb7f7ff6ca0031e004c69fb3e6b106244ee8152d2448cea40b18c24af063d"
+  },
+  "debris_01": {
+    "id": "debris_01",
+    "file": "debris_01.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.195,
+    "priority": 40,
+    "gainDb": -6.02,
+    "pitch": [
+      -0.9,
+      0.9
+    ],
+    "variationDb": [
+      -1.3,
+      0.8
+    ],
+    "cooldownMs": 220,
+    "maxVoices": 2,
+    "fadeIn": 0.002,
+    "fadeOut": 0.02,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3380,
+    "sha256": "2187300d74eb0476cd5b5a7b7fa79845b4b1a7b899222c78fbbc3999459e2972",
+    "masterBytes": 28124,
+    "masterSha256": "c5c88c12d6dfd92d446308bcdc9c4993b73b196ef051768291ff369a60aae85a"
+  },
+  "debris_02": {
+    "id": "debris_02",
+    "file": "debris_02.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.23,
+    "priority": 40,
+    "gainDb": -6.02,
+    "pitch": [
+      -0.9,
+      0.9
+    ],
+    "variationDb": [
+      -1.3,
+      0.8
+    ],
+    "cooldownMs": 220,
+    "maxVoices": 2,
+    "fadeIn": 0.002,
+    "fadeOut": 0.02,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3793,
+    "sha256": "e25830c01e4af62f54ef5966a20c27ac88ff53de2961f52562a445388d893847",
+    "masterBytes": 33164,
+    "masterSha256": "7357305422640f562d9a41fec13a687cc72c0fead6f5fcc5c40f09c15217757f"
+  },
+  "ore_pickup_01": {
+    "id": "ore_pickup_01",
+    "file": "ore_pickup_01.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "rewards",
+    "duration": 0.16,
+    "priority": 65,
+    "gainDb": -3.74,
+    "pitch": [
+      -0.4,
+      0.4
+    ],
+    "variationDb": [
+      -1,
+      0.6
+    ],
+    "cooldownMs": 250,
+    "maxVoices": 2,
+    "fadeIn": 0.002,
+    "fadeOut": 0.022,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3097,
+    "sha256": "e615cda83ef5278076b60e6fa5409e13aebcf4614b2b467a8b6e6fb7082a825a",
+    "masterBytes": 23084,
+    "masterSha256": "a72ddfd8c39a9890f5b785a4e658fc2505a9a7dbae208ed4aa37b5b0a72bc620"
+  },
+  "ore_pickup_02": {
+    "id": "ore_pickup_02",
+    "file": "ore_pickup_02.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "rewards",
+    "duration": 0.172,
+    "priority": 65,
+    "gainDb": -3.74,
+    "pitch": [
+      -0.4,
+      0.4
+    ],
+    "variationDb": [
+      -1,
+      0.6
+    ],
+    "cooldownMs": 250,
+    "maxVoices": 2,
+    "fadeIn": 0.002,
+    "fadeOut": 0.022,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3168,
+    "sha256": "1083fe0cd01b93bca4ccaa3419c232b429b4c4d6374c8e3d2a9cfa6083d96421",
+    "masterBytes": 24812,
+    "masterSha256": "78273297b942977db3d07a027cb9f667ccc50555d53e0dabaf903c464e0f7e9e"
+  },
+  "drill_start": {
+    "id": "drill_start",
+    "file": "drill_start.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.34,
+    "priority": 75,
+    "gainDb": -2.38,
+    "pitch": [
+      -0.2,
+      0.2
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 200,
+    "maxVoices": 1,
+    "fadeIn": 0.002,
+    "fadeOut": 0.01,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 5254,
+    "sha256": "340eae61fdd13ccc82af5cda1a653e4f0589bb499bfd2b8f5ff461eb27e2e336",
+    "masterBytes": 49004,
+    "masterSha256": "35320c8f46ef2406027f1d7789ccfd775ab9d4c6e45d5ea330ff8a6ce62ac6e1"
+  },
+  "drill_loop": {
+    "id": "drill_loop",
+    "file": "drill_loop.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 4,
+    "priority": 75,
+    "gainDb": -4.15,
+    "pitch": [
+      0,
+      0
+    ],
+    "variationDb": [
+      0,
+      0
+    ],
+    "cooldownMs": 0,
+    "maxVoices": 1,
+    "fadeIn": 0.045,
+    "fadeOut": 0.065,
+    "loop": true,
+    "loopStart": 0,
+    "loopEnd": 4,
+    "guardSeconds": 0.125,
+    "bytes": 52997,
+    "sha256": "35562526a0155808adfc67593b249a10a320a4e29e6a7def39d206697b1943b8",
+    "masterBytes": 576044,
+    "masterSha256": "66e34e7cb5af731969f2685f453a4dfee5c122601ff9392f167a0e30381435c6"
+  },
+  "drill_stop_01": {
+    "id": "drill_stop_01",
+    "file": "drill_stop_01.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.345,
+    "priority": 72,
+    "gainDb": -2.85,
+    "pitch": [
+      -0.3,
+      0.3
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 180,
+    "maxVoices": 1,
+    "fadeIn": 0.004,
+    "fadeOut": 0.028,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 5266,
+    "sha256": "b16bace6812ca569fa1a7e0aeb3401483530f2f1f41547f5e5386a9229e862d4",
+    "masterBytes": 49724,
+    "masterSha256": "53f5614166d3a28c9061eb92150c4c84d1ff18c53048fa81c12066670e24aaf4"
+  },
+  "drill_stop_02": {
+    "id": "drill_stop_02",
+    "file": "drill_stop_02.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "drilling",
+    "duration": 0.405,
+    "priority": 72,
+    "gainDb": -2.85,
+    "pitch": [
+      -0.3,
+      0.3
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 180,
+    "maxVoices": 1,
+    "fadeIn": 0.004,
+    "fadeOut": 0.028,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 6037,
+    "sha256": "c3da22d9a1cda76fb07223520562373ce3235cf2eb6f9e8d43ba1e9d2ee1faad",
+    "masterBytes": 58364,
+    "masterSha256": "616e2701f17f9089ce88ccb7f4163aaf9c5b76d2fa46645ee16864d2c5ed7d47"
+  },
+  "passive_rig": {
+    "id": "passive_rig",
+    "file": "passive_rig.m4a",
+    "category": "01 - Drilling and Excavation",
+    "bus": "passive",
+    "duration": 4,
+    "priority": 25,
+    "gainDb": -6.5,
+    "pitch": [
+      0,
+      0
+    ],
+    "variationDb": [
+      0,
+      0
+    ],
+    "cooldownMs": 0,
+    "maxVoices": 1,
+    "fadeIn": 0.25,
+    "fadeOut": 0.35,
+    "loop": true,
+    "loopStart": 0,
+    "loopEnd": 4,
+    "guardSeconds": 0.125,
+    "bytes": 53035,
+    "sha256": "3fad329fc0626c2e773fd2c1945f492306cfea954ef9cb6939c0ed85d2d7887a",
+    "masterBytes": 576044,
+    "masterSha256": "3212ecb0d3760ec9d73ad9dd7643e0382f3c2dad9a6590d5ae8a1d83f9cacf05"
+  },
+  "ui_primary": {
+    "id": "ui_primary",
+    "file": "ui_primary.m4a",
+    "category": "02 - UI and Rewards",
+    "bus": "ui",
+    "duration": 0.085,
+    "priority": 68,
+    "gainDb": -4.15,
+    "pitch": [
+      -0.3,
+      0.3
+    ],
+    "variationDb": [
+      -0.6,
+      0.4
+    ],
+    "cooldownMs": 60,
+    "maxVoices": 2,
+    "fadeIn": 0.001,
+    "fadeOut": 0.012,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2010,
+    "sha256": "4085de318dc7fac5bb2349adf7e7ca4b78f9afcf2fae6aac08a6ebf2e9426501",
+    "masterBytes": 12284,
+    "masterSha256": "b2ed1c9bbb93e8e6631969f5a698a8bb3e474285d4f6573413f4b4b4694ba2cc"
+  },
+  "ui_secondary": {
+    "id": "ui_secondary",
+    "file": "ui_secondary.m4a",
+    "category": "02 - UI and Rewards",
+    "bus": "ui",
+    "duration": 0.056,
+    "priority": 55,
+    "gainDb": -4.44,
+    "pitch": [
+      -0.3,
+      0.3
+    ],
+    "variationDb": [
+      -0.6,
+      0.4
+    ],
+    "cooldownMs": 50,
+    "maxVoices": 2,
+    "fadeIn": 0.001,
+    "fadeOut": 0.01,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 1673,
+    "sha256": "2fd24a1eaf31451d046dcc6224c1241e3983c56290548a9e8f6a338f96698871",
+    "masterBytes": 8108,
+    "masterSha256": "d7fd0f036b1940c395f9d71a8fd814edbccf4d75bf0c333736d2de0060f8c7d5"
+  },
+  "ui_tab": {
+    "id": "ui_tab",
+    "file": "ui_tab.m4a",
+    "category": "02 - UI and Rewards",
+    "bus": "ui",
+    "duration": 0.092,
+    "priority": 62,
+    "gainDb": -3.35,
+    "pitch": [
+      -0.2,
+      0.2
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 70,
+    "maxVoices": 1,
+    "fadeIn": 0.001,
+    "fadeOut": 0.014,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 2346,
+    "sha256": "5330ccad221c989cb2dc21aa54361542cc9bdd220bc34132b7b3e3770b3fa650",
+    "masterBytes": 13292,
+    "masterSha256": "a5b8ce7b944194f52f118502a10ad8601147e504bc01a502225ccfe2e98ae944"
+  },
+  "upgrade_success": {
+    "id": "upgrade_success",
+    "file": "upgrade_success.m4a",
+    "category": "02 - UI and Rewards",
+    "bus": "rewards",
+    "duration": 0.385,
+    "priority": 85,
+    "gainDb": -1.41,
+    "pitch": [
+      -0.15,
+      0.15
+    ],
+    "variationDb": [
+      -0.4,
+      0.4
+    ],
+    "cooldownMs": 180,
+    "maxVoices": 1,
+    "fadeIn": 0.001,
+    "fadeOut": 0.026,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 5872,
+    "sha256": "d4f5a670833410c21ee52950e9a768df66227cf23fc3f8dbe95db8637eb4a02d",
+    "masterBytes": 55484,
+    "masterSha256": "495dc629f146cc69b3a5b133a47225503952cb317921230a2e927c9dee50b982"
+  },
+  "insufficient_ore": {
+    "id": "insufficient_ore",
+    "file": "insufficient_ore.m4a",
+    "category": "02 - UI and Rewards",
+    "bus": "ui",
+    "duration": 0.165,
+    "priority": 60,
+    "gainDb": -2.85,
+    "pitch": [
+      -0.2,
+      0.2
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 160,
+    "maxVoices": 1,
+    "fadeIn": 0.002,
+    "fadeOut": 0.02,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3166,
+    "sha256": "3cca0c9f583a40c8aa35685fd426a8a6643d1598976ad4097448b502d4d5c588",
+    "masterBytes": 23804,
+    "masterSha256": "490f9650a1c828e3c9ed34ec2973c3052f8c9d7679de1fc0d5bd9e86b2f2f482"
+  },
+  "upgrade_max": {
+    "id": "upgrade_max",
+    "file": "upgrade_max.m4a",
+    "category": "02 - UI and Rewards",
+    "bus": "rewards",
+    "duration": 0.52,
+    "priority": 90,
+    "gainDb": -1.11,
+    "pitch": [
+      0,
+      0
+    ],
+    "variationDb": [
+      -0.3,
+      0.3
+    ],
+    "cooldownMs": 300,
+    "maxVoices": 1,
+    "fadeIn": 0.001,
+    "fadeOut": 0.036,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 7736,
+    "sha256": "c6acba3e2bc001c9ccecddae15b420bacb36ea19d8f037795dceb2320824dc62",
+    "masterBytes": 74924,
+    "masterSha256": "56d1f49c9ae1febf107f0d36a0bbed18bf042c8857cddd4a346ce6256cdcc6f3"
+  },
+  "offline_collect": {
+    "id": "offline_collect",
+    "file": "offline_collect.m4a",
+    "category": "02 - UI and Rewards",
+    "bus": "rewards",
+    "duration": 0.68,
+    "priority": 88,
+    "gainDb": -1.41,
+    "pitch": [
+      0,
+      0
+    ],
+    "variationDb": [
+      -0.3,
+      0.3
+    ],
+    "cooldownMs": 500,
+    "maxVoices": 1,
+    "fadeIn": 0.002,
+    "fadeOut": 0.038,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 9269,
+    "sha256": "a5faadb330f43104bb349aa20b50a8fb66e6f09d93e5777c71e7af547fa5c0f6",
+    "masterBytes": 97964,
+    "masterSha256": "8baacacfec8152ad4c7092689a9fd1598a9ce9c7893fca02511d914b025afadc"
+  },
+  "sync_success": {
+    "id": "sync_success",
+    "file": "sync_success.m4a",
+    "category": "03 - Synchronization and Community",
+    "bus": "sync",
+    "duration": 0.325,
+    "priority": 92,
+    "gainDb": -1.41,
+    "pitch": [
+      0,
+      0
+    ],
+    "variationDb": [
+      0,
+      0
+    ],
+    "cooldownMs": 400,
+    "maxVoices": 1,
+    "fadeIn": 0.001,
+    "fadeOut": 0.028,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 5131,
+    "sha256": "e442283b1f67181916a619378c99651b11063222d8599d4f1f939ae947c4f8d6",
+    "masterBytes": 46844,
+    "masterSha256": "4b2dfde8072c10cf7f616a1656065ccb862337f288542a123895996319df296a"
+  },
+  "sync_unavailable": {
+    "id": "sync_unavailable",
+    "file": "sync_unavailable.m4a",
+    "category": "03 - Synchronization and Community",
+    "bus": "sync",
+    "duration": 0.195,
+    "priority": 78,
+    "gainDb": -2.5,
+    "pitch": [
+      0,
+      0
+    ],
+    "variationDb": [
+      0,
+      0
+    ],
+    "cooldownMs": 400,
+    "maxVoices": 1,
+    "fadeIn": 0.002,
+    "fadeOut": 0.024,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 3465,
+    "sha256": "0e06a3443a7fefbc037d86f626883ac70e5127ae4eee14712a84f1b55defaad0",
+    "masterBytes": 28124,
+    "masterSha256": "6491b0c6938da1ea0da92b4a69e4504cd7111f9e2bb8f5be9b1ed67e4e6f5235"
+  },
+  "connection_restored": {
+    "id": "connection_restored",
+    "file": "connection_restored.m4a",
+    "category": "03 - Synchronization and Community",
+    "bus": "sync",
+    "duration": 0.225,
+    "priority": 58,
+    "gainDb": -3.74,
+    "pitch": [
+      0,
+      0
+    ],
+    "variationDb": [
+      0,
+      0
+    ],
+    "cooldownMs": 1500,
+    "maxVoices": 1,
+    "fadeIn": 0.002,
+    "fadeOut": 0.026,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 4045,
+    "sha256": "52b3084a5521686bf1b03454f303a4ffaba57b8f6b2cc04e99f2c83a4bfdcbca",
+    "masterBytes": 32444,
+    "masterSha256": "8b7dabb4da075b96e2551dd9b4249ce8dc7f39f356afc225ba44a5d62e255015"
+  },
+  "robot_happy": {
+    "id": "robot_happy",
+    "file": "robot_happy.m4a",
+    "category": "04 - Robot Personality",
+    "bus": "robot",
+    "duration": 0.345,
+    "priority": 80,
+    "gainDb": -2.16,
+    "pitch": [
+      -0.25,
+      0.25
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 500,
+    "maxVoices": 1,
+    "fadeIn": 0.002,
+    "fadeOut": 0.022,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 5512,
+    "sha256": "78f0cc937f39acf64faa2b8576591efc30fd217f61eb132771399b4cfd5e2fe5",
+    "masterBytes": 49724,
+    "masterSha256": "b970487dc6b9aec3c8e5d92a4077a0450877dfa8fc2593053660e9bd6e2a007c"
+  },
+  "robot_sleepy": {
+    "id": "robot_sleepy",
+    "file": "robot_sleepy.m4a",
+    "category": "04 - Robot Personality",
+    "bus": "robot",
+    "duration": 0.58,
+    "priority": 65,
+    "gainDb": -2.62,
+    "pitch": [
+      -0.15,
+      0.15
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 800,
+    "maxVoices": 1,
+    "fadeIn": 0.003,
+    "fadeOut": 0.028,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 7922,
+    "sha256": "4d5851d70cca96429e8df034b0e795c3c1f6a151a138230dd982f4b797553689",
+    "masterBytes": 83564,
+    "masterSha256": "00cc3168eb62ce25cbec08deee5a5fbf4d286c9b9b227d6ada79a242a89329c4"
+  },
+  "robot_wakeup": {
+    "id": "robot_wakeup",
+    "file": "robot_wakeup.m4a",
+    "category": "04 - Robot Personality",
+    "bus": "robot",
+    "duration": 0.465,
+    "priority": 82,
+    "gainDb": -1.94,
+    "pitch": [
+      -0.15,
+      0.15
+    ],
+    "variationDb": [
+      -0.5,
+      0.5
+    ],
+    "cooldownMs": 800,
+    "maxVoices": 1,
+    "fadeIn": 0.002,
+    "fadeOut": 0.024,
+    "loop": false,
+    "loopStart": null,
+    "loopEnd": null,
+    "guardSeconds": 0,
+    "bytes": 6756,
+    "sha256": "57973ba000e220e0a42f515d672a34d1ded12d6d722cc44650b43048a1e99ae4",
+    "masterBytes": 67004,
+    "masterSha256": "854997c444793bb341129dcdc1c3e10cfdcd7265f86c27e242a4d236f721ef98"
+  }
+}
