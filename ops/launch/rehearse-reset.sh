@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Guarded pre-launch reset rehearsal script for DEEPER Phase 6A.0.
+# Guarded pre-launch reset rehearsal script for DEEPER Phase 6A.0 / 6A.0.2.
 # Dry-run by default. Mutates ONLY verified disposable local PostgreSQL fixtures
 # when --execute and a provenance- + recoverability-verified --backup-dir are
 # explicitly provided.
+#
+# Enforces BOTH an early pre-verification drift check AND a final canonical
+# SHA-256 drift check INSIDE the same ACCESS EXCLUSIVE locked PostgreSQL reset
+# transaction before any destructive statement executes.
 
 set -euo pipefail
 
@@ -15,6 +19,7 @@ POLICY="option-c"
 EXECUTE=0
 BACKUP_DIR=""
 INJECT_FAILURE=0
+INJECT_POST_VERIFY_WRITE=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -38,6 +43,9 @@ while [ "$#" -gt 0 ]; do
       ;;
     --inject-failure-for-test)
       INJECT_FAILURE=1
+      ;;
+    --inject-post-verify-write-for-test)
+      INJECT_POST_VERIFY_WRITE=1
       ;;
     --help|-h)
       cat <<'EOF'
@@ -94,10 +102,13 @@ cleanup_reset() {
 }
 trap cleanup_reset EXIT
 
+# Pin reader to a single immutable backup generation directory.
+RESOLVED_BACKUP_DIR="$(launch_resolve_backup_dir "$BACKUP_DIR")"
+
 # 1. Validate backup files, checksum, and strict JSON manifest v2.
-BACKUP_FILE="${BACKUP_DIR}/backup.sql"
-CHECKSUM_FILE="${BACKUP_DIR}/backup.sql.sha256"
-MANIFEST_FILE="${BACKUP_DIR}/manifest.json"
+BACKUP_FILE="${RESOLVED_BACKUP_DIR}/backup.sql"
+CHECKSUM_FILE="${RESOLVED_BACKUP_DIR}/backup.sql.sha256"
+MANIFEST_FILE="${RESOLVED_BACKUP_DIR}/manifest.json"
 
 [ -f "$BACKUP_FILE" ] || launch_die "MISSING_BACKUP: ${BACKUP_FILE} does not exist."
 [ -s "$BACKUP_FILE" ] || launch_die "CORRUPT_BACKUP: ${BACKUP_FILE} is empty."
@@ -118,10 +129,6 @@ REPO_SCHEMA_FP="$(launch_schema_fingerprint)"
 if [ "$SRC_SCHEMA_FP" != "$REPO_SCHEMA_FP" ]; then
   launch_die "SCHEMA_MISMATCH: source fixture schema fingerprint does not match repository sql/migrations."
 fi
-
-# Capture live pre-reset digest under the exclusive per-fixture lock to reject
-# any source fixture mutation that occurred after the backup was taken.
-LIVE_DIGEST="$(launch_compute_data_digest "$CID")"
 
 node -e "
   const fs = require('fs');
@@ -182,7 +189,8 @@ if [ "$BEFORE_DEPTH" = "0" ] && [ "$BEFORE_CONTRIB" = "0" ] && [ "$BEFORE_ZERO" 
   fi
 fi
 
-# 2b. Verify no post-backup drift occurred on the locked source fixture.
+# 2b. Early drift check (fast-fail before spawning verification fixture).
+LIVE_DIGEST="$(launch_compute_data_digest "$CID")"
 MANIFEST_DIGEST="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).data_digest)" "$MANIFEST_FILE")"
 if [ "$LIVE_DIGEST" != "$MANIFEST_DIGEST" ]; then
   launch_die "BACKUP_STALE_DRIFT: source fixture data changed after backup was captured."
@@ -199,7 +207,7 @@ if [ -z "$VERIFY_CID" ] || [ "$VERIFY_CID" = "$CID" ]; then
   launch_die "RECOVERABILITY_ERROR: verification fixture must be distinct from the source fixture."
 fi
 
-"${SCRIPT_DIR}/restore.sh" --container "$VERIFY_CONTAINER" --backup-dir "$BACKUP_DIR"
+"${SCRIPT_DIR}/restore.sh" --container "$VERIFY_CONTAINER" --backup-dir "$RESOLVED_BACKUP_DIR"
 
 "${SCRIPT_DIR}/fixture.sh" destroy \
   --container "$VERIFY_CONTAINER" \
@@ -208,7 +216,32 @@ fi
 VERIFY_CONTAINER=""
 VERIFY_CID=""
 
-# 4. Execute atomic reset transaction on the locked source fixture.
+# Test-only hook: simulate an independent PostgreSQL writer committing to the
+# source fixture AFTER recoverability verification and BEFORE reset table locks.
+if [ "$INJECT_POST_VERIFY_WRITE" -eq 1 ]; then
+  launch_pg_exec "$CID" "
+    SELECT * FROM public.record_dig_raw('sub-intervening-writer', 'synthetic-dev-uid-001', 15, NULL);
+  "
+fi
+
+# 4. Execute atomic reset transaction on a SINGLE psql connection with FINAL
+#    canonical digest verification INSIDE the ACCESS EXCLUSIVE locked transaction
+#    before any destructive statement runs.
+DIGEST_EXPR="$(launch_canonical_digest_sql)"
+
+LOCKED_DRIFT_GUARD="
+  DO \$\$
+  DECLARE
+    v_locked_digest TEXT;
+  BEGIN
+    SELECT ${DIGEST_EXPR} INTO v_locked_digest;
+    IF v_locked_digest <> '${MANIFEST_DIGEST}' THEN
+      RAISE EXCEPTION 'TRANSACTIONAL_DRIFT_DETECTED: source fixture changed before locked reset transaction (expected %, got %)',
+        '${MANIFEST_DIGEST}', v_locked_digest;
+    END IF;
+  END \$\$;
+"
+
 FAILURE_SQL=""
 if [ "$INJECT_FAILURE" -eq 1 ]; then
   FAILURE_SQL="DO \$\$ BEGIN RAISE EXCEPTION 'INJECTED_RESET_FAILURE_FOR_TEST'; END \$\$;"
@@ -219,6 +252,7 @@ case "$POLICY" in
     RESET_SQL="
       BEGIN;
       LOCK TABLE public.world_state, public.players, public.contributions, public.dig_zero_receipts IN ACCESS EXCLUSIVE MODE;
+      ${LOCKED_DRIFT_GUARD}
       TRUNCATE TABLE public.contributions, public.dig_zero_receipts;
       UPDATE public.players
       SET
@@ -241,6 +275,7 @@ case "$POLICY" in
     RESET_SQL="
       BEGIN;
       LOCK TABLE public.world_state, public.players, public.contributions, public.dig_zero_receipts IN ACCESS EXCLUSIVE MODE;
+      ${LOCKED_DRIFT_GUARD}
       TRUNCATE TABLE public.contributions, public.dig_zero_receipts, public.players;
       UPDATE public.world_state
       SET

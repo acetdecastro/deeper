@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Comprehensive automated regression suite for DEEPER Phase 6A.0 / 6A.0.1 local
-# launch rehearsal and safety tooling.
+# Comprehensive automated regression suite for DEEPER Phase 6A.0 / 6A.0.1 / 6A.0.2
+# local launch rehearsal and safety tooling.
 # Runs strictly against isolated, disposable local PostgreSQL containers
 # (--network none) and local mocks. Zero production access or remote calls.
 
@@ -14,9 +14,6 @@ PASS_COUNT=0
 FAIL_COUNT=0
 RUN_ID="test-run-$(launch_generate_uuid)"
 TMP_ROOT="$(launch_make_temp_dir deeper-launch-test)"
-LOCK_ROOT="${TMP_ROOT}/locks"
-export LAUNCH_LOCK_ROOT="$LOCK_ROOT"
-mkdir -p "$LOCK_ROOT"
 
 # Track ONLY successfully created containers as "<name> <immutable_container_id>"
 TRACKED_FILE="${TMP_ROOT}/owned-containers.list"
@@ -90,7 +87,7 @@ create_owned_fixture() {
   printf '%s' "$cname"
 }
 
-printf '=== DEEPER Phase 6A.0.1 Launch Tooling Regression Suite ===\n'
+printf '=== DEEPER Phase 6A.0.2 Launch Tooling Regression Suite ===\n'
 
 # --- Part A: Preflight & Production/Cloud Environment Rejection ---
 expect_success "01. Preflight passes on clean local environment" \
@@ -147,7 +144,6 @@ expect_failure_with "11. Rejects remote HTTPS Docker endpoint before calling doc
   "REMOTE_DOCKER_ENDPOINT" \
   env LAUNCH_DOCKER_BIN="$MOCK_DOCKER" DOCKER_HOST="https://remote.example:2376" "${SCRIPT_DIR}/preflight.sh"
 
-# Remote Docker context via local DOCKER_CONFIG metadata (zero daemon contact)
 MOCK_DOCKER_CFG="${TMP_ROOT}/docker-cfg-remote"
 mkdir -p "${MOCK_DOCKER_CFG}/contexts/meta/deadbeef"
 cat > "${MOCK_DOCKER_CFG}/config.json" <<'EOF'
@@ -207,7 +203,7 @@ expect_failure_with "21. Destroy rejects container replacement / mismatched immu
   "OWNERSHIP_ID_MISMATCH" \
   "${SCRIPT_DIR}/fixture.sh" destroy --container "$FIX_A" --expected-id "0000000000000000000000000000000000000000000000000000000000000000" --expected-run-id "$RUN_ID"
 
-# --- Part D: Seeding, Dry-Run, Backup, Atomic Staging & Provenance ---
+# --- Part D: Seeding, Dry-Run, Truly Atomic Backup Publication ---
 expect_success "22. Seed disposable fixture via real record_dig_raw RPC" \
   "${SCRIPT_DIR}/fixture.sh" seed --container "$FIX_A"
 
@@ -230,33 +226,48 @@ expect_failure_with "26. Backup rejects output directory inside repository" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "${REPO_ROOT}/tmp-should-fail"
 
 BACKUP_GOOD="${TMP_ROOT}/backup-good"
-expect_success "27. Backup succeeds with manifest v2, provenance, SHA-256, and row-level digest" \
+expect_success "27. Atomic backup publishes immutable snapshot and current symlink" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD"
 
-ORIG_BACKUP_SHA="$(launch_sha256_file "${BACKUP_GOOD}/backup.sql")"
-expect_failure_with "28. Failed backup attempt aborts cleanly without overwriting existing valid backup" \
-  "INJECTED_BACKUP_FAILURE" \
-  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD" --inject-failure-for-test
+BACKUP_GOOD_RESOLVED="$(launch_resolve_backup_dir "$BACKUP_GOOD")"
+ORIG_BACKUP_SHA="$(launch_sha256_file "${BACKUP_GOOD_RESOLVED}/backup.sql")"
 
-if [ "$(launch_sha256_file "${BACKUP_GOOD}/backup.sql")" = "$ORIG_BACKUP_SHA" ]; then
-  pass "29. Existing valid backup remained intact after failed backup attempt"
+expect_failure_with "28. Backup failure during staging preserves previously published backup" \
+  "INJECTED_BACKUP_FAILURE" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD" --inject-failure-stage
+
+expect_failure_with "29. Backup failure before snapshot promotion preserves previously published backup" \
+  "INJECTED_BACKUP_FAILURE" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD" --inject-failure-before-snapshot-mv
+
+expect_failure_with "30. Backup failure right before atomic current swap preserves previously published backup" \
+  "INJECTED_BACKUP_FAILURE" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD" --inject-failure-before-publish
+
+AFTER_FAILS_RESOLVED="$(launch_resolve_backup_dir "$BACKUP_GOOD")"
+LEFTOVER_STAGING="$(find "$BACKUP_GOOD" -maxdepth 1 \( -name '.staging.*' -o -name '.current.next.*' \) | wc -l | tr -d '[:space:]')"
+SNAPSHOT_COUNT="$(find "${BACKUP_GOOD}/snapshots" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d '[:space:]')"
+if [ "$AFTER_FAILS_RESOLVED" = "$BACKUP_GOOD_RESOLVED" ] \
+  && [ "$(launch_sha256_file "${AFTER_FAILS_RESOLVED}/backup.sql")" = "$ORIG_BACKUP_SHA" ] \
+  && [ "$LEFTOVER_STAGING" = "0" ] \
+  && [ "$SNAPSHOT_COUNT" = "1" ]; then
+  pass "31. Original backup pointer, checksum, and clean staging verified after all 3 publication failures"
 else
-  fail "29. Existing valid backup was modified by failed backup attempt"
+  fail "31. Publication failure left inconsistent state (resolved=${AFTER_FAILS_RESOLVED}, staging=${LEFTOVER_STAGING}, snapshots=${SNAPSHOT_COUNT})"
 fi
 
 # --- Part E: Backup Provenance & Recoverability Rejection Tests ---
 BACKUP_MISSING="${TMP_ROOT}/backup-missing"
 mkdir -p "$BACKUP_MISSING"
-expect_failure_with "30. Reset rejects missing backup file" \
+expect_failure_with "32. Reset rejects missing backup file" \
   "MISSING_BACKUP" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_MISSING"
 
-# Exact reproduction of P1 defect: synthetic SELECT 1; + matching checksum, no manifest.json
 BACKUP_SELECT1="${TMP_ROOT}/backup-select1"
 mkdir -p "$BACKUP_SELECT1"
 printf 'SELECT 1;\n' > "${BACKUP_SELECT1}/backup.sql"
 printf '%s  backup.sql\n' "$(launch_sha256_file "${BACKUP_SELECT1}/backup.sql")" > "${BACKUP_SELECT1}/backup.sql.sha256"
-expect_failure_with "31. Reset rejects synthetic SELECT 1; + matching sha256 without manifest.json" \
+expect_failure_with "33. Reset rejects synthetic SELECT 1; + matching sha256 without manifest.json" \
   "MISSING_MANIFEST" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_SELECT1"
 
@@ -264,111 +275,136 @@ BACKUP_EMPTY="${TMP_ROOT}/backup-empty"
 mkdir -p "$BACKUP_EMPTY"
 : > "${BACKUP_EMPTY}/backup.sql"
 printf 'deadbeef  backup.sql\n' > "${BACKUP_EMPTY}/backup.sql.sha256"
-cp "${BACKUP_GOOD}/manifest.json" "${BACKUP_EMPTY}/manifest.json"
-expect_failure_with "32. Reset rejects empty/corrupt backup file" \
+cp "${BACKUP_GOOD_RESOLVED}/manifest.json" "${BACKUP_EMPTY}/manifest.json"
+expect_failure_with "34. Reset rejects empty/corrupt backup file" \
   "CORRUPT_BACKUP" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_EMPTY"
 
 BACKUP_BAD_SHA="${TMP_ROOT}/backup-bad-sha"
-cp -R "$BACKUP_GOOD" "$BACKUP_BAD_SHA"
+mkdir -p "$BACKUP_BAD_SHA"
+cp "${BACKUP_GOOD_RESOLVED}/backup.sql" "${BACKUP_GOOD_RESOLVED}/manifest.json" "$BACKUP_BAD_SHA/"
 printf '0000000000000000000000000000000000000000000000000000000000000000  backup.sql\n' > "${BACKUP_BAD_SHA}/backup.sql.sha256"
-expect_failure_with "33. Reset rejects mismatched backup checksum" \
+expect_failure_with "35. Reset rejects mismatched backup checksum" \
   "CHECKSUM_MISMATCH" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_BAD_SHA"
 
 BACKUP_BAD_JSON="${TMP_ROOT}/backup-bad-json"
-cp -R "$BACKUP_GOOD" "$BACKUP_BAD_JSON"
+mkdir -p "$BACKUP_BAD_JSON"
+cp "${BACKUP_GOOD_RESOLVED}/backup.sql" "${BACKUP_GOOD_RESOLVED}/backup.sql.sha256" "$BACKUP_BAD_JSON/"
 printf '{broken json\n' > "${BACKUP_BAD_JSON}/manifest.json"
-expect_failure_with "34. Reset rejects malformed JSON manifest" \
+expect_failure_with "36. Reset rejects malformed JSON manifest" \
   "INVALID_MANIFEST" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_BAD_JSON"
 
 BACKUP_BAD_SIZE="${TMP_ROOT}/backup-bad-size"
-cp -R "$BACKUP_GOOD" "$BACKUP_BAD_SIZE"
+mkdir -p "$BACKUP_BAD_SIZE"
+cp "${BACKUP_GOOD_RESOLVED}/backup.sql" "${BACKUP_GOOD_RESOLVED}/backup.sql.sha256" "${BACKUP_GOOD_RESOLVED}/manifest.json" "$BACKUP_BAD_SIZE/"
 node -e "
   const fs = require('fs');
   const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
   m.backup_bytes = m.backup_bytes + 1;
   fs.writeFileSync(process.argv[1], JSON.stringify(m, null, 2) + '\n');
 " "${BACKUP_BAD_SIZE}/manifest.json"
-expect_failure_with "35. Reset rejects manifest byte-size mismatch" \
+expect_failure_with "37. Reset rejects manifest byte-size mismatch" \
   "BACKUP_SIZE_MISMATCH" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_BAD_SIZE"
 
 BACKUP_BAD_SCHEMA="${TMP_ROOT}/backup-bad-schema"
-cp -R "$BACKUP_GOOD" "$BACKUP_BAD_SCHEMA"
+mkdir -p "$BACKUP_BAD_SCHEMA"
+cp "${BACKUP_GOOD_RESOLVED}/backup.sql" "${BACKUP_GOOD_RESOLVED}/backup.sql.sha256" "${BACKUP_GOOD_RESOLVED}/manifest.json" "$BACKUP_BAD_SCHEMA/"
 node -e "
   const fs = require('fs');
   const m = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
   m.schema_fingerprint = 'a'.repeat(64);
   fs.writeFileSync(process.argv[1], JSON.stringify(m, null, 2) + '\n');
 " "${BACKUP_BAD_SCHEMA}/manifest.json"
-expect_failure_with "36. Reset rejects incompatible schema fingerprint in manifest" \
+expect_failure_with "38. Reset rejects incompatible schema fingerprint in manifest" \
   "SCHEMA_MISMATCH" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_BAD_SCHEMA"
 
-# --- Part F: Shared Per-Fixture Concurrency Locking ---
+# --- Part F: Cross-Process Canonical Per-Fixture Locking (Ignores LAUNCH_LOCK_ROOT / TMPDIR / CWD) ---
 HELD_LOCK_DIR="$(launch_fixture_lock_dir "$FIX_A_CID")"
 mkdir -p "$HELD_LOCK_DIR"
 printf 'foreign-owner-token\n' > "${HELD_LOCK_DIR}/owner_token"
 printf '99999\n' > "${HELD_LOCK_DIR}/pid"
 printf 'active-rehearsal\n' > "${HELD_LOCK_DIR}/op"
 
-expect_failure_with "37. Concurrent reset blocked by canonical per-fixture lock" \
-  "CONCURRENT_EXECUTION_BLOCKED" \
-  "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_GOOD"
+ALT_TMP="${TMP_ROOT}/alt-tmpdir"
+ALT_LOCK_ROOT="${TMP_ROOT}/alt-lock-root"
+ALT_CWD="${TMP_ROOT}/alt-cwd"
+mkdir -p "$ALT_TMP" "$ALT_LOCK_ROOT" "$ALT_CWD"
 
-expect_failure_with "38. Concurrent backup blocked while fixture lock is held" \
+expect_failure_with "39. Concurrent reset blocked even with different LAUNCH_LOCK_ROOT, TMPDIR, and cwd" \
   "CONCURRENT_EXECUTION_BLOCKED" \
-  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "${TMP_ROOT}/backup-blocked"
+  bash -c "cd '${ALT_CWD}' && env LAUNCH_LOCK_ROOT='${ALT_LOCK_ROOT}' TMPDIR='${ALT_TMP}' '${SCRIPT_DIR}/rehearse-reset.sh' --container '${FIX_A}' --policy option-b --execute --backup-dir '${BACKUP_GOOD}'"
 
-expect_failure_with "39. Concurrent seed blocked while fixture lock is held" \
+expect_failure_with "40. Concurrent backup blocked even with different LAUNCH_LOCK_ROOT, TMPDIR, and out-dir" \
   "CONCURRENT_EXECUTION_BLOCKED" \
-  "${SCRIPT_DIR}/fixture.sh" seed --container "$FIX_A"
+  bash -c "cd '${ALT_CWD}' && env LAUNCH_LOCK_ROOT='${ALT_LOCK_ROOT}' TMPDIR='${ALT_TMP}' '${SCRIPT_DIR}/backup.sh' --container '${FIX_A}' --out-dir '${TMP_ROOT}/backup-blocked-alt'"
 
-expect_failure_with "40. Concurrent restore blocked while fixture lock is held" \
+expect_failure_with "41. Concurrent seed blocked even with different LAUNCH_LOCK_ROOT and TMPDIR" \
   "CONCURRENT_EXECUTION_BLOCKED" \
-  "${SCRIPT_DIR}/restore.sh" --container "$FIX_A" --backup-dir "$BACKUP_GOOD"
+  bash -c "cd '${ALT_CWD}' && env LAUNCH_LOCK_ROOT='${ALT_LOCK_ROOT}' TMPDIR='${ALT_TMP}' '${SCRIPT_DIR}/fixture.sh' seed --container '${FIX_A}'"
 
-expect_failure_with "41. Concurrent destroy blocked while active rehearsal lock is held" \
+expect_failure_with "42. Concurrent restore blocked even with different LAUNCH_LOCK_ROOT and TMPDIR" \
   "CONCURRENT_EXECUTION_BLOCKED" \
-  "${SCRIPT_DIR}/fixture.sh" destroy --container "$FIX_A" --expected-id "$FIX_A_CID" --expected-run-id "$RUN_ID"
+  bash -c "cd '${ALT_CWD}' && env LAUNCH_LOCK_ROOT='${ALT_LOCK_ROOT}' TMPDIR='${ALT_TMP}' '${SCRIPT_DIR}/restore.sh' --container '${FIX_A}' --backup-dir '${BACKUP_GOOD}'"
+
+expect_failure_with "43. Concurrent destroy blocked even with different LAUNCH_LOCK_ROOT and TMPDIR" \
+  "CONCURRENT_EXECUTION_BLOCKED" \
+  bash -c "cd '${ALT_CWD}' && env LAUNCH_LOCK_ROOT='${ALT_LOCK_ROOT}' TMPDIR='${ALT_TMP}' '${SCRIPT_DIR}/fixture.sh' destroy --container '${FIX_A}' --expected-id '${FIX_A_CID}' --expected-run-id '${RUN_ID}'"
 
 if [ -f "${HELD_LOCK_DIR}/owner_token" ] && [ "$(cat "${HELD_LOCK_DIR}/owner_token")" = "foreign-owner-token" ]; then
-  pass "42. Failed concurrent operations preserved the foreign lock owner untouched"
+  pass "44. Failed concurrent cross-process operations preserved the foreign lock owner untouched"
 else
-  fail "42. Failed concurrent operation tampered with foreign lock"
+  fail "44. Failed concurrent operation tampered with foreign lock"
 fi
 rm -rf "$HELD_LOCK_DIR"
 
-# --- Part G: Post-Backup Drift Detection & Atomic Rollback ---
+# --- Part G: Early Drift, Final Locked Transactional Drift & Atomic Rollback ---
 launch_pg_exec "$FIX_A" "SELECT * FROM public.record_dig_raw('sub-post-backup-drift', 'synthetic-dev-uid-001', 10, NULL);"
-expect_failure_with "43. Reset rejects stale backup after source fixture mutated post-backup" \
+expect_failure_with "45. Early drift check rejects stale backup after source fixture mutated post-backup" \
   "BACKUP_STALE_DRIFT" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_GOOD"
 
-# Capture fresh backup matching the mutated source (310m) before continuing
 BACKUP_FRESH="${TMP_ROOT}/backup-fresh"
-expect_success "44. Fresh backup succeeds after source fixture update (310m)" \
+expect_success "46. Fresh atomic backup succeeds after source fixture update (310m)" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_FRESH"
 
-expect_failure_with "45. Injected mid-transaction failure aborts reset" \
+# Intervening writer commits AFTER distinct-fixture restore verification and BEFORE reset table locks
+expect_failure_with "47. Final locked in-transaction drift guard rejects intervening write after restore verification" \
+  "TRANSACTIONAL_DRIFT_DETECTED" \
+  "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_FRESH" --inject-post-verify-write-for-test
+
+DEPTH_AFTER_INTERVENING="$(launch_pg_query "$FIX_A" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
+INTERVENING_EXISTS="$(launch_pg_query "$FIX_A" "SELECT COUNT(*) FROM public.contributions WHERE submission_id = 'sub-intervening-writer';")"
+if [ "$DEPTH_AFTER_INTERVENING" = "325" ] && [ "$INTERVENING_EXISTS" = "1" ]; then
+  pass "48. Intervening committed write remained intact (depth=325m, sub-intervening-writer preserved)"
+else
+  fail "48. Intervening write was lost or corrupted (depth=${DEPTH_AFTER_INTERVENING}, exists=${INTERVENING_EXISTS})"
+fi
+
+# Refresh backup to include the intervening write (325m)
+expect_success "49. Atomic replacement backup publishes new generation over existing backup dir (325m)" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_FRESH"
+
+expect_failure_with "50. Injected mid-transaction failure aborts reset" \
   "RESET_TRANSACTION_ABORTED" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_FRESH" --inject-failure-for-test
 
 DEPTH_AFTER_ABORT="$(launch_pg_query "$FIX_A" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
 CONTRIB_AFTER_ABORT="$(launch_pg_query "$FIX_A" "SELECT COUNT(*) FROM public.contributions;")"
-if [ "$DEPTH_AFTER_ABORT" = "310" ] && [ "$CONTRIB_AFTER_ABORT" = "5" ]; then
-  pass "46. Failed reset rolled back atomically (depth=310m, contributions=5 preserved)"
+if [ "$DEPTH_AFTER_ABORT" = "325" ] && [ "$CONTRIB_AFTER_ABORT" = "6" ]; then
+  pass "51. Failed reset rolled back atomically (depth=325m, contributions=6 preserved)"
 else
-  fail "46. Failed reset left partial state (depth=${DEPTH_AFTER_ABORT}, contrib=${CONTRIB_AFTER_ABORT})"
+  fail "51. Failed reset left partial state (depth=${DEPTH_AFTER_ABORT}, contrib=${CONTRIB_AFTER_ABORT})"
 fi
 
 # --- Part H: Full Provenance + Isolated Restore Verification + Option B Reset ---
-expect_success "47. Option B reset rehearsal succeeds (including distinct-fixture restore verification)" \
+expect_success "52. Option B reset rehearsal succeeds (including distinct-fixture restore + locked drift guard)" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_FRESH"
 
-expect_failure_with "48. Duplicate execution on already-reset fixture is rejected" \
+expect_failure_with "53. Duplicate execution on already-reset fixture is rejected" \
   "ALREADY_RESET" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_FRESH"
 
@@ -376,19 +412,20 @@ REPLAY_RESULT="$(launch_pg_query "$FIX_A" \
   "SELECT already_applied::text || '|' || accepted_delta_meters::text || '|' || total_depth_meters::text
    FROM public.record_dig_raw('sub-seed-001', 'synthetic-dev-uid-001', 42, NULL);")"
 if [ "$REPLAY_RESULT" = "false|42|42" ]; then
-  pass "49. Stale-client replay proof confirmed: pre-reset submissionId re-accepted after DB-only reset"
+  pass "54. Stale-client replay proof confirmed: pre-reset submissionId re-accepted after DB-only reset"
 else
-  fail "49. Unexpected stale-client replay result: '${REPLAY_RESULT}'"
+  fail "54. Unexpected stale-client replay result: '${REPLAY_RESULT}'"
 fi
 
-# --- Part I: Restore Verification, Cross-Fixture Provenance Rejection & Option C ---
+# --- Part I: Restore Verification (Proving Original Backup Recoverability After Failures) & Option C ---
 FIX_RESTORE="$(create_owned_fixture "restore")"
-expect_failure_with "50. Restore rejects mismatched checksum before mutating target" \
+expect_failure_with "55. Restore rejects mismatched checksum before mutating target" \
   "CHECKSUM_MISMATCH" \
   "${SCRIPT_DIR}/restore.sh" --container "$FIX_RESTORE" --backup-dir "$BACKUP_BAD_SHA"
 
 BACKUP_CORRUPT_SQL="${TMP_ROOT}/backup-corrupt-sql"
-cp -R "$BACKUP_GOOD" "$BACKUP_CORRUPT_SQL"
+mkdir -p "$BACKUP_CORRUPT_SQL"
+cp "${BACKUP_GOOD_RESOLVED}/manifest.json" "$BACKUP_CORRUPT_SQL/"
 printf 'THIS IS NOT VALID SQL;\n' > "${BACKUP_CORRUPT_SQL}/backup.sql"
 CORRUPT_SHA="$(launch_sha256_file "${BACKUP_CORRUPT_SQL}/backup.sql")"
 CORRUPT_BYTES="$(launch_file_bytes "${BACKUP_CORRUPT_SQL}/backup.sql")"
@@ -401,25 +438,23 @@ node -e "
   fs.writeFileSync(process.argv[1], JSON.stringify(m, null, 2) + '\n');
 " "${BACKUP_CORRUPT_SQL}/manifest.json" "$CORRUPT_SHA" "$CORRUPT_BYTES"
 
-expect_failure_with "51. Restore fails cleanly on corrupt SQL payload" \
+expect_failure_with "56. Restore fails cleanly on corrupt SQL payload" \
   "RESTORE_SQL_FAILED" \
   "${SCRIPT_DIR}/restore.sh" --container "$FIX_RESTORE" --backup-dir "$BACKUP_CORRUPT_SQL"
 
 FIX_RESTORE_CLEAN="$(create_owned_fixture "restore-clean")"
-expect_success "52. Restore succeeds with exact row-level data digest parity against pre-reset manifest" \
+expect_success "57. Restore recovers original backup with exact row-level digest parity after all publication failures" \
   "${SCRIPT_DIR}/restore.sh" --container "$FIX_RESTORE_CLEAN" --backup-dir "$BACKUP_GOOD"
 
-# Cross-fixture provenance test: BACKUP_GOOD originated from FIX_A, not FIX_RESTORE_CLEAN
-expect_failure_with "53. Reset rejects backup originating from a different fixture container" \
+expect_failure_with "58. Reset rejects backup originating from a different fixture container" \
   "BACKUP_PROVENANCE_MISMATCH" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_RESTORE_CLEAN" --policy option-c --execute --backup-dir "$BACKUP_GOOD"
 
-# Take a valid provenance-matched backup of FIX_RESTORE_CLEAN, then run Option C reset
 BACKUP_OPT_C="${TMP_ROOT}/backup-opt-c"
-expect_success "54. Provenance-matched backup succeeds on restored fixture" \
+expect_success "59. Provenance-matched atomic backup succeeds on restored fixture" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_RESTORE_CLEAN" --out-dir "$BACKUP_OPT_C"
 
-expect_success "55. Option C reset rehearsal succeeds and clears players, contributions, receipts, depth" \
+expect_success "60. Option C reset rehearsal succeeds and clears players, contributions, receipts, depth" \
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_RESTORE_CLEAN" --policy option-c --execute --backup-dir "$BACKUP_OPT_C"
 
 # --- Part J: Broken Relationships & Unexpected Schema ---
@@ -429,12 +464,12 @@ launch_pg_exec "$FIX_BROKEN" "
   INSERT INTO public.contributions (submission_id, player_uid, delta_meters, requested_raw_power, accepted_raw_power)
   VALUES ('sub-orphan-001', 'orphan-uid-without-player', 5, 5, 5);
 "
-expect_failure_with "56. Rejects broken contributions -> players relationship" \
+expect_failure_with "61. Rejects broken contributions -> players relationship" \
   "INTEGRITY_MISMATCH\|BROKEN_RELATIONSHIP" \
   "${SCRIPT_DIR}/plan-reset.sh" --container "$FIX_BROKEN" --policy option-b
 
 launch_pg_exec "$FIX_BROKEN" "DROP TABLE public.dig_zero_receipts;"
-expect_failure_with "57. Rejects unexpected schema with missing required table" \
+expect_failure_with "62. Rejects unexpected schema with missing required table" \
   "UNEXPECTED_SCHEMA" \
   "${SCRIPT_DIR}/plan-reset.sh" --container "$FIX_BROKEN" --policy option-b
 

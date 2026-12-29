@@ -42,6 +42,7 @@ CID="$(launch_get_container_id "$CONTAINER_NAME")"
 launch_acquire_fixture_lock "$CID" "restore"
 trap 'rc=$?; launch_release_fixture_lock; exit "$rc"' EXIT
 
+BACKUP_DIR="$(launch_resolve_backup_dir "$BACKUP_DIR")"
 BACKUP_FILE="${BACKUP_DIR}/backup.sql"
 CHECKSUM_FILE="${BACKUP_DIR}/backup.sql.sha256"
 MANIFEST_FILE="${BACKUP_DIR}/manifest.json"

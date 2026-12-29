@@ -13,7 +13,7 @@ LAUNCH_FIXTURE_PREFIX="deeper-launch-fixture-"
 LAUNCH_FIXTURE_LABEL="deeper.launch.disposable=true"
 LAUNCH_FIXTURE_MARKER_TABLE="public._deeper_disposable_launch_fixture"
 LAUNCH_FIXTURE_MARKER_TOKEN="DEEPER_DISPOSABLE_LAUNCH_FIXTURE_V1"
-LAUNCH_LOCK_ROOT="${LAUNCH_LOCK_ROOT:-${TMPDIR:-/tmp}/deeper-launch-locks}"
+LAUNCH_CANONICAL_LOCK_ROOT="$(cd /tmp && pwd -P)/deeper-launch-canonical-locks"
 LAUNCH_VERIFIED_DOCKER_HOST=""
 
 launch_log() {
@@ -382,46 +382,95 @@ launch_assert_disposable_fixture() {
   fi
 }
 
-# Compute deterministic row-level digest over all DEEPER tables inside a single
-# repeatable-read read-only transaction to prove meaningful data parity.
-launch_compute_data_digest() {
-  local container="$1"
-  launch_pg_query "$container" "
-    BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
-    SELECT 'W|' || id || '|' || total_depth_meters::text
-      FROM public.world_state
-      ORDER BY id;
-    SELECT 'P|' || player_uid || '|' || public_player_id::text || '|' || display_name || '|' ||
+# Canonical PostgreSQL SQL expression computing a deterministic SHA-256 hex
+# digest over all DEEPER tables (world_state, players, contributions,
+# dig_zero_receipts). Built-in core sha256(bytea) requires no extensions and
+# produces the exact same digest in backup, restore, early drift check, and
+# inside the final ACCESS EXCLUSIVE locked reset transaction.
+launch_canonical_digest_sql() {
+  cat <<'EOF'
+encode(
+  sha256(
+    convert_to(
+      COALESCE(
+        (SELECT string_agg(
+           'W|' || id || '|' || total_depth_meters::text,
+           E'\n' ORDER BY id
+         ) FROM public.world_state),
+        ''
+      ) || E'\n--P--\n' ||
+      COALESCE(
+        (SELECT string_agg(
+           'P|' || player_uid || '|' || public_player_id::text || '|' || display_name || '|' ||
            COALESCE(country_code, '') || '|' || total_meters::text || '|' ||
            lifetime_raw_power::text || '|' || round(manual_credit::numeric, 6)::text || '|' ||
-           round(drone_credit::numeric, 6)::text || '|' || COALESCE(credit_at::text, '')
-      FROM public.players
-      ORDER BY player_uid;
-    SELECT 'C|' || submission_id || '|' || player_uid || '|' || delta_meters::text || '|' ||
+           round(drone_credit::numeric, 6)::text || '|' || COALESCE(credit_at::text, ''),
+           E'\n' ORDER BY player_uid
+         ) FROM public.players),
+        ''
+      ) || E'\n--C--\n' ||
+      COALESCE(
+        (SELECT string_agg(
+           'C|' || submission_id || '|' || player_uid || '|' || delta_meters::text || '|' ||
            COALESCE(requested_delta_meters::text, '') || '|' ||
            COALESCE(requested_raw_power::text, '') || '|' ||
            COALESCE(accepted_raw_power::text, '') || '|' ||
-           rejected_raw_power::text || '|' || event_id::text
-      FROM public.contributions
-      ORDER BY submission_id;
-    SELECT 'Z|' || submission_id || '|' || player_uid || '|' ||
-           requested_raw_power::text || '|' || rejected_raw_power::text
-      FROM public.dig_zero_receipts
-      ORDER BY submission_id;
-    COMMIT;
-  " | launch_sha256_stdin
+           rejected_raw_power::text || '|' || event_id::text,
+           E'\n' ORDER BY submission_id
+         ) FROM public.contributions),
+        ''
+      ) || E'\n--Z--\n' ||
+      COALESCE(
+        (SELECT string_agg(
+           'Z|' || submission_id || '|' || player_uid || '|' ||
+           requested_raw_power::text || '|' || rejected_raw_power::text,
+           E'\n' ORDER BY submission_id
+         ) FROM public.dig_zero_receipts),
+        ''
+      ),
+      'UTF8'
+    )
+  ),
+  'hex'
+)
+EOF
 }
 
-# Shared canonical per-fixture lock keyed strictly by immutable container ID.
-# Prevents alternate-path lock bypass, avoids nested deadlocks via owner tokens,
-# and releases ONLY locks owned by the current operation.
+# Compute deterministic row-level SHA-256 digest over all DEEPER tables inside
+# a single repeatable-read read-only transaction.
+launch_compute_data_digest() {
+  local container="$1"
+  local expr
+  expr="$(launch_canonical_digest_sql)"
+  launch_pg_query "$container" "
+    BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+    SELECT ${expr};
+    COMMIT;
+  "
+}
+
+# Resolve a backup directory to a single immutable backup generation directory.
+# If <dir>/current exists (published atomically by backup.sh), resolve it to its
+# physical immutable snapshot directory so readers never observe mixed generations.
+launch_resolve_backup_dir() {
+  local raw_dir="$1"
+  if [ -L "${raw_dir}/current" ] || [ -d "${raw_dir}/current" ]; then
+    (cd -P "${raw_dir}/current" 2>/dev/null && pwd -P) || launch_die "CORRUPT_BACKUP_POINTER: unable to resolve '${raw_dir}/current'."
+    return 0
+  fi
+  printf '%s' "$raw_dir"
+}
+
+# Shared canonical per-fixture lock keyed strictly by immutable container ID
+# under a fixed system-wide canonical root. Ignores LAUNCH_LOCK_ROOT and TMPDIR
+# so independent processes always contend on the exact same lock.
 LAUNCH_OWNED_LOCK_DIR=""
 LAUNCH_OWNED_LOCK_TOKEN=""
 
 launch_fixture_lock_dir() {
   local cid="$1"
-  mkdir -p "$LAUNCH_LOCK_ROOT"
-  printf '%s/%s.lock' "$LAUNCH_LOCK_ROOT" "$cid"
+  mkdir -p "$LAUNCH_CANONICAL_LOCK_ROOT"
+  printf '%s/%s.lock' "$LAUNCH_CANONICAL_LOCK_ROOT" "$cid"
 }
 
 launch_acquire_fixture_lock() {
