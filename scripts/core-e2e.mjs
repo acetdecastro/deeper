@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+
+const coreManifest = JSON.parse(readFileSync('src/rendering/core.json', 'utf8'));
+const clipsMeta = JSON.parse(readFileSync('src/rendering/clips.json', 'utf8'));
+const minerClip = clipsMeta.clips.find((c) => c.id === 'miner.idle.32');
 
 const args = process.argv.slice(2);
 const reviewDirIdx = args.indexOf('--review-dir');
@@ -264,6 +268,40 @@ function rectsOverlap(a, b) {
   return a.x < b.r && a.r > b.x && a.y < b.b && a.b > b.y;
 }
 
+function minBoxGap(a, b) {
+  const dx = Math.max(0, a.x - b.r, b.x - a.r);
+  const dy = Math.max(0, a.y - b.b, b.y - a.b);
+  return Math.round(Math.hypot(dx, dy));
+}
+
+function projectCompanionBox(viewKey, index, canvasRect) {
+  const view = coreManifest.views[viewKey];
+  assert.ok(view, `Missing registered Core view ${viewKey}`);
+  const [nw, nh] = view.native;
+  const cx = Math.floor(nw / 2);
+  const cy = Math.floor(nh / 2);
+  const flip = index === 0;
+  const w = minerClip.frameWidth;
+  const h = minerClip.frameHeight;
+  const pivotX = flip ? w - minerClip.pivot.x : minerClip.pivot.x;
+  const pivotY = minerClip.pivot.y;
+  const [anchorX, feetY] = view.minerFeet[index];
+  const worldLeft = anchorX - pivotX;
+  const worldTop = feetY - pivotY;
+  const sx = canvasRect.width / (view.displayWidth - 2 * view.cropLeft);
+  const sy = canvasRect.height / (view.displayHeight - 2 * view.cropTop);
+  const pxX = (wx) =>
+    canvasRect.x + (((cx + wx) * view.displayWidth) / nw - view.cropLeft) * sx;
+  const pxY = (wy) =>
+    canvasRect.y + (((cy + wy) * view.displayHeight) / nh - view.cropTop) * sy;
+  return {
+    x: Math.round(pxX(worldLeft)),
+    y: Math.round(pxY(worldTop)),
+    r: Math.round(pxX(worldLeft + w)),
+    b: Math.round(pxY(worldTop + h)),
+  };
+}
+
 async function recordClipToMp4(page, outMp4, fps, durationSec, holdDig = false) {
   const framesDir = outMp4 + '.frames';
   rmSync(framesDir, { recursive: true, force: true });
@@ -407,13 +445,35 @@ async function run() {
       assert.ok(buf && buf.some((v, idx) => idx % 4 !== 3 && v > 20), `${vp.name} canvas appears blank`);
 
       if (vp.w === 844 && vp.h === 390) {
-        const layerRect = await page.evaluate(() => {
-          const el = document.querySelector('.hud .layer');
-          const r = el.getBoundingClientRect();
-          return { x: r.x, y: r.y, r: r.right, b: r.bottom };
+        const domRects = await page.evaluate(() => {
+          const q = (sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { x: r.x, y: r.y, r: r.right, b: r.bottom, width: r.width, height: r.height };
+          };
+          return {
+            canvas: q('canvas'),
+            layer: q('.hud .layer'),
+            strong: q('.hud strong'),
+            gauge: q('.hud .gauge'),
+            nav: q('nav'),
+            sync: q('.controls .sync'),
+          };
         });
-        assert.equal(rectsOverlap(layerRect, { x: 250, y: 136, r: 306, b: 184 }), false, `${vp.name} overlaps Mole`);
-        assert.equal(rectsOverlap(layerRect, { x: 538, y: 136, r: 594, b: 184 }), false, `${vp.name} overlaps Bit`);
+        assert.ok(domRects.canvas && domRects.layer, `Missing canvas or .hud .layer at ${vp.name}`);
+        const moleBox = projectCompanionBox('844x390', 0, domRects.canvas);
+        const bitBox = projectCompanionBox('844x390', 1, domRects.canvas);
+        for (const [hudName, rect] of Object.entries(domRects)) {
+          if (hudName === 'canvas' || !rect) continue;
+          assert.equal(rectsOverlap(rect, moleBox), false, `${hudName} overlapped Mole at ${vp.name}`);
+          assert.equal(rectsOverlap(rect, bitBox), false, `${hudName} overlapped Bit at ${vp.name}`);
+        }
+        const minClear = Math.min(
+          minBoxGap(domRects.layer, moleBox),
+          minBoxGap(domRects.layer, bitBox),
+        );
+        passed.push(`Dynamic clearance ${vp.name}: .hud .layer minGap=${minClear}px (Mole=${JSON.stringify(moleBox)}, Bit=${JSON.stringify(bitBox)})`);
       }
       if (shotsDir && saveShots.has(vp.name)) {
         await page.screenshot({ path: path.join(shotsDir, `core-${vp.name}.png`) });
@@ -595,7 +655,7 @@ async function run() {
         });
       }
       await attachMockApi(page, { depth: 3_482_650 });
-      await seedSave(page, 3_482_650);
+      await seedSave(page, 3_482_650, b.hold ? { droneLevel: 0 } : {});
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await waitForCoreReady(page);
       benchmarks.push(await measureFps(page, b.label, warmupMs, sampleMs, b.hold));
@@ -603,15 +663,15 @@ async function run() {
     }
     passed.push(`Benchmarks completed (${benchmarks.length} profiles, warmup=${warmupMs}ms, sample=${sampleMs}ms)`);
 
-    // 8. Real MP4 recordings using system ffmpeg
+    // 8. Real H.264 MP4 recordings using system ffmpeg (12-24 fps)
     if (videosDir && recordVideos && hasFfmpeg()) {
       const clips = [
-        { name: 'mobile-core-ambient-idle.mp4', w: 390, h: 844, fps: 4, sec: 15, hold: false },
-        { name: 'desktop-core-ambient-idle.mp4', w: 1440, h: 900, fps: 4, sec: 15, hold: false },
-        { name: 'mobile-core-sustained-drilling.mp4', w: 390, h: 844, fps: 4, sec: 20, hold: true },
-        { name: 'desktop-core-sustained-drilling.mp4', w: 1440, h: 900, fps: 4, sec: 20, hold: true },
-        { name: 'desktop-core-reduced-motion.mp4', w: 1440, h: 900, fps: 4, sec: 6, hold: false, reduced: true },
-        { name: 'desktop-core-thermal-off.mp4', w: 1440, h: 900, fps: 4, sec: 6, hold: false, thermalOff: true },
+        { name: 'mobile-core-ambient-idle.mp4', w: 390, h: 844, fps: 12, sec: 10, hold: false },
+        { name: 'desktop-core-ambient-idle.mp4', w: 1440, h: 900, fps: 12, sec: 10, hold: false },
+        { name: 'mobile-core-sustained-drilling.mp4', w: 390, h: 844, fps: 12, sec: 10, hold: true },
+        { name: 'desktop-core-sustained-drilling.mp4', w: 1440, h: 900, fps: 12, sec: 10, hold: true },
+        { name: 'desktop-core-reduced-motion.mp4', w: 1440, h: 900, fps: 12, sec: 4, hold: false, reduced: true },
+        { name: 'desktop-core-thermal-off.mp4', w: 1440, h: 900, fps: 12, sec: 4, hold: false, thermalOff: true },
       ];
       for (const c of clips) {
         const ctx = await browser.newContext({
