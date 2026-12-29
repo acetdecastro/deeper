@@ -22,6 +22,17 @@ export USE_LOCAL_DATABASE=true POSTGREST_URL=http://127.0.0.1:3001
 unset GOOGLE_APPLICATION_CREDENTIALS GOOGLE_CLOUD_PROJECT GCLOUD_PROJECT FIREBASE_CONFIG
 unset DEEPER_ECONOMY_V1
 export DEEPER_PLAYTEST_ENABLED=true DEEPER_PLAYTEST_MAX_PLAYERS=100
+# Mint an actual pre-cutoff emulator credential for the recovery regression.
+# Admin's emulator always looks up users, even with checkRevoked=false, so
+# keep this fixture alive and exercise the production timestamp decision.
+if [[ ${1:-} == deletedGuest ]]; then
+  PLAYTEST_OLD_GUEST=$(curl --noproxy '*' -fsS -H 'Content-Type: application/json' \
+    -d '{"returnSecureToken":true}' \
+    'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo-api-key')
+fi
+DEEPER_PLAYTEST_MIN_AUTH_TIME=$(date +%s)
+export DEEPER_PLAYTEST_MIN_AUTH_TIME
+sleep 1
 pids=()
 stop() {
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
@@ -43,4 +54,4 @@ ready "$!" http://127.0.0.1:8787/api/world
 node_modules/.bin/vite --host 127.0.0.1 --port 5173 --strictPort &
 pids+=("$!")
 ready "$!" http://127.0.0.1:5173/api/health
-node tests/playtest/browser.mjs "$@"
+PLAYTEST_OLD_GUEST="${PLAYTEST_OLD_GUEST:-}" node tests/playtest/browser.mjs "$@"

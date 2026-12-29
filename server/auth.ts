@@ -43,11 +43,8 @@ function getAdminAuth() {
   return getAuth();
 }
 
-export class DeletedAccountError extends Error {}
-
 export async function verifyBearerToken(
   authHeader: string | undefined,
-  checkRevoked = false,
 ): Promise<DecodedIdToken | null> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -57,11 +54,9 @@ export async function verifyBearerToken(
     return null;
   }
   try {
-    return await getAdminAuth().verifyIdToken(token, checkRevoked);
-  } catch (error) {
-    if (checkRevoked && (error as { code?: string })?.code === 'auth/user-not-found') {
-      throw new DeletedAccountError();
-    }
+    const verified = await getAdminAuth().verifyIdToken(token, false);
+    return typeof verified.uid === 'string' && verified.uid.length > 0 ? verified : null;
+  } catch {
     return null;
   }
 }

@@ -5,7 +5,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { expeditionRoutes } from './expedition.js';
 import { decodeSettlementError } from './settlementError.js';
 import { Hono, type Context } from 'hono';
-import { observedRound, playtestEnabled, playtestWriteError, registerPlaytest, writeSession } from './playtest.js';
+import { observedRound, playtestAuthError, playtestEnabled, playtestWriteError, registerPlaytest, writeSession } from './playtest.js';
 import { z } from 'zod';
 import { localPostgrest, verifyBearerToken } from './auth.js';
 import {
@@ -157,6 +157,8 @@ app.post('/api/dig', async (c) => {
     );
   }
 
+  const denied = await playtestAuthError(c, decoded.auth_time);
+  if (denied) return denied;
   const session = writeSession(c);
   if (session === null) return c.json({ code: 'LEASE_REQUIRED' }, 403);
 
@@ -294,6 +296,8 @@ app.get('/api/profile', async (c) => {
     );
   }
 
+  const denied = await playtestAuthError(c, decoded.auth_time);
+  if (denied) return denied;
   try {
     const profile = await getPlayerProfile(decoded.uid);
     return c.json({
@@ -325,6 +329,8 @@ app.post('/api/profile', async (c) => {
     );
   }
 
+  const denied = await playtestAuthError(c, decoded.auth_time);
+  if (denied) return denied;
   const session = writeSession(c);
   if (session === null) return c.json({ code: 'LEASE_REQUIRED' }, 403);
 

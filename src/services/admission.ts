@@ -223,7 +223,8 @@ export class Admission {
           return lose('changed');
         if (response.status === 409 && data?.code === 'LEASE_LOST') return lose('expired');
         if (response.status === 401) {
-          return lose(action === 'acquire' && data?.code === 'ACCOUNT_DELETED' ? 'deleted' : 'auth');
+          const retired = data?.code === 'ACCOUNT_DELETED' || data?.code === 'AUTH_BEFORE_CUTOVER';
+          return lose(action === 'acquire' && retired ? 'deleted' : 'auth');
         }
         if (!response.ok || data?.ok !== true || data.leaseMs !== lease) return lose('unavailable');
         until = start + lease;
