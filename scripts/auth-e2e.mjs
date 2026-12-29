@@ -532,7 +532,7 @@ async function newDevice(context, origin, email, known) {
   );
 }
 
-async function collision(context, origin, email, emptyGuest) {
+export async function collision(context, origin, email, emptyGuest, expectedUid) {
   const page = await context.newPage();
   await page.goto(origin);
   await start(page).click();
@@ -545,7 +545,7 @@ async function collision(context, origin, email, emptyGuest) {
   await modal.waitFor();
   assert(await modal.evaluate((d) => d.contains(document.activeElement)));
   const change = button(modal, 'Sign in to existing miner');
-  assert.equal(await change.isEnabled(), emptyGuest);
+  assert(await change.isEnabled());
   if (emptyGuest) {
     await screen(page, 'collision-switch');
     const checkpoint = await page.evaluate(() => localStorage['deeper:save:v2']);
@@ -565,6 +565,7 @@ async function collision(context, origin, email, emptyGuest) {
     await ready(page);
     const switched = await miner(page);
     assert(!switched.guest && switched.playerUid !== guest.playerUid);
+    assert.equal(switched.playerUid, expectedUid);
     empty(switched);
   } else {
     await screen(page, 'collision');
@@ -574,6 +575,63 @@ async function collision(context, origin, email, emptyGuest) {
       kept.guest && kept.playerUid === guest.playerUid && kept.ore === guest.ore && kept.ore > 0,
     );
     assert.equal(kept.pendingRawPower, guest.pendingRawPower);
+
+    const confirmLoss = async () => {
+      await choose(await openPopup(page), email);
+      await change.click();
+      await modal.getByText('LEAVE GUEST MINER?').waitFor();
+      assert.match(await modal.innerText(), /cannot be merged/i);
+      assert.match(await modal.innerText(), /cannot be undone/i);
+      assert(await button(modal, 'Cancel').evaluate(el => el === document.activeElement));
+    };
+    await confirmLoss();
+    await button(modal, 'Cancel').click();
+    const cancelled = await miner(page);
+    assert.equal(cancelled.playerUid, guest.playerUid);
+    assert.equal(cancelled.ore, guest.ore);
+    assert.equal(cancelled.pendingRawPower, guest.pendingRawPower);
+
+    // An unresolved receipt must stay with its guest through the checkpoint.
+    await confirmLoss();
+    const id = await page.evaluate(async () => {
+      const { useGameStore: store } = await import('/src/stores/gameStore.ts');
+      const submissionId = crypto.randomUUID();
+      store.setState({
+        pendingRawPower: 5,
+        drillLevel: 1,
+        unresolvedSubmission: {
+          playerUid: store.getState().playerUid, kind: 'rawPower', amount: 5,
+          submissionId, createdAt: Date.now(),
+        },
+        nextRetryAt: Date.now() + 60000, dirty: true,
+      });
+      return submissionId;
+    });
+    await button(modal, 'Discard guest progress and continue').click();
+    await start(page).waitFor();
+    await choose(await openPopup(page), email);
+    await ready(page);
+    const switched = await miner(page);
+    assert(!switched.guest && switched.playerUid === expectedUid);
+    empty(switched);
+    const parked = await page.evaluate(async (uid) => {
+      const {ledgerName} = await import('/src/services/generation.ts');
+      return new Promise((resolve, reject) => {
+        const open = indexedDB.open(ledgerName);
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const read = db.transaction(ledgerName).objectStore(ledgerName).get('miner:' + uid);
+          read.onsuccess = () => resolve(JSON.parse(read.result));
+          read.onerror = () => reject(read.error);
+          db.close();
+        };
+      });
+    }, guest.playerUid);
+    assert.equal(parked.playerUid, guest.playerUid);
+    assert.equal(parked.drillLevel, 1);
+    assert.equal(parked.unresolvedSubmission.submissionId, id);
+    assert.equal(parked.unresolvedSubmission.playerUid, guest.playerUid);
   }
 }
 
@@ -1166,8 +1224,8 @@ export async function verifyAccounts(contextFor, origin) {
   const email = identity();
   const owner = await isolated(linking, email);
   await isolated(newDevice, email, owner);
-  await isolated(collision, email, false);
-  await isolated(collision, email, true);
+  await isolated(collision, email, false, owner.playerUid);
+  await isolated(collision, email, true, owner.playerUid);
   console.log('Credential collision with valuable and empty guests passed');
   const checkpoint = await isolated(interruptedGuestRecovery, email);
   await isolated(unrelatedSession, checkpoint);

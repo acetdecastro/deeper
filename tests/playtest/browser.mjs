@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
-import { localPopup, openPopup, choose, signOut, miner, ready } from '../../scripts/auth-e2e.mjs';
+import {
+  collision,
+  localPopup,
+  openPopup,
+  choose,
+  signOut,
+  miner,
+  ready,
+} from '../../scripts/auth-e2e.mjs';
 
 const container = process.env.PLAYTEST_DB_CONTAINER;
 assert.match(container, /^deeper-admission-[a-f0-9]{20}-db$/);
@@ -287,6 +295,37 @@ async function recovery() {
   console.log('Two tabs handed ownership back and forth with one lease and one save');
 
   await googleSwitch(c, p, owner, effort, () => signup);
+}
+
+async function guestSwitch() {
+  const email = crypto.randomUUID() + '@example.test';
+  const setup = async () => {
+    const c = await context(mobile);
+    await localPopup(c, origin);
+    await c.addInitScript((appOrigin) => {
+      if (window === top && location.origin === appOrigin && location.pathname === '/')
+        localStorage.setItem('deeper:playtest:01:acknowledged', 'yes');
+    }, origin);
+    return c;
+  };
+  const original = await setup();
+  const p = await original.newPage();
+  await p.goto(origin);
+  await choose(await openPopup(p), email);
+  await enter(p);
+  const uid = (await miner(p)).playerUid;
+  await original.close();
+  for (const empty of [false, true]) {
+    expire();
+    const c = await setup();
+    await collision(c, origin, email, empty, uid);
+    await c.close();
+    console.log(
+      empty
+        ? 'Verified empty guest switch passed'
+        : 'Guest cancellation, confirmed discard and pending receipt isolation passed',
+    );
+  }
 }
 
 async function accounts() {
@@ -846,7 +885,7 @@ async function deletedGuest() {
 try {
   const tests = { capacity, journey, recovery, automation, configuration, accounts, rollover };
   for (const name of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(tests))
-    await { ...tests, smoke, deletedGuest }[name]();
+    await { ...tests, smoke, deletedGuest, guestSwitch }[name]();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

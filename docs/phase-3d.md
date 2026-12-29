@@ -47,11 +47,13 @@ boundary protects normal application use. It cannot secure a compromised device.
   submission, save writer and profile. The profile is not fetched twice. The separate Firebase
   observer handles subsequent token/session notifications. No action is inferred from a provider
   failure.
-- A collision never consumes a credential from the error. An empty guest with a confirmed absent
-  profile can explicitly leave and choose Google again on launch. Any ore, equipment, meters,
-  pending or unresolved work, existing profile or uncertain profile state blocks this switch. Keep
-  playing or link a different, unused Google account first. This prevents abandoning an
-  unrecoverable anonymous miner. There is no combining, unlinking or deletion.
+- A collision never consumes a credential from the error. A verified empty guest can choose
+  **Sign in to existing miner** directly. A guest with ore, equipment, confirmed meters,
+  a profile or pending work must also confirm **Discard guest progress and continue**.
+  Cancel keeps the guest. Confirmation ends guest access before the player chooses Google
+  again on the launch screen, even if they subsequently cancel the popup. The recovery
+  checkpoint stays bound to the guest. No guest balance or submission transfers to Google,
+  and confirmed contributions remain credited to the original miner.
 
 ## Local save format and recovery
 
@@ -111,11 +113,12 @@ profile. If one exists or the check fails, resume as the guest and use the in-ga
 stale tab with a mismatched bound save offers a restricted recovery prompt. Only the original UID
 can resume that save.
 
-Phase 3D.1 applies the same profile check to launch and in-game guest replacement. Only HTTP 200
+Launch and the empty-guest shortcut both require a verified absent profile. Only HTTP 200
 with exactly `{"exists":false,"profile":null}` confirms absence. A positive response must contain
 the complete miner profile. Read errors, invalid fields, contradictory data or a 10-second request
-timeout keep the guest in place. Retry Google sign-in after the connection recovers. The switch
-confirmation checks the server again while the identity lock is held, then rechecks local progress.
+timeout keep the guest in place. Retry Google sign-in after the connection recovers. The empty-guest
+shortcut rechecks the profile and local progress under the identity lock. Explicit discard
+is bound to the original anonymous user and uninterrupted game ownership grant.
 A rejected Web Lock API call during popup creation can retry once. A competing lock never retries.
 
 ## Validation boundary

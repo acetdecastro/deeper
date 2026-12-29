@@ -41,10 +41,18 @@ export function useAccount(
   const [linked, setLinked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [collision, setCollision] = useState(false);
+  const [collision, setCollision] = useState<{
+    guest: User;
+    current: () => boolean;
+    confirmDiscard: boolean;
+  } | null>(null);
   const pending = useRef(false);
   const leaving = useRef(false);
   const active = useGameStore((s) => !!owner && s.hydrated && !s.isSecondaryTab);
+
+  useEffect(() => {
+    if (!active) setCollision(null);
+  }, [active]);
 
   function update(user: User | null) {
     setLinked(!recoverUid && !!user && !user.isAnonymous);
@@ -62,7 +70,7 @@ export function useAccount(
           ((s.playerUid && s.playerUid !== user?.uid) ||
             (!s.playerUid && user && !user.isAnonymous))
         ) {
-          setCollision(false);
+          setCollision(null);
           owner.current?.sessionChanged();
           return;
         }
@@ -121,9 +129,16 @@ export function useAccount(
 
   function run(label: string, action: () => Promise<void>) {
     if (pending.current || !ready || (owner && !active && !recoverUid)) return;
+    const guest = auth.currentUser;
+    const grant = owner?.current?.captureGrant();
+    const current = () =>
+      !!guest?.isAnonymous &&
+      auth.currentUser === guest &&
+      guest.uid === state().playerUid &&
+      !!grant?.();
     pending.current = true;
     setBusy(true);
-    setCollision(false);
+    setCollision(null);
     setMessage(label);
     void action()
       .catch(async (error: unknown) => {
@@ -132,22 +147,17 @@ export function useAccount(
           setMessage('Choose the original Google account for this save.');
           return;
         }
-        if (
-          feedback === 'collision' &&
-          owner &&
-          auth.currentUser?.isAnonymous &&
-          !state().isSecondaryTab
-        ) {
+        if (feedback === 'collision' && guest && current()) {
           if (!hasGuestProgress(state()) && !emptyGuest()) {
             await state().loadProfile(getAuthContext);
-            if (state().isSecondaryTab) return;
+            if (!current()) return;
             if (!state().profileLoaded || state().profileError) {
               setMessage('Couldn’t verify your guest. Try signing in again.');
               return;
             }
           }
           setMessage('');
-          setCollision(true);
+          setCollision({ guest, current, confirmDiscard: false });
         } else
           setMessage(feedback === 'collision' ? 'Use your original Google sign-in.' : feedback);
       })
@@ -215,7 +225,22 @@ export function useAccount(
     });
   }
 
-  function leave(switching: boolean, deleted = false) {
+  function switchMiner() {
+    if (!collision || !collision.current()) {
+      setCollision(null);
+      return;
+    }
+    if (!collision.confirmDiscard && hasGuestProgress(state())) {
+      setCollision({ ...collision, confirmDiscard: true });
+      return;
+    }
+    leave('switch');
+  }
+
+  function leave(reason: 'signOut' | 'switch' | 'deleted') {
+    const switching = reason === 'switch';
+    const deleted = reason === 'deleted';
+    const discard = switching && collision?.confirmDiscard;
     run('Signing out…', async () => {
       const user = auth.currentUser;
       const ok = await exclusive(async (granted) => {
@@ -223,26 +248,27 @@ export function useAccount(
           !(await granted) ||
           !user ||
           user !== auth.currentUser ||
-          switching !== user.isAnonymous ||
+          (switching || deleted) !== user.isAnonymous ||
           (deleted &&
             (!owner ||
               admission.snapshot() !== 'deleted' ||
               state().playerUid !== user.uid ||
               hasGuestProgress(state()))) ||
-          (switching && !deleted && !emptyGuest())
+          (switching && (!collision?.current() || collision.guest !== user))
         )
           return false;
-        if (switching && !deleted) {
+        if (switching && !discard) {
           // The original read can be stale by the time the player confirms.
           await state().loadProfile(getAuthContext);
-          if (!emptyGuest() || user !== auth.currentUser || state().isSecondaryTab) {
+          if (!collision?.current() || !emptyGuest()) {
             throw { code: 'guest-profile' };
           }
         }
         const logout = async () => {
           if (
             auth.currentUser !== user ||
-            (deleted && (!user.isAnonymous || hasGuestProgress(state())))
+            ((deleted || switching) &&
+              (!user.isAnonymous || (!discard && hasGuestProgress(state()))))
           )
             throw new Error();
           leaving.current = true;
@@ -285,8 +311,8 @@ export function useAccount(
     ready: ready && (!owner || active || !!recoverUid),
     busy,
     message,
-    collision,
-    canSwitch: collision && emptyGuest(),
+    collision: !!collision,
+    confirmDiscard: !!collision?.confirmDiscard,
     retryGuest:
       active && retry
         ? () => {
@@ -295,11 +321,11 @@ export function useAccount(
           }
         : undefined,
     google,
-    signOut: () => leave(false),
-    keepGuest: () => setCollision(false),
-    switchMiner: () => leave(true),
+    signOut: () => leave('signOut'),
+    keepGuest: () => setCollision(null),
+    switchMiner,
     // The retired session cannot query a profile. Archive its empty
     // checkpoint through the normal sign-out barrier before deliberate entry.
-    recoverDeletedGuest: () => leave(true, true),
+    recoverDeletedGuest: () => leave('deleted'),
   };
 }
