@@ -22,6 +22,7 @@ export function BottomNav({ activeTab, onSelectTab }: BottomNavProps) {
             <button
               className="nav-key"
               key={tab.id}
+              data-tab={tab.id}
               type="button"
               onClick={() => {
                 onSelectTab(tab.id);

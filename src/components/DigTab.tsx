@@ -45,6 +45,7 @@ interface DigTabProps {
   nowMs: number;
   recentActivity: ActivityEvent[];
   onDig: () => number;
+  onHold: (held: boolean) => void;
 }
 
 function formatCountdown(targetMs: number | null, nowMs: number): string | null {
@@ -82,6 +83,7 @@ export function DigTab({
   nowMs,
   recentActivity,
   onDig,
+  onHold,
 }: DigTabProps) {
   const effectiveMetersPerTap = stats.digPowerPerTap / layer.resistance;
   const flag = countryCodeToFlag(profile?.countryCode);
@@ -142,6 +144,7 @@ export function DigTab({
             effectiveMetersPerTap={effectiveMetersPerTap}
             disabled={!active || isSecondaryTab}
             onDig={dig}
+            onHold={onHold}
           />
 
           {sync}

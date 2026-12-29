@@ -8,6 +8,7 @@ interface WorkshopProps {
   ore: number;
   levels: EquipmentLevels;
   disabled: boolean;
+  onExpand: () => void;
   onPurchase: (upgradeId: UpgradeId) => void;
 }
 
@@ -47,11 +48,11 @@ function getEffectSummary(
   };
 }
 
-export function Workshop({ ore, levels, disabled, onPurchase }: WorkshopProps) {
+export function Workshop({ ore, levels, disabled, onPurchase, onExpand }: WorkshopProps) {
   return (
     <section className="equipment-list">
       <h2 className="panel-title">
-        <Icon name="workshop" /> Workshop <PanelToggle label="Workshop" />
+        <Icon name="workshop" /> Workshop <PanelToggle label="Workshop" onExpand={onExpand} />
       </h2>
 
       <div className="rows">

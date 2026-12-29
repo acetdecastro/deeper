@@ -1,3 +1,5 @@
+import { verifyTutorial } from './tutorial-e2e.mjs';
+import { verifyTutorialLayout } from './tutorial-layout-e2e.mjs';
 import { verifyAccounts } from './auth-e2e.mjs';
 import { verifyTransfer } from './transfer-e2e.mjs';
 import { verifyLaunch } from './launch-e2e.mjs';
@@ -44,6 +46,8 @@ async function isolatedContext() {
 
 async function miner(mockClock = true) {
   const context = await isolatedContext();
+  // These established-miner HUD and camera fixtures predate the first-play guide.
+  await context.addInitScript(() => localStorage.setItem('deeper:ui:tutorial:v1', 'completed'));
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
   if (mockClock) await page.clock.install();
@@ -249,6 +253,8 @@ try {
   await notices.page.context().close();
   await live.page.context().close();
   await verifyAccounts(launchContext, origin);
+  await verifyTutorial(launchContext, origin);
+  await verifyTutorialLayout(launchContext, origin);
   assert.deepEqual(errors, []);
 
   fixture("UPDATE world_state SET total_depth_meters=34995 WHERE id='earth'");

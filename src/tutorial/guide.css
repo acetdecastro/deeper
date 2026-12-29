@@ -1,0 +1,207 @@
+/* A field note on the same steel as the Workshop. The first idle frame
+   occupies x 23..44, y 10..41 on the already loaded 32 px miner sheet. */
+.shell .tutorial {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 11px;
+  font: 19px/1 var(--body);
+  color: #fff2d5;
+  text-align: left;
+}
+.shell .tutorial[hidden] {
+  display: none;
+}
+.tutorial p {
+  flex: 1;
+  min-width: 0;
+  text-wrap: balance;
+}
+.tutorial b {
+  color: #ffda68;
+  font: 24px/0.9 var(--display);
+  margin-right: 3px;
+  white-space: nowrap;
+}
+.tutorial .mole {
+  width: 36px;
+  height: 40px;
+  flex: none;
+  image-rendering: pixelated;
+  background: url('/assets/deeper/characters/miners/deeper-miner-idle-32.png') -16px -6px no-repeat;
+  transform: scaleX(-1);
+}
+.tutorial button:first-of-type {
+  font: 18px/1 var(--body);
+  color: #c9d7f6;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.shell .tutorial .gold {
+  white-space: nowrap;
+  font: 23px/1 var(--display);
+  padding: 5px 12px 7px;
+}
+.tutorial[data-place='desk'] {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  padding: 14px;
+  gap: 8px;
+  font-size: 21px;
+}
+.tutorial[data-place='desk'] p {
+  grid-column: 2/-1;
+}
+.tutorial[data-place='desk'] b {
+  display: block;
+  font-size: 27px;
+}
+.tutorial[data-place='desk'] button:first-of-type {
+  grid-column: 2;
+  justify-self: end;
+}
+.tutorial[data-place='desk'] p:has(~ button:only-of-type) {
+  grid-column: 2;
+}
+.tutorial[data-place='desk'] button:only-of-type {
+  grid-column: 3;
+}
+.tutorial:is([data-place='side'], [data-place='tight']) {
+  gap: 3px;
+  padding: 4px 8px 4px 10px;
+  font-size: 16px;
+}
+.tutorial:is([data-place='side'], [data-place='tight']) b {
+  font-size: 19px;
+}
+.shell .tutorial:is([data-place='side'], [data-place='tight']) .gold {
+  padding-inline: 9px;
+  font-size: 19px;
+}
+.tutorial[data-place='side'] .mole,
+.tutorial[data-place='tight'][data-step='3'] .mole {
+  display: none;
+}
+.tutorial[data-place='tight'] {
+  font-size: 14px;
+}
+.tutorial[data-place='tight'] p {
+  line-height: max(1em, 16px);
+}
+.tutorial[data-place='tight'] b {
+  font-size: 16px;
+}
+@media (max-width: 375px) {
+  .shell .tutorial {
+    gap: 3px;
+    font-size: 17px;
+    padding: 7px 9px;
+  }
+  .tutorial:not([data-step='1']) .mole {
+    display: none;
+  }
+  .shell .tutorial .gold {
+    padding-inline: 9px;
+    font-size: 20px;
+  }
+}
+@media (max-width: 740px) and (orientation: landscape) {
+  .tutorial[data-place='side'] {
+    font-size: 14px;
+    line-height: 1;
+  }
+  .tutorial[data-place='side'] b {
+    font-size: 16px;
+  }
+  .tutorial[data-place='side'] button:first-of-type {
+    font-size: 15px;
+  }
+  .shell .tutorial[data-place='side'] .gold {
+    font-size: 16px;
+    padding-inline: 7px;
+  }
+}
+
+/* Only compact the readout while actually sharing the roof clearance. */
+.shell:is([data-guide='medium'], [data-guide='line'], [data-guide='short'], [data-guide='mast'])
+  .hud
+  h2 {
+  display: inline;
+  font-size: 18px;
+  margin-right: 5px;
+}
+.shell:is([data-guide='medium'], [data-guide='line'], [data-guide='short'], [data-guide='mast'])
+  .hud
+  strong {
+  font-size: 30px;
+}
+.shell[data-guide='medium'] .gauge,
+.shell[data-guide='line'] .gauge {
+  margin: 2px auto;
+  height: 14px;
+}
+.shell[data-guide='line'] .layer,
+.shell:is([data-guide='short'], [data-guide='mast']) .hud :is(.layer, .gauge) {
+  display: none;
+}
+.shell[data-guide='mast'] .hud {
+  margin-top: 0;
+  width: 33%;
+}
+.shell[data-guide='mast'] .hud h2 {
+  display: block;
+  margin: 0;
+  font-size: 13px;
+}
+.shell[data-guide='mast'] .hud strong {
+  font-size: 23px;
+}
+.shell[data-guide='mast'] .mast h1 {
+  width: 28%;
+}
+.shell[data-guide='mast'] .mast .ore {
+  min-width: 28%;
+  font-size: 22px;
+}
+
+/* On the shortest stages the depth and ore flank the roof lamp. */
+.shell[data-split] .mast h1 {
+  display: none;
+}
+.shell[data-split] .mast .ore {
+  margin-left: auto;
+  translate: 0 var(--guide-row);
+}
+.shell[data-split] .hud {
+  align-self: flex-start;
+  translate: 0 var(--guide-row);
+}
+
+/* Manual replay stays in the current panel. Let the panel scroll within
+   the remaining space instead of covering a purchase or account action. */
+.browsing:has(.tutorial) {
+  flex-direction: column;
+  gap: 6px;
+}
+.browsing .tutorial {
+  flex: none;
+  order: -1;
+  position: relative;
+  width: min(96%, 480px);
+}
+.browsing:has(.tutorial) .panel {
+  min-height: 0;
+}
+.shell [data-tutorial-target]:not(:focus-visible) {
+  outline: 3px solid #56f7ee;
+  outline-offset: -3px;
+}
+.shell .hud[data-tutorial-target] {
+  outline: none;
+  color: #ffda68;
+}
+.shell .hud[data-tutorial-target] .gauge {
+  outline: 2px solid #56f7ee;
+}
