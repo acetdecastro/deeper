@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/assets/deeper/characters/deeper-robot-v02-avatar-default.png" />
+    <link rel="stylesheet" href="./lab.css" />
+    <title>DEEPER · Audio Lab</title>
+  </head>
+  <body>
+    <header>
+      <div class="lab-bar">
+        <h1><img src="/assets/deeper/ui/logo.png" alt="DEEPER" /> Audio Lab</h1>
+        <span class="lab-tag">04A.1 / LOCAL SIMULATION</span>
+        <button id="unlock">Unlock audio</button>
+        <button id="stop" aria-keyshortcuts="Escape">Stop all</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="lab-panel" aria-label="Sound simulations">
+        <div class="rig-display">
+          <img src="/assets/deeper/rig/piloted.png" alt="" />
+          <div>
+            <span id="session">Standby</span>
+            <div id="clock">00:00.0</div>
+            <div class="rig-readout">
+              <div>Digs <b id="digs">0</b></div>
+              <div>Fatigue <b id="offset">0 dB</b></div>
+              <div>Low-pass <b id="blend">0%</b></div>
+            </div>
+          </div>
+        </div>
+        <div class="lab-modes" role="group" aria-label="Simulation controls">
+          <button id="show-drill" aria-controls="drill" aria-pressed="true">Drilling</button>
+          <button id="show-sync" aria-controls="sync" aria-pressed="false">Sync</button>
+          <button id="show-lifecycle" aria-controls="lifecycle" aria-pressed="false">Lifecycle</button>
+        </div>
+
+        <fieldset id="drill" disabled>
+          <div class="lab-pads">
+            <button id="dig">Single dig</button>
+            <button id="hold" aria-pressed="false">
+              <img src="/assets/deeper/ui/deeper-ui-dig-32-on-yellow-v02.png" alt="" /> Hold to dig
+            </button>
+            <button id="passive" aria-pressed="false">Auto-Rig</button>
+          </div>
+          <h2>Listening tests</h2>
+          <div class="lab-pads">
+            <button id="repeat">Repeat taps<small>3/s · 6 s</small></button>
+            <button id="thirty">Drill 30 s<small>6/s · 180 digs</small></button>
+            <button id="long">Drill 120 s<small>6/s · 720 digs</small></button>
+            <button id="recover">Recovery<small>Hold → rig</small></button>
+            <button id="rapid">Rapid restart<small>6 cycles</small></button>
+            <button id="burst">Voice stress<small>12 cues</small></button>
+          </div>
+          <h2>Rewards</h2>
+          <div class="lab-pads">
+            <button id="upgrade"><img src="/assets/deeper/ui/deeper-ui-drill-upgrade-32-v02.png" alt="" />Purchase</button>
+            <button id="ore"><img src="/assets/deeper/ui/deeper-ui-ore-32-v02.png" alt="" />Ore pickup</button>
+            <button id="offline"><img src="/assets/deeper/ui/deeper-ui-offline-earnings-32-v02.png" alt="" />Offline earnings</button>
+          </div>
+        </fieldset>
+
+        <fieldset id="sync" hidden disabled>
+          <h2>Simulated receipts</h2>
+          <div class="lab-pads">
+            <button id="manual">Manual sync<small>Normal gain</small></button>
+            <button id="auto">Auto sync<small>−8 dB</small></button>
+            <button id="failed">Manual failure</button>
+            <button id="multi">Multi-batch<small>3 receipts</small></button>
+            <button id="duplicate">Duplicate<small>Expect silence</small></button>
+            <button id="breakthrough">Breakthrough<small>Expect silence</small></button>
+          </div>
+          <p id="sync-result" role="status">Try a successful sync, then replay the same receipt with Duplicate.</p>
+          <button id="restore">Connection restored</button>
+        </fieldset>
+
+        <fieldset id="lifecycle" hidden>
+          <h2>Interrupt playback</h2>
+          <div class="lab-pads">
+            <button id="ownership" aria-pressed="false">Lose ownership</button>
+            <button id="visibility" aria-pressed="false">Background</button>
+            <button id="failure" aria-pressed="false">Fail ui_primary</button>
+          </div>
+          <p>Changing the failure setting resets the engine. Unlock it again to decode a corrupt ui_primary sample or return to the original file.</p>
+          <p>Try these controls during a timed run. Use Escape to stop playback at any time.</p>
+        </fieldset>
+      </section>
+
+      <aside>
+        <section class="lab-panel">
+          <h2>Output mixer</h2>
+          <div class="lab-fader">
+            <label for="masterVolume">Master</label>
+            <input id="masterVolume" type="range" min="0" max="100" />
+            <output for="masterVolume" id="masterLevel"></output>
+            <button id="masterMuted" aria-label="Mute master" aria-pressed="false">Mute</button>
+          </div>
+          <div class="lab-fader">
+            <label for="sfxVolume">SFX</label>
+            <input id="sfxVolume" type="range" min="0" max="100" />
+            <output for="sfxVolume" id="sfxLevel"></output>
+            <button id="sfxMuted" aria-label="Mute SFX" aria-pressed="false">Mute</button>
+          </div>
+          <p id="notice" role="status"></p>
+        </section>
+        <section class="lab-panel">
+          <h2>Engine monitor</h2>
+          <dl>
+            <div><dt>Context</dt><dd id="state"></dd></div>
+            <div><dt>Sample rate</dt><dd id="rate"></dd></div>
+            <div><dt>Voices</dt><dd id="voices"></dd></div>
+            <div><dt>Buffers</dt><dd id="cached"></dd></div>
+            <div><dt>Decoded</dt><dd id="memory"></dd></div>
+            <div><dt>Dropped</dt><dd id="dropped"></dd></div>
+          </dl>
+          <div class="lab-beds">
+            <span id="motor">64 Hz drill</span>
+            <span id="rig">80 Hz Auto-Rig</span>
+          </div>
+          <h2>Playback events <span id="played"></span></h2>
+          <div id="events"></div>
+        </section>
+      </aside>
+
+      <section class="lab-panel" id="library">
+        <h2>Sound bank <span id="matches"></span></h2>
+        <div class="lab-filter">
+          <input id="search" type="search" placeholder="Find a sound…" aria-label="Find a sound" />
+          <label><input type="checkbox" id="only-loops" /> Loops only</label>
+        </div>
+        <p>Tap a loop again to stop it. Listen across each 4 s boundary. The event log shows the gain used for each cue.</p>
+        <table>
+          <thead><tr><th>Sound ID</th><th>ms</th><th>Base dB</th><th>Priority</th></tr></thead>
+        </table>
+      </section>
+    </main>
+    <script type="module" src="./lab.ts"></script>
+  </body>
+</html>
