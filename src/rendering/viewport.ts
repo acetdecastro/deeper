@@ -1,4 +1,7 @@
-import manifest from './crust.json';
+import crustManifest from './crust.json';
+import mantleManifest from './mantle.json';
+import type { EnvironmentId } from './assets';
+
 // Frame the rig between the HUD and control strip. Only the sides expand.
 export function viewport(
   width: number,
@@ -55,11 +58,33 @@ export interface Placement {
   when?: string;
 }
 
+interface ViewRegistration {
+  native: number[];
+  scale: number;
+  cropLeft: number;
+  cropTop: number;
+  minerFeet: number[][];
+  externalCastBeforeZ: number;
+  template: string;
+  overrides: Placement[];
+}
+
+interface EnvironmentManifest {
+  views: Record<string, ViewRegistration>;
+  templates: Record<string, Placement[]>;
+}
+
+const manifests: Record<EnvironmentId, EnvironmentManifest> = {
+  crust: crustManifest as unknown as EnvironmentManifest,
+  mantle: mantleManifest as unknown as EnvironmentManifest,
+};
+
 function roundEven(n: number) {
   return n % 2 === 0.5 ? Math.floor(n) : Math.round(n);
 }
 
-export function camera(width: number, height: number) {
+export function camera(width: number, height: number, env: EnvironmentId = 'crust') {
+  const manifest = manifests[env];
   // Near-square splits can fit the full panoramic stage. Using the narrower
   // vault there would zoom the roof and impact point under the HUD.
   const minPanoramaWidth = 480;
@@ -67,7 +92,7 @@ export function camera(width: number, height: number) {
   const ratio = width / height;
   const portrait = ratio < minPanoramaWidth / maxPanoramaHeight;
   const key = width + 'x' + height;
-  const exact = manifest.views[key as keyof typeof manifest.views];
+  const exact = manifest.views[key];
   const base =
     exact ??
     (portrait
@@ -94,9 +119,7 @@ export function camera(width: number, height: number) {
   }
   const cx = Math.floor(w / 2),
     cy = Math.floor(h / 2);
-  const placements: Placement[] = [
-    ...manifest.templates[base.template as keyof typeof manifest.templates],
-  ];
+  const placements: Placement[] = [...manifest.templates[base.template]];
   const dust = placements.find((p) => p.asset === 'dust')!;
   placements.splice(
     dust.z,

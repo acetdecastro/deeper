@@ -1,14 +1,24 @@
 import { Miner, ledgeNames, mirrorX } from './characterAnimations';
 import type { ActivityEvent } from '../services/community';
+import type { LayerId } from '../game/types';
 import { cavern, glow } from './cavern';
-import { clips, textures, type Art } from './assets';
+import {
+  clips,
+  envAssetKey,
+  environmentTextures,
+  type Art,
+  type EnvironmentId,
+} from './assets';
 import { crust } from './crust';
+import { mantle } from './mantle';
 import { RigMotion } from './rigMotion';
 import { machine, tip } from './machine';
-import { camera, type Viewport } from './viewport';
+import { camera, type Camera, type Viewport } from './viewport';
 
 type Brush = CanvasRenderingContext2D;
 export type Feedback = 'impact' | 'upgrade' | 'sync' | 'breakthrough';
+export type LayerSelector = () => LayerId | boolean;
+type EnvironmentSurface = ReturnType<typeof crust>;
 
 const notices = {
   sync: { priority: 1, text: 'Synced' },
@@ -16,6 +26,13 @@ const notices = {
   breakthrough: { priority: 3, text: 'New layer' },
 };
 const noticeMs = 610;
+const transitionMs = 900;
+
+export function resolveLayerId(selector: LayerSelector): LayerId {
+  const value = selector();
+  if (typeof value === 'boolean') return value ? 'crust' : 'core';
+  return value;
+}
 
 function makeBit(c: Brush) {
   const steel = c.createLinearGradient(-42, 0, 42, 0);
@@ -54,11 +71,53 @@ const bands = [
   [3, '#fff1da'],
 ] as const;
 
-export function createScene(output: Brush, art: Art, isCrust = () => false, unlit = false) {
+function environmentReady(env: EnvironmentId, framing: Camera, art: Art, unlit: boolean): boolean {
+  const specs = environmentTextures[env];
+  if (env === 'crust') {
+    return framing.placements.every((p) => {
+      const spec = specs[p.asset];
+      return art.has(envAssetKey('crust', p.asset)) || (unlit && spec.effects);
+    });
+  }
+  // Mantle requires all 18 critical assets present; optional assets may either load or fail cleanly.
+  for (const p of framing.placements) {
+    const spec = specs[p.asset];
+    if (unlit && (spec.effects || p.asset === 'track-shadow')) continue;
+    const key = envAssetKey('mantle', p.asset);
+    if (spec.critical) {
+      if (!art.has(key)) return false;
+    } else if (!art.has(key) && !art.failed?.has(key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function countLoadedAssets(env: EnvironmentId, framing: Camera, art: Art): number {
+  let count = 0;
+  const seen = new Set<string>();
+  for (const p of framing.placements) {
+    if (seen.has(p.asset)) continue;
+    seen.add(p.asset);
+    if (art.has(envAssetKey(env, p.asset))) count++;
+  }
+  return count;
+}
+
+export function createScene(
+  output: Brush,
+  art: Art,
+  layerSelector: LayerSelector = () => 'core',
+  unlit = false,
+) {
   let c = output;
-  let framing: ReturnType<typeof camera>;
-  let world: ReturnType<typeof crust> | undefined;
-  let requested = false;
+  let framing: Camera;
+  let world: EnvironmentSurface | undefined;
+  let activeLayer: LayerId | undefined;
+  let activeLoadedCount = 0;
+  let outgoing: EnvironmentSurface | undefined;
+  let transitionStart = -Infinity;
+  const requestedEnvs = new Set<EnvironmentId>();
   const motion = new RigMotion();
   const particles = Array.from({ length: 64 }, () => ({
     x: 0,
@@ -82,6 +141,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
   let sinceImpact = Infinity;
   let scenery: ReturnType<typeof cavern> | undefined;
   let bit: ReturnType<typeof makeBit>;
+
   function sparks(x: number, y: number, small = false) {
     if (unlit) return;
     for (let i = 0; i < (small ? 3 : 14); i++) {
@@ -94,6 +154,7 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
       p.life = small ? 0.16 : 0.31;
     }
   }
+
   function drawMiner(index: number, ms: number, reduced: boolean, cinematic: boolean) {
     const miner = miners[index];
     const flip = index === 0;
@@ -130,28 +191,64 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
       c.fillText(name, labelX, feet + 15, 60);
     }
   }
-  function prepare() {
-    if (!isCrust()) {
-      world = undefined;
-      requested = false;
-    } else if (!world) {
-      if (!requested) {
-        for (const p of framing.placements)
-          if (!unlit || !textures[p.asset].effects) art.environment(p.asset);
-        requested = true;
-      }
-      if (
-        framing.placements.every((p) => art.has(p.asset) || (unlit && textures[p.asset].effects))
-      ) {
-        world = crust(framing, view, art, unlit);
-        bit = makeBit(world.stage);
-        scenery = undefined;
+
+  function requestEnvironmentAssets(env: EnvironmentId, envCamera: Camera) {
+    if (requestedEnvs.has(env)) return;
+    requestedEnvs.add(env);
+    const specs = environmentTextures[env];
+    for (const p of envCamera.placements) {
+      const spec = specs[p.asset];
+      if (!unlit || (!spec.effects && !(env === 'mantle' && p.asset === 'track-shadow'))) {
+        art.environment(p.asset, env);
       }
     }
-    if (!world && !scenery) {
+  }
+
+  function buildEnvironment(env: EnvironmentId, envCamera: Camera): EnvironmentSurface {
+    return env === 'mantle'
+      ? mantle(envCamera, view, art, unlit)
+      : crust(envCamera, view, art, unlit);
+  }
+
+  function prepare() {
+    const target = resolveLayerId(layerSelector);
+    if (target === 'core') {
+      world = undefined;
+      outgoing = undefined;
+      transitionStart = -Infinity;
+      activeLayer = 'core';
+      activeLoadedCount = 0;
+      if (!scenery) scenery = cavern(view);
+      return;
+    }
+
+    const targetCamera = camera(view.width, view.height, target);
+    requestEnvironmentAssets(target, targetCamera);
+
+    const loadedCount = countLoadedAssets(target, targetCamera, art);
+    const ready = environmentReady(target, targetCamera, art, unlit);
+
+    if (ready && (activeLayer !== target || !world || loadedCount !== activeLoadedCount)) {
+      const previous = world;
+      const previousLayer = activeLayer;
+      framing = targetCamera;
+      world = buildEnvironment(target, framing);
+      bit = makeBit(world.stage);
+      scenery = undefined;
+      activeLayer = target;
+      activeLoadedCount = loadedCount;
+      if (previous && previousLayer === 'crust' && target === 'mantle' && age > 0) {
+        outgoing = previous;
+        transitionStart = age;
+      } else {
+        outgoing = undefined;
+        transitionStart = -Infinity;
+      }
+    } else if (!world && !scenery) {
       scenery = cavern(view);
     }
   }
+
   return {
     prepare,
     activity(recent: ActivityEvent[]) {
@@ -160,16 +257,21 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
     resize(next: Viewport) {
       view = next;
       world = undefined;
+      outgoing = undefined;
+      transitionStart = -Infinity;
+      activeLayer = undefined;
+      activeLoadedCount = 0;
       scenery = undefined;
-      requested = false;
-      framing = camera(view.width, view.height);
+      requestedEnvs.clear();
+      const target = resolveLayerId(layerSelector);
+      framing = camera(view.width, view.height, target === 'mantle' ? 'mantle' : 'crust');
 
       art.miners(32);
       output.imageSmoothingEnabled = false;
       bit = makeBit(output);
       prepare();
     },
-    hasEffects: () => !!notice || particles.some((p) => p.life > 0),
+    hasEffects: () => !!notice || !!outgoing || particles.some((p) => p.life > 0),
     feedback(kind: Feedback, reduced: boolean, ore = 0) {
       if (kind !== 'impact') {
         if (kind !== 'sync') motion.pilot.celebrate();
@@ -205,9 +307,30 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
       }
       const impact = !reduced && !unlit && sinceImpact < 220;
       if (unlit) motion.glow = 0;
+
+      // Resolve Crust-to-Mantle crossfade progress; direct switch under reduced motion.
+      let transitionAlpha = 1;
+      if (outgoing) {
+        if (reduced || age - transitionStart >= transitionMs) {
+          outgoing = undefined;
+          transitionStart = -Infinity;
+        } else {
+          transitionAlpha = Math.max(0, Math.min(1, (age - transitionStart) / transitionMs));
+        }
+      }
+
       c = world?.stage ?? output;
-      if (world) world.behind(age, reduced);
-      else {
+      if (world) {
+        world.behind(age, reduced);
+        if (outgoing && transitionAlpha < 1) {
+          outgoing.behind(age, reduced);
+          c.save();
+          c.setTransform(1, 0, 0, 1, 0, 0);
+          c.globalAlpha = 1 - transitionAlpha;
+          c.drawImage(outgoing.stage.canvas, 0, 0);
+          c.restore();
+        }
+      } else {
         const { far, near, width, top } = scenery!;
         c.setTransform(view.scale, 0, 0, view.scale, view.x, view.y);
         c.drawImage(far, -width + (reduced ? 0 : Math.round(Math.sin(age / 3700) * 5)), -top);
@@ -263,7 +386,8 @@ export function createScene(output: Brush, art: Art, isCrust = () => false, unli
         }
       }
       world?.present(output, impact && sinceImpact < 45 ? 1 : 0);
-      return (world !== undefined || !isCrust()) && assembled;
+      const target = resolveLayerId(layerSelector);
+      return (target === 'core' ? activeLayer === 'core' : activeLayer === target && world !== undefined) && assembled;
     },
   };
 }

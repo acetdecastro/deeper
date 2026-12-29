@@ -1,11 +1,17 @@
-import { rig, loadArt, textures } from './assets';
-import { createScene, type Feedback } from './scene';
+import type { LayerId } from '../game/types';
+import { rig, loadArt, environmentTextures } from './assets';
+import { createScene, type Feedback, type LayerSelector } from './scene';
 import { viewport, type Viewport } from './viewport';
+
+function resolveLayerId(selector: LayerSelector): LayerId {
+  const value = selector();
+  return typeof value === 'boolean' ? (value ? 'crust' : 'core') : value;
+}
 
 export function mountRenderer(
   canvas: HTMLCanvasElement,
   drones: () => number,
-  isCrust = () => false,
+  layerSelector: LayerSelector = () => 'core',
   cover: HTMLElement | null = null,
 ) {
   const c = canvas.getContext('2d');
@@ -18,18 +24,21 @@ export function mountRenderer(
   let disposed = false;
   let cinematic = false;
   let dirty = true;
-  let paintedCrust: boolean | undefined;
+  let paintedLayer: LayerId | undefined;
   const art = loadArt(invalidate);
-  // Bind the launch preloads before the first paint. Waiting for scene.resize
-  // would build and rasterize the procedural cavern for just one hidden frame.
+  // Bind launch preloads strictly for the active geological layer so Crust
+  // players never download Mantle assets on startup.
   if (cover) {
-    for (const id in textures) art.environment(id);
+    const initialLayer = resolveLayerId(layerSelector);
+    if (initialLayer === 'crust' || initialLayer === 'mantle') {
+      for (const id in environmentTextures[initialLayer]) art.environment(id, initialLayer);
+    }
     art.miners(32);
   }
   const scene = createScene(
     c,
     art,
-    isCrust,
+    layerSelector,
     import.meta.env.DEV &&
       typeof location !== 'undefined' &&
       new URLSearchParams(location.search).has('unlit'),
@@ -57,6 +66,7 @@ export function mountRenderer(
       schedule();
       return;
     }
+    const currentLayer = resolveLayerId(layerSelector);
     if (dirty) {
       dirty = false;
       const { clientWidth: w, clientHeight: h } = canvas;
@@ -80,7 +90,7 @@ export function mountRenderer(
         canvas.width = view.w;
         canvas.height = view.h;
         scene.resize(view);
-      } else if (cover && paintedCrust === isCrust()) {
+      } else if (cover && paintedLayer === currentLayer) {
         // The first ResizeObserver delivery and font readiness can invalidate
         // an already complete frame without changing its camera or geology.
         canvas.dataset.painted = 'ready';
@@ -92,7 +102,7 @@ export function mountRenderer(
     previous = now;
     const ready = scene.draw(delta, drones(), motion.matches, cinematic);
     if (cover) {
-      paintedCrust = ready ? isCrust() : undefined;
+      paintedLayer = ready ? currentLayer : undefined;
       canvas.dataset.painted = ready ? 'ready' : 'fallback';
     }
     if (cover || !motion.matches || scene.hasEffects()) schedule();

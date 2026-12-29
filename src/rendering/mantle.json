@@ -1,0 +1,2217 @@
+{
+  "schemaVersion": "1.1-mantle",
+  "id": "deeper-mantle",
+  "version": "1.1",
+  "revision": "V01.1",
+  "base": "#0c0812",
+  "loopMs": 10560,
+  "contactOpacity": {
+    "idle": 0.53,
+    "digging": 1
+  },
+  "mantleEffects": {
+    "fissure-emission": {
+      "reducedMotionFrame": 0,
+      "phaseOffsetsMs": [
+        0,
+        660,
+        1320,
+        1980
+      ]
+    },
+    "lava-flow": {
+      "reducedMotionFrame": 0,
+      "phaseOffsetsMs": [
+        0,
+        1100
+      ]
+    },
+    "ember": {
+      "reducedMotionVisible": false,
+      "maxDensity": 10
+    },
+    "steam": {
+      "reducedMotionVisible": false,
+      "phaseOffsetsMs": [
+        0,
+        960
+      ]
+    }
+  },
+  "assets": {
+    "far-cavern": {
+      "width": 960,
+      "height": 688,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "upper-vault": {
+      "width": 390,
+      "height": 340,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "industrial-far": {
+      "width": 770,
+      "height": 279,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "lift": {
+      "width": 21,
+      "height": 35,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "rope": {
+      "width": 21,
+      "height": 1,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "midground": {
+      "width": 960,
+      "height": 210,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "wall-left": {
+      "width": 230,
+      "height": 355,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "wall-right": {
+      "width": 252,
+      "height": 355,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "buttress-left": {
+      "width": 100,
+      "height": 128,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "buttress-right": {
+      "width": 100,
+      "height": 128,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "ledge-left": {
+      "width": 148,
+      "height": 183,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "ledge-right": {
+      "width": 148,
+      "height": 183,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "excavation": {
+      "width": 620,
+      "height": 214,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "fault": {
+      "width": 960,
+      "height": 430,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "excavation-bed": {
+      "width": 324,
+      "height": 105,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "support-left": {
+      "width": 183,
+      "height": 97,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "support-right": {
+      "width": 180,
+      "height": 97,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "contact-rock-left": {
+      "width": 145,
+      "height": 108,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "contact-rock-right": {
+      "width": 145,
+      "height": 108,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "scree": {
+      "width": 233,
+      "height": 65,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "foreground": {
+      "width": 960,
+      "height": 334,
+      "frames": 1,
+      "effects": false,
+      "critical": true
+    },
+    "track-shadow": {
+      "width": 71,
+      "height": 23,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "chain": {
+      "width": 4,
+      "height": 8,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "lantern": {
+      "width": 19,
+      "height": 42,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "crystals": {
+      "width": 45,
+      "height": 43,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "rubble": {
+      "width": 55,
+      "height": 29,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "shards": {
+      "width": 22,
+      "height": 23,
+      "frames": 1,
+      "effects": false,
+      "critical": false
+    },
+    "flame": {
+      "width": 7,
+      "height": 9,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 160
+    },
+    "lighting": {
+      "width": 69,
+      "height": 69,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "aura": {
+      "width": 61,
+      "height": 61,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "glint": {
+      "width": 11,
+      "height": 11,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 220
+    },
+    "beacon": {
+      "width": 5,
+      "height": 5,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 420
+    },
+    "contact": {
+      "width": 117,
+      "height": 117,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "impact-light": {
+      "width": 143,
+      "height": 107,
+      "frames": 1,
+      "effects": true,
+      "critical": false
+    },
+    "strike": {
+      "width": 141,
+      "height": 60,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 95
+    },
+    "chip": {
+      "width": 7,
+      "height": 6,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 120
+    },
+    "dust": {
+      "width": 3,
+      "height": 3,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 280
+    },
+    "fissure-emission": {
+      "width": 32,
+      "height": 96,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 660
+    },
+    "lava-flow": {
+      "width": 48,
+      "height": 48,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 550
+    },
+    "ember": {
+      "width": 4,
+      "height": 4,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 240
+    },
+    "steam": {
+      "width": 24,
+      "height": 32,
+      "frames": 4,
+      "effects": true,
+      "critical": false,
+      "frameMs": 480
+    }
+  },
+  "views": {
+    "375x667": {
+      "native": [
+        338,
+        601
+      ],
+      "scale": 1.1111111111111112,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 57,
+      "externalCastBeforeIndex": 57,
+      "minerFeet": [
+        [
+          -143,
+          -65
+        ],
+        [
+          143,
+          -65
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -147,
+          -65
+        ],
+        [
+          147,
+          -65
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -124,
+          -159
+        ],
+        [
+          119,
+          -149
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 74,
+      "template": "portrait",
+      "overrides": []
+    },
+    "390x844": {
+      "native": [
+        335,
+        724
+      ],
+      "scale": 1.1666666666666667,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 57,
+      "externalCastBeforeIndex": 57,
+      "minerFeet": [
+        [
+          -143,
+          -65
+        ],
+        [
+          143,
+          -65
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -147,
+          -65
+        ],
+        [
+          147,
+          -65
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -124,
+          -159
+        ],
+        [
+          119,
+          -149
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 74,
+      "template": "portrait",
+      "overrides": [
+        {
+          "asset": "crystals",
+          "x": -164,
+          "y": 117,
+          "opacity": 1,
+          "z": 43
+        },
+        {
+          "asset": "aura",
+          "x": -174,
+          "y": 93,
+          "opacity": 0.73,
+          "z": 45
+        },
+        {
+          "asset": "glint",
+          "x": -149,
+          "y": 118,
+          "opacity": 0.0,
+          "frame": 3,
+          "z": 46
+        },
+        {
+          "asset": "chain",
+          "x": -126,
+          "y": -367,
+          "opacity": 1,
+          "repeatY": 22,
+          "stepY": 8,
+          "z": 49
+        },
+        {
+          "asset": "chain",
+          "x": 117,
+          "y": -365,
+          "opacity": 1,
+          "repeatY": 23,
+          "stepY": 8,
+          "z": 53
+        }
+      ]
+    },
+    "430x932": {
+      "native": [
+        359,
+        777
+      ],
+      "scale": 1.2,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 57,
+      "externalCastBeforeIndex": 57,
+      "minerFeet": [
+        [
+          -143,
+          -65
+        ],
+        [
+          143,
+          -65
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -147,
+          -65
+        ],
+        [
+          147,
+          -65
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -124,
+          -159
+        ],
+        [
+          119,
+          -149
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 74,
+      "template": "portrait",
+      "overrides": [
+        {
+          "asset": "crystals",
+          "x": -176,
+          "y": 117,
+          "opacity": 1,
+          "z": 43
+        },
+        {
+          "asset": "aura",
+          "x": -186,
+          "y": 93,
+          "opacity": 0.73,
+          "z": 45
+        },
+        {
+          "asset": "glint",
+          "x": -161,
+          "y": 118,
+          "opacity": 0.0,
+          "frame": 3,
+          "z": 46
+        },
+        {
+          "asset": "chain",
+          "x": -126,
+          "y": -391,
+          "opacity": 1,
+          "repeatY": 25,
+          "stepY": 8,
+          "z": 49
+        },
+        {
+          "asset": "chain",
+          "x": 117,
+          "y": -389,
+          "opacity": 1,
+          "repeatY": 26,
+          "stepY": 8,
+          "z": 53
+        }
+      ]
+    },
+    "768x1024": {
+      "native": [
+        384,
+        512
+      ],
+      "scale": 2,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 57,
+      "externalCastBeforeIndex": 57,
+      "minerFeet": [
+        [
+          -143,
+          -42
+        ],
+        [
+          143,
+          -42
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -147,
+          -42
+        ],
+        [
+          147,
+          -42
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -124,
+          -159
+        ],
+        [
+          119,
+          -149
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 74,
+      "template": "portrait",
+      "overrides": [
+        {
+          "asset": "buttress-left",
+          "x": -196,
+          "y": -31,
+          "opacity": 1,
+          "z": 39
+        },
+        {
+          "asset": "buttress-right",
+          "x": 96,
+          "y": -23,
+          "opacity": 1,
+          "z": 40
+        },
+        {
+          "asset": "ledge-left",
+          "x": -242,
+          "y": -92,
+          "opacity": 1,
+          "z": 41
+        },
+        {
+          "asset": "ledge-right",
+          "x": 94,
+          "y": -92,
+          "opacity": 1,
+          "z": 42
+        },
+        {
+          "asset": "crystals",
+          "x": -188,
+          "y": 117,
+          "opacity": 1,
+          "z": 43
+        },
+        {
+          "asset": "aura",
+          "x": -198,
+          "y": 93,
+          "opacity": 0.73,
+          "z": 45
+        },
+        {
+          "asset": "glint",
+          "x": -173,
+          "y": 118,
+          "opacity": 0.0,
+          "frame": 3,
+          "z": 46
+        },
+        {
+          "asset": "chain",
+          "x": -126,
+          "y": -263,
+          "opacity": 1,
+          "repeatY": 9,
+          "stepY": 8,
+          "z": 49
+        },
+        {
+          "asset": "chain",
+          "x": 117,
+          "y": -261,
+          "opacity": 1,
+          "repeatY": 10,
+          "stepY": 8,
+          "z": 53
+        }
+      ]
+    },
+    "1280x720": {
+      "native": [
+        640,
+        360
+      ],
+      "scale": 2,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 61,
+      "externalCastBeforeIndex": 61,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -154,
+          -17
+        ],
+        [
+          154,
+          -17
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -107,
+          -105
+        ],
+        [
+          108,
+          -99
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 77,
+      "template": "landscape",
+      "overrides": []
+    },
+    "1440x900": {
+      "native": [
+        720,
+        450
+      ],
+      "scale": 2,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 61,
+      "externalCastBeforeIndex": 61,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -154,
+          -17
+        ],
+        [
+          154,
+          -17
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -107,
+          -105
+        ],
+        [
+          108,
+          -99
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 77,
+      "template": "landscape",
+      "overrides": [
+        {
+          "asset": "midground",
+          "x": -480,
+          "y": -225,
+          "opacity": 1,
+          "z": 31
+        },
+        {
+          "asset": "chain",
+          "x": -194,
+          "y": -230,
+          "opacity": 1,
+          "repeatY": 9,
+          "stepY": 8,
+          "z": 39
+        },
+        {
+          "asset": "wall-left",
+          "x": -368,
+          "y": -167,
+          "opacity": 1,
+          "z": 40
+        },
+        {
+          "asset": "aura",
+          "x": -356,
+          "y": -77,
+          "opacity": 0.73,
+          "z": 49
+        },
+        {
+          "asset": "glint",
+          "x": -331,
+          "y": -52,
+          "opacity": 1.0,
+          "frame": 1,
+          "z": 50
+        },
+        {
+          "asset": "chain",
+          "x": -109,
+          "y": -225,
+          "opacity": 1,
+          "repeatY": 11,
+          "stepY": 8,
+          "z": 53
+        },
+        {
+          "asset": "chain",
+          "x": 106,
+          "y": -227,
+          "opacity": 1,
+          "repeatY": 12,
+          "stepY": 8,
+          "z": 57
+        }
+      ]
+    },
+    "1920x1080": {
+      "native": [
+        640,
+        360
+      ],
+      "scale": 3,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 61,
+      "externalCastBeforeIndex": 61,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -154,
+          -17
+        ],
+        [
+          154,
+          -17
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -107,
+          -105
+        ],
+        [
+          108,
+          -99
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 77,
+      "template": "landscape",
+      "overrides": []
+    },
+    "2560x1080": {
+      "native": [
+        854,
+        360
+      ],
+      "scale": 3,
+      "cropLeft": 1,
+      "cropTop": 0,
+      "externalCastBeforeZ": 61,
+      "externalCastBeforeIndex": 61,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -154,
+          -17
+        ],
+        [
+          154,
+          -17
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -107,
+          -105
+        ],
+        [
+          108,
+          -99
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 77,
+      "template": "landscape",
+      "overrides": [
+        {
+          "asset": "chain",
+          "x": -261,
+          "y": -182,
+          "opacity": 1,
+          "repeatY": 3,
+          "stepY": 8,
+          "z": 39
+        },
+        {
+          "asset": "wall-left",
+          "x": -435,
+          "y": -167,
+          "opacity": 1,
+          "z": 40
+        },
+        {
+          "asset": "wall-right",
+          "x": 183,
+          "y": -167,
+          "opacity": 1,
+          "z": 41
+        },
+        {
+          "asset": "aura",
+          "x": -423,
+          "y": -77,
+          "opacity": 0.73,
+          "z": 49
+        },
+        {
+          "asset": "glint",
+          "x": -398,
+          "y": -52,
+          "opacity": 1.0,
+          "frame": 1,
+          "z": 50
+        },
+        {
+          "asset": "aura",
+          "x": 359,
+          "y": -69,
+          "opacity": 0.73,
+          "z": 51
+        },
+        {
+          "asset": "glint",
+          "x": 384,
+          "y": -44,
+          "opacity": 0.0,
+          "frame": 3,
+          "z": 52
+        }
+      ]
+    },
+    "844x390": {
+      "native": [
+        844,
+        390
+      ],
+      "scale": 1,
+      "cropLeft": 0,
+      "cropTop": 0,
+      "externalCastBeforeZ": 61,
+      "externalCastBeforeIndex": 61,
+      "minerFeet": [
+        [
+          -150,
+          -17
+        ],
+        [
+          150,
+          -17
+        ]
+      ],
+      "alternateFeet": [
+        [
+          -154,
+          -17
+        ],
+        [
+          154,
+          -17
+        ]
+      ],
+      "lanternCenters": [
+        [
+          -107,
+          -105
+        ],
+        [
+          108,
+          -99
+        ]
+      ],
+      "authoredExternalCastBeforeZ": 77,
+      "template": "landscape",
+      "overrides": [
+        {
+          "asset": "chain",
+          "x": -256,
+          "y": -198,
+          "opacity": 1,
+          "repeatY": 5,
+          "stepY": 8,
+          "z": 39
+        },
+        {
+          "asset": "wall-left",
+          "x": -430,
+          "y": -167,
+          "opacity": 1,
+          "z": 40
+        },
+        {
+          "asset": "wall-right",
+          "x": 178,
+          "y": -167,
+          "opacity": 1,
+          "z": 41
+        },
+        {
+          "asset": "aura",
+          "x": -418,
+          "y": -77,
+          "opacity": 0.73,
+          "z": 49
+        },
+        {
+          "asset": "glint",
+          "x": -393,
+          "y": -52,
+          "opacity": 1.0,
+          "frame": 1,
+          "z": 50
+        },
+        {
+          "asset": "aura",
+          "x": 354,
+          "y": -69,
+          "opacity": 0.73,
+          "z": 51
+        },
+        {
+          "asset": "glint",
+          "x": 379,
+          "y": -44,
+          "opacity": 0.0,
+          "frame": 3,
+          "z": 52
+        },
+        {
+          "asset": "chain",
+          "x": -109,
+          "y": -201,
+          "opacity": 1,
+          "repeatY": 8,
+          "stepY": 8,
+          "z": 53
+        },
+        {
+          "asset": "chain",
+          "x": 106,
+          "y": -195,
+          "opacity": 1,
+          "repeatY": 8,
+          "stepY": 8,
+          "z": 57
+        }
+      ]
+    }
+  },
+  "templates": {
+    "portrait": [
+      {
+        "asset": "far-cavern",
+        "x": -480,
+        "y": -400,
+        "opacity": 1,
+        "z": 0
+      },
+      {
+        "asset": "upper-vault",
+        "x": -195,
+        "y": -400,
+        "opacity": 1,
+        "z": 1
+      },
+      {
+        "asset": "industrial-far",
+        "x": -385,
+        "y": -177,
+        "opacity": 0.81,
+        "z": 2
+      },
+      {
+        "asset": "rope",
+        "x": -112,
+        "y": -78,
+        "opacity": 0.81,
+        "repeatY": 7,
+        "stepY": 1,
+        "z": 3
+      },
+      {
+        "asset": "lift",
+        "x": -112,
+        "y": -71,
+        "opacity": 0.81,
+        "z": 4
+      },
+      {
+        "asset": "beacon",
+        "x": -237,
+        "y": -133,
+        "opacity": 1,
+        "frame": 0,
+        "parallax": 0.28,
+        "z": 5
+      },
+      {
+        "asset": "beacon",
+        "x": -144,
+        "y": -135,
+        "opacity": 1,
+        "frame": 1,
+        "parallax": 0.28,
+        "z": 6
+      },
+      {
+        "asset": "beacon",
+        "x": 173,
+        "y": -88,
+        "opacity": 1,
+        "frame": 2,
+        "parallax": 0.28,
+        "z": 7
+      },
+      {
+        "asset": "beacon",
+        "x": 266,
+        "y": -135,
+        "opacity": 1,
+        "frame": 3,
+        "parallax": 0.28,
+        "z": 8
+      },
+      {
+        "asset": "beacon",
+        "x": -104,
+        "y": -54,
+        "opacity": 1,
+        "frame": 0,
+        "parallax": 0.28,
+        "z": 9
+      },
+      {
+        "asset": "fissure-emission",
+        "x": -158,
+        "y": -195,
+        "opacity": 0.72,
+        "frame": 0,
+        "z": 10
+      },
+      {
+        "asset": "fissure-emission",
+        "x": 126,
+        "y": -185,
+        "opacity": 0.7,
+        "frame": 1,
+        "z": 11
+      },
+      {
+        "asset": "fissure-emission",
+        "x": -260,
+        "y": -140,
+        "opacity": 0.68,
+        "frame": 2,
+        "z": 12
+      },
+      {
+        "asset": "fissure-emission",
+        "x": 228,
+        "y": -135,
+        "opacity": 0.68,
+        "frame": 3,
+        "z": 13
+      },
+      {
+        "asset": "lava-flow",
+        "x": -186,
+        "y": -55,
+        "opacity": 0.65,
+        "frame": 0,
+        "z": 14
+      },
+      {
+        "asset": "lava-flow",
+        "x": 138,
+        "y": -52,
+        "opacity": 0.65,
+        "frame": 2,
+        "z": 15
+      },
+      {
+        "asset": "steam",
+        "x": -162,
+        "y": -110,
+        "opacity": 0.55,
+        "frame": 0,
+        "z": 16
+      },
+      {
+        "asset": "steam",
+        "x": 138,
+        "y": -104,
+        "opacity": 0.55,
+        "frame": 2,
+        "z": 17
+      },
+      {
+        "asset": "ember",
+        "x": -136,
+        "y": -34,
+        "opacity": 0.85,
+        "frame": 0,
+        "z": 18
+      },
+      {
+        "asset": "ember",
+        "x": -118,
+        "y": -96,
+        "opacity": 0.7,
+        "frame": 1,
+        "z": 19
+      },
+      {
+        "asset": "ember",
+        "x": -152,
+        "y": 18,
+        "opacity": 0.8,
+        "frame": 2,
+        "z": 20
+      },
+      {
+        "asset": "ember",
+        "x": 128,
+        "y": -28,
+        "opacity": 0.85,
+        "frame": 3,
+        "z": 21
+      },
+      {
+        "asset": "ember",
+        "x": 114,
+        "y": -92,
+        "opacity": 0.72,
+        "frame": 0,
+        "z": 22
+      },
+      {
+        "asset": "ember",
+        "x": 148,
+        "y": 22,
+        "opacity": 0.78,
+        "frame": 1,
+        "z": 23
+      },
+      {
+        "asset": "ember",
+        "x": -224,
+        "y": -48,
+        "opacity": 0.75,
+        "frame": 2,
+        "z": 24
+      },
+      {
+        "asset": "ember",
+        "x": 216,
+        "y": -42,
+        "opacity": 0.75,
+        "frame": 3,
+        "z": 25
+      },
+      {
+        "asset": "ember",
+        "x": -290,
+        "y": 10,
+        "opacity": 0.65,
+        "frame": 0,
+        "z": 26
+      },
+      {
+        "asset": "ember",
+        "x": 284,
+        "y": 14,
+        "opacity": 0.65,
+        "frame": 1,
+        "z": 27
+      },
+      {
+        "asset": "dust",
+        "x": -144,
+        "y": -140,
+        "opacity": 0.45,
+        "frame": 0,
+        "z": 28,
+        "count": 4
+      },
+      {
+        "asset": "excavation",
+        "x": -310,
+        "y": -67,
+        "opacity": 1,
+        "z": 32
+      },
+      {
+        "asset": "fault",
+        "x": -480,
+        "y": -21,
+        "opacity": 1,
+        "z": 33
+      },
+      {
+        "asset": "excavation-bed",
+        "x": -156,
+        "y": 20,
+        "opacity": 1,
+        "z": 34
+      },
+      {
+        "asset": "support-left",
+        "x": -181,
+        "y": 9,
+        "opacity": 1,
+        "z": 35
+      },
+      {
+        "asset": "support-right",
+        "x": 1,
+        "y": 9,
+        "opacity": 1,
+        "z": 36
+      },
+      {
+        "asset": "track-shadow",
+        "x": -103,
+        "y": 47,
+        "opacity": 1,
+        "z": 37
+      },
+      {
+        "asset": "track-shadow",
+        "x": 33,
+        "y": 47,
+        "opacity": 1,
+        "z": 38
+      },
+      {
+        "asset": "buttress-left",
+        "x": -196,
+        "y": -54,
+        "opacity": 1,
+        "z": 39
+      },
+      {
+        "asset": "buttress-right",
+        "x": 96,
+        "y": -46,
+        "opacity": 1,
+        "z": 40
+      },
+      {
+        "asset": "ledge-left",
+        "x": -242,
+        "y": -115,
+        "opacity": 1,
+        "z": 41
+      },
+      {
+        "asset": "ledge-right",
+        "x": 94,
+        "y": -115,
+        "opacity": 1,
+        "z": 42
+      },
+      {
+        "asset": "crystals",
+        "x": -165,
+        "y": 117,
+        "opacity": 1,
+        "z": 43
+      },
+      {
+        "asset": "shards",
+        "x": 116,
+        "y": 151,
+        "opacity": 1,
+        "z": 44
+      },
+      {
+        "asset": "aura",
+        "x": -175,
+        "y": 93,
+        "opacity": 0.73,
+        "z": 45
+      },
+      {
+        "asset": "glint",
+        "x": -150,
+        "y": 118,
+        "opacity": 0.0,
+        "frame": 3,
+        "z": 46
+      },
+      {
+        "asset": "aura",
+        "x": 97,
+        "y": 124,
+        "opacity": 0.73,
+        "z": 47
+      },
+      {
+        "asset": "glint",
+        "x": 122,
+        "y": 149,
+        "opacity": 0.0,
+        "frame": 3,
+        "z": 48
+      },
+      {
+        "asset": "chain",
+        "x": -126,
+        "y": -303,
+        "opacity": 1,
+        "repeatY": 14,
+        "stepY": 8,
+        "z": 49
+      },
+      {
+        "asset": "lantern",
+        "x": -133,
+        "y": -191,
+        "opacity": 1,
+        "z": 50
+      },
+      {
+        "asset": "lighting",
+        "x": -158,
+        "y": -193,
+        "opacity": 0.8,
+        "z": 51
+      },
+      {
+        "asset": "flame",
+        "x": -127,
+        "y": -163,
+        "opacity": 1,
+        "frame": 0,
+        "z": 52
+      },
+      {
+        "asset": "chain",
+        "x": 117,
+        "y": -301,
+        "opacity": 1,
+        "repeatY": 15,
+        "stepY": 8,
+        "z": 53
+      },
+      {
+        "asset": "lantern",
+        "x": 110,
+        "y": -181,
+        "opacity": 1,
+        "z": 54
+      },
+      {
+        "asset": "lighting",
+        "x": 85,
+        "y": -183,
+        "opacity": 0.95146,
+        "z": 55
+      },
+      {
+        "asset": "flame",
+        "x": 116,
+        "y": -153,
+        "opacity": 1,
+        "frame": 1,
+        "z": 56
+      },
+      {
+        "asset": "contact-rock-left",
+        "x": -144,
+        "y": 32,
+        "opacity": 1,
+        "z": 57
+      },
+      {
+        "asset": "contact-rock-right",
+        "x": 1,
+        "y": 32,
+        "opacity": 1,
+        "z": 58
+      },
+      {
+        "asset": "scree",
+        "x": -109,
+        "y": 74,
+        "opacity": 1,
+        "z": 59
+      },
+      {
+        "asset": "contact",
+        "x": -58,
+        "y": 57,
+        "opacity": 1,
+        "z": 60
+      },
+      {
+        "asset": "impact-light",
+        "x": -71,
+        "y": 48,
+        "opacity": 0.93,
+        "when": "digging",
+        "z": 61
+      },
+      {
+        "asset": "strike",
+        "x": -70,
+        "y": 55,
+        "opacity": 0.98,
+        "frame": 0,
+        "when": "digging",
+        "z": 62
+      },
+      {
+        "asset": "chip",
+        "x": -8,
+        "y": 112,
+        "opacity": 1.0,
+        "frame": 0,
+        "when": "digging",
+        "z": 63
+      },
+      {
+        "asset": "chip",
+        "x": 15,
+        "y": 87,
+        "opacity": 0.789,
+        "frame": 0,
+        "when": "digging",
+        "z": 64
+      },
+      {
+        "asset": "chip",
+        "x": -24,
+        "y": 73,
+        "opacity": 0.578,
+        "frame": 1,
+        "when": "digging",
+        "z": 65
+      },
+      {
+        "asset": "chip",
+        "x": 34,
+        "y": 72,
+        "opacity": 0.367,
+        "frame": 2,
+        "when": "digging",
+        "z": 66
+      },
+      {
+        "asset": "chip",
+        "x": -45,
+        "y": 87,
+        "opacity": 0.156,
+        "frame": 3,
+        "when": "digging",
+        "z": 67
+      },
+      {
+        "asset": "chip",
+        "x": 11,
+        "y": 102,
+        "opacity": 0.945,
+        "frame": 0,
+        "when": "digging",
+        "z": 68
+      },
+      {
+        "asset": "chip",
+        "x": -21,
+        "y": 70,
+        "opacity": 0.734,
+        "frame": 1,
+        "when": "digging",
+        "z": 69
+      },
+      {
+        "asset": "chip",
+        "x": 33,
+        "y": 56,
+        "opacity": 0.523,
+        "frame": 1,
+        "when": "digging",
+        "z": 70
+      },
+      {
+        "asset": "chip",
+        "x": -47,
+        "y": 61,
+        "opacity": 0.312,
+        "frame": 2,
+        "when": "digging",
+        "z": 71
+      },
+      {
+        "asset": "chip",
+        "x": 61,
+        "y": 89,
+        "opacity": 0.101,
+        "frame": 3,
+        "when": "digging",
+        "z": 72
+      }
+    ],
+    "landscape": [
+      {
+        "asset": "far-cavern",
+        "x": -480,
+        "y": -400,
+        "opacity": 1,
+        "z": 0
+      },
+      {
+        "asset": "industrial-far",
+        "x": -385,
+        "y": -152,
+        "opacity": 0.81,
+        "z": 1
+      },
+      {
+        "asset": "rope",
+        "x": -112,
+        "y": -53,
+        "opacity": 0.81,
+        "repeatY": 7,
+        "stepY": 1,
+        "z": 2
+      },
+      {
+        "asset": "lift",
+        "x": -112,
+        "y": -46,
+        "opacity": 0.81,
+        "z": 3
+      },
+      {
+        "asset": "beacon",
+        "x": -237,
+        "y": -108,
+        "opacity": 1,
+        "frame": 0,
+        "parallax": 0.28,
+        "z": 4
+      },
+      {
+        "asset": "beacon",
+        "x": -144,
+        "y": -110,
+        "opacity": 1,
+        "frame": 1,
+        "parallax": 0.28,
+        "z": 5
+      },
+      {
+        "asset": "beacon",
+        "x": 173,
+        "y": -63,
+        "opacity": 1,
+        "frame": 2,
+        "parallax": 0.28,
+        "z": 6
+      },
+      {
+        "asset": "beacon",
+        "x": 266,
+        "y": -110,
+        "opacity": 1,
+        "frame": 3,
+        "parallax": 0.28,
+        "z": 7
+      },
+      {
+        "asset": "beacon",
+        "x": -104,
+        "y": -29,
+        "opacity": 1,
+        "frame": 0,
+        "parallax": 0.28,
+        "z": 8
+      },
+      {
+        "asset": "fissure-emission",
+        "x": -158,
+        "y": -195,
+        "opacity": 0.72,
+        "frame": 0,
+        "z": 9
+      },
+      {
+        "asset": "fissure-emission",
+        "x": 126,
+        "y": -185,
+        "opacity": 0.7,
+        "frame": 1,
+        "z": 10
+      },
+      {
+        "asset": "fissure-emission",
+        "x": -260,
+        "y": -140,
+        "opacity": 0.68,
+        "frame": 2,
+        "z": 11
+      },
+      {
+        "asset": "fissure-emission",
+        "x": 228,
+        "y": -135,
+        "opacity": 0.68,
+        "frame": 3,
+        "z": 12
+      },
+      {
+        "asset": "lava-flow",
+        "x": -186,
+        "y": -55,
+        "opacity": 0.65,
+        "frame": 0,
+        "z": 13
+      },
+      {
+        "asset": "lava-flow",
+        "x": 138,
+        "y": -52,
+        "opacity": 0.65,
+        "frame": 2,
+        "z": 14
+      },
+      {
+        "asset": "steam",
+        "x": -162,
+        "y": -110,
+        "opacity": 0.55,
+        "frame": 0,
+        "z": 15
+      },
+      {
+        "asset": "steam",
+        "x": 138,
+        "y": -104,
+        "opacity": 0.55,
+        "frame": 2,
+        "z": 16
+      },
+      {
+        "asset": "ember",
+        "x": -136,
+        "y": -34,
+        "opacity": 0.85,
+        "frame": 0,
+        "z": 17
+      },
+      {
+        "asset": "ember",
+        "x": -118,
+        "y": -96,
+        "opacity": 0.7,
+        "frame": 1,
+        "z": 18
+      },
+      {
+        "asset": "ember",
+        "x": -152,
+        "y": 18,
+        "opacity": 0.8,
+        "frame": 2,
+        "z": 19
+      },
+      {
+        "asset": "ember",
+        "x": 128,
+        "y": -28,
+        "opacity": 0.85,
+        "frame": 3,
+        "z": 20
+      },
+      {
+        "asset": "ember",
+        "x": 114,
+        "y": -92,
+        "opacity": 0.72,
+        "frame": 0,
+        "z": 21
+      },
+      {
+        "asset": "ember",
+        "x": 148,
+        "y": 22,
+        "opacity": 0.78,
+        "frame": 1,
+        "z": 22
+      },
+      {
+        "asset": "ember",
+        "x": -224,
+        "y": -48,
+        "opacity": 0.75,
+        "frame": 2,
+        "z": 23
+      },
+      {
+        "asset": "ember",
+        "x": 216,
+        "y": -42,
+        "opacity": 0.75,
+        "frame": 3,
+        "z": 24
+      },
+      {
+        "asset": "ember",
+        "x": -290,
+        "y": 10,
+        "opacity": 0.65,
+        "frame": 0,
+        "z": 25
+      },
+      {
+        "asset": "ember",
+        "x": 284,
+        "y": 14,
+        "opacity": 0.65,
+        "frame": 1,
+        "z": 26
+      },
+      {
+        "asset": "dust",
+        "x": -144,
+        "y": -140,
+        "opacity": 0.45,
+        "frame": 0,
+        "z": 27,
+        "count": 4
+      },
+      {
+        "asset": "midground",
+        "x": -480,
+        "y": -211,
+        "opacity": 1,
+        "z": 31
+      },
+      {
+        "asset": "excavation",
+        "x": -310,
+        "y": -67,
+        "opacity": 1,
+        "z": 32
+      },
+      {
+        "asset": "fault",
+        "x": -480,
+        "y": -21,
+        "opacity": 1,
+        "z": 33
+      },
+      {
+        "asset": "excavation-bed",
+        "x": -156,
+        "y": 20,
+        "opacity": 1,
+        "z": 34
+      },
+      {
+        "asset": "support-left",
+        "x": -181,
+        "y": 9,
+        "opacity": 1,
+        "z": 35
+      },
+      {
+        "asset": "support-right",
+        "x": 1,
+        "y": 9,
+        "opacity": 1,
+        "z": 36
+      },
+      {
+        "asset": "track-shadow",
+        "x": -103,
+        "y": 47,
+        "opacity": 1,
+        "z": 37
+      },
+      {
+        "asset": "track-shadow",
+        "x": 33,
+        "y": 47,
+        "opacity": 1,
+        "z": 38
+      },
+      {
+        "asset": "chain",
+        "x": -191,
+        "y": -182,
+        "opacity": 1,
+        "repeatY": 3,
+        "stepY": 8,
+        "z": 39
+      },
+      {
+        "asset": "wall-left",
+        "x": -365,
+        "y": -167,
+        "opacity": 1,
+        "z": 40
+      },
+      {
+        "asset": "wall-right",
+        "x": 142,
+        "y": -167,
+        "opacity": 1,
+        "z": 41
+      },
+      {
+        "asset": "ledge-left",
+        "x": -249,
+        "y": -67,
+        "opacity": 1,
+        "z": 42
+      },
+      {
+        "asset": "ledge-right",
+        "x": 101,
+        "y": -67,
+        "opacity": 1,
+        "z": 43
+      },
+      {
+        "asset": "foreground",
+        "x": -480,
+        "y": 26,
+        "opacity": 1,
+        "parallax": 1.08,
+        "z": 44
+      },
+      {
+        "asset": "aura",
+        "x": -236,
+        "y": 21,
+        "opacity": 0.73,
+        "z": 45
+      },
+      {
+        "asset": "glint",
+        "x": -211,
+        "y": 46,
+        "opacity": 0.0,
+        "frame": 3,
+        "z": 46
+      },
+      {
+        "asset": "aura",
+        "x": 175,
+        "y": 7,
+        "opacity": 0.73,
+        "z": 47
+      },
+      {
+        "asset": "glint",
+        "x": 200,
+        "y": 32,
+        "opacity": 0.0,
+        "frame": 3,
+        "z": 48
+      },
+      {
+        "asset": "aura",
+        "x": -353,
+        "y": -77,
+        "opacity": 0.73,
+        "z": 49
+      },
+      {
+        "asset": "glint",
+        "x": -328,
+        "y": -52,
+        "opacity": 1.0,
+        "frame": 1,
+        "z": 50
+      },
+      {
+        "asset": "aura",
+        "x": 318,
+        "y": -69,
+        "opacity": 0.73,
+        "z": 51
+      },
+      {
+        "asset": "glint",
+        "x": 343,
+        "y": -44,
+        "opacity": 0.0,
+        "frame": 3,
+        "z": 52
+      },
+      {
+        "asset": "chain",
+        "x": -109,
+        "y": -185,
+        "opacity": 1,
+        "repeatY": 6,
+        "stepY": 8,
+        "z": 53
+      },
+      {
+        "asset": "lantern",
+        "x": -116,
+        "y": -137,
+        "opacity": 1,
+        "z": 54
+      },
+      {
+        "asset": "lighting",
+        "x": -141,
+        "y": -139,
+        "opacity": 0.8,
+        "z": 55
+      },
+      {
+        "asset": "flame",
+        "x": -110,
+        "y": -109,
+        "opacity": 1,
+        "frame": 0,
+        "z": 56
+      },
+      {
+        "asset": "chain",
+        "x": 106,
+        "y": -187,
+        "opacity": 1,
+        "repeatY": 7,
+        "stepY": 8,
+        "z": 57
+      },
+      {
+        "asset": "lantern",
+        "x": 99,
+        "y": -131,
+        "opacity": 1,
+        "z": 58
+      },
+      {
+        "asset": "lighting",
+        "x": 74,
+        "y": -133,
+        "opacity": 0.95146,
+        "z": 59
+      },
+      {
+        "asset": "flame",
+        "x": 105,
+        "y": -103,
+        "opacity": 1,
+        "frame": 1,
+        "z": 60
+      },
+      {
+        "asset": "contact-rock-left",
+        "x": -144,
+        "y": 32,
+        "opacity": 1,
+        "z": 61
+      },
+      {
+        "asset": "contact-rock-right",
+        "x": 1,
+        "y": 32,
+        "opacity": 1,
+        "z": 62
+      },
+      {
+        "asset": "scree",
+        "x": -109,
+        "y": 74,
+        "opacity": 1,
+        "z": 63
+      },
+      {
+        "asset": "contact",
+        "x": -58,
+        "y": 57,
+        "opacity": 1,
+        "z": 64
+      },
+      {
+        "asset": "impact-light",
+        "x": -71,
+        "y": 48,
+        "opacity": 0.93,
+        "when": "digging",
+        "z": 65
+      },
+      {
+        "asset": "strike",
+        "x": -70,
+        "y": 55,
+        "opacity": 0.98,
+        "frame": 0,
+        "when": "digging",
+        "z": 66
+      },
+      {
+        "asset": "chip",
+        "x": -8,
+        "y": 112,
+        "opacity": 1.0,
+        "frame": 0,
+        "when": "digging",
+        "z": 67
+      },
+      {
+        "asset": "chip",
+        "x": 15,
+        "y": 87,
+        "opacity": 0.789,
+        "frame": 0,
+        "when": "digging",
+        "z": 68
+      },
+      {
+        "asset": "chip",
+        "x": -24,
+        "y": 73,
+        "opacity": 0.578,
+        "frame": 1,
+        "when": "digging",
+        "z": 69
+      },
+      {
+        "asset": "chip",
+        "x": 34,
+        "y": 72,
+        "opacity": 0.367,
+        "frame": 2,
+        "when": "digging",
+        "z": 70
+      },
+      {
+        "asset": "chip",
+        "x": -45,
+        "y": 87,
+        "opacity": 0.156,
+        "frame": 3,
+        "when": "digging",
+        "z": 71
+      },
+      {
+        "asset": "chip",
+        "x": 11,
+        "y": 102,
+        "opacity": 0.945,
+        "frame": 0,
+        "when": "digging",
+        "z": 72
+      },
+      {
+        "asset": "chip",
+        "x": -21,
+        "y": 70,
+        "opacity": 0.734,
+        "frame": 1,
+        "when": "digging",
+        "z": 73
+      },
+      {
+        "asset": "chip",
+        "x": 33,
+        "y": 56,
+        "opacity": 0.523,
+        "frame": 1,
+        "when": "digging",
+        "z": 74
+      },
+      {
+        "asset": "chip",
+        "x": -47,
+        "y": 61,
+        "opacity": 0.312,
+        "frame": 2,
+        "when": "digging",
+        "z": 75
+      },
+      {
+        "asset": "chip",
+        "x": 61,
+        "y": 89,
+        "opacity": 0.101,
+        "frame": 3,
+        "when": "digging",
+        "z": 76
+      }
+    ]
+  }
+}

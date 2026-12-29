@@ -1,5 +1,6 @@
 import animations from './clips.json';
 import crust from './crust.json';
+import mantle from './mantle.json';
 import assembly from './rig.json';
 import { assetPath, registerClip, type Clip, type Point } from './animation';
 
@@ -19,6 +20,17 @@ interface Rig {
   canvas: { width: number; height: number };
   layers: Layer[];
   anchors: Record<string, Point & { z: number }>;
+}
+
+export type EnvironmentId = 'crust' | 'mantle';
+
+export interface EnvironmentTexture {
+  width: number;
+  height: number;
+  frames: number;
+  effects: boolean;
+  critical?: boolean;
+  frameMs?: number;
 }
 
 export const rig: Rig = assembly;
@@ -60,24 +72,51 @@ export const textures: Record<
   string,
   { width: number; height: number; frames: number; effects: boolean }
 > = crust.assets;
+
+export const mantleTextures: Record<
+  string,
+  { width: number; height: number; frames: number; effects: boolean; critical: boolean; frameMs?: number }
+> = mantle.assets;
+
+export const environmentTextures: Record<EnvironmentId, Record<string, EnvironmentTexture>> = {
+  crust: textures,
+  mantle: mantleTextures,
+};
+
+export function envAssetKey(env: EnvironmentId, id: string): string {
+  return env === 'crust' ? id : `${env}:${id}`;
+}
+
 export type Art = Map<string, HTMLImageElement> & {
   miners(size: number): void;
-  environment(id: string): void;
+  environment(id: string, env?: EnvironmentId): void;
+  failed?: ReadonlySet<string>;
 };
 type Texture = Pick<Layer, 'id' | 'file' | 'w' | 'h' | 'frames'>;
 const fallback = { id: 'rig.piloted', file: 'piloted.png', w: 384, h: 512, frames: 1 };
 export function loadArt(invalidate: () => void): Art {
   const requested = new Set<number>();
   const started = new Set<string>();
+  const failed = new Set<string>();
   const art = Object.assign(new Map<string, HTMLImageElement>(), {
-    environment(id: string) {
-      if (started.has(id)) return;
-      started.add(id);
-      const { width, height, frames } = textures[id];
-      load('environments/crust', id + '.png').then((image) => {
-        if (!image || image.naturalWidth !== width * frames || image.naturalHeight !== height)
+    failed,
+    environment(id: string, env: EnvironmentId = 'crust') {
+      const key = envAssetKey(env, id);
+      if (started.has(key)) return;
+      const spec = environmentTextures[env]?.[id];
+      if (!spec) {
+        failed.add(key);
+        return;
+      }
+      started.add(key);
+      const { width, height, frames } = spec;
+      load('environments/' + env, id + '.png').then((image) => {
+        if (!image || image.naturalWidth !== width * frames || image.naturalHeight !== height) {
+          failed.add(key);
+          invalidate();
           return;
-        art.set(id, image);
+        }
+        art.set(key, image);
         invalidate();
       });
     },
