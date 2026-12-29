@@ -759,10 +759,100 @@ async function smoke() {
   );
 }
 
+// Start only on verify.sh's empty disposable database and demo Auth emulator.
+async function deletedGuest() {
+  assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
+  assert.equal(process.env.FIREBASE_PROJECT_ID, 'demo-deeper');
+  assert.equal(
+    sql(
+      'UPDATE world_state SET legacy_round=2 WHERE total_depth_meters=0 AND legacy_round=1 RETURNING legacy_round',
+    ),
+    '2',
+  );
+  const c = await context(mobile);
+  const p = await c.newPage();
+  let oldUid,
+    oldToken,
+    acquisitions = 0;
+  await p.route('**/api/playtest', async (route) => {
+    const req = route.request();
+    if (
+      req.method() === 'POST' &&
+      req.postDataJSON().action === 'acquire' &&
+      ++acquisitions === 1
+    ) {
+      oldToken = req.headers().authorization;
+      const claims = JSON.parse(Buffer.from(oldToken.split('.')[1], 'base64url'));
+      oldUid = claims.sub;
+      assert.equal(claims.aud, 'demo-deeper');
+      assert(claims.exp * 1000 > Date.now());
+      assert.equal(req.headers()['x-deeper-generation'], '2');
+      const removed = await fetch(
+        'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/demo-deeper/accounts:delete',
+        {
+          method: 'POST',
+          redirect: 'error',
+          headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ localId: oldUid }),
+        },
+      );
+      assert.equal(removed.status, 200);
+    }
+    await route.continue();
+  });
+  await p.goto(origin);
+  await p.locator('.launch-start').click();
+  const denied = p.waitForResponse(
+    (r) => r.url() === origin + '/api/playtest' && r.request().method() === 'POST',
+  );
+  await notice(p, 'disclosure').locator('button').click();
+  const response = await denied;
+  assert.equal(response.status(), 401);
+  assert.equal((await response.json()).code, 'ACCOUNT_DELETED');
+  assert.equal(count(), 0);
+  await notice(p, 'deleted').locator('button').click();
+  await p.locator('.launch-start').click();
+  await enter(p);
+  const guest = await miner(p);
+  assert(guest.guest && guest.playerUid !== oldUid);
+  assert.equal(acquisitions, 2);
+  assert.equal(count(), 1);
+  const stale = await fetch(origin + '/api/dig', {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      Authorization: oldToken,
+      'Content-Type': 'application/json',
+      'X-Deeper-Generation': '2',
+      'X-Deeper-Session': await p.evaluate(
+        () => localStorage['deeper:playtest:01:session:round:2'],
+      ),
+    },
+    body: JSON.stringify({ submissionId: crypto.randomUUID(), rawPower: 5 }),
+  });
+  assert([401, 403].includes(stale.status));
+  assert.equal(sql('SELECT count(*) FROM contributions'), '0');
+  await p.locator('.dig').click();
+  const ack = p.waitForResponse(origin + '/api/dig');
+  await p
+    .getByRole('button', { name: /sync now/i })
+    .first()
+    .click();
+  assert.equal((await (await ack).json()).acceptedDeltaMeters, 1);
+  assert.equal(sql('SELECT player_uid FROM contributions'), guest.playerUid);
+  await p.reload();
+  await enter(p);
+  assert.equal((await miner(p)).playerUid, guest.playerUid);
+  await c.close();
+  console.log(
+    'Deleted unexpired guest refused before lease, stale dig denied, one fresh guest admitted, 1 m confirmed, UID retained on reload',
+  );
+}
+
 try {
   const tests = { capacity, journey, recovery, automation, configuration, accounts, rollover };
   for (const name of process.argv.length > 2 ? process.argv.slice(2) : Object.keys(tests))
-    await (name === 'smoke' ? smoke : tests[name])();
+    await { ...tests, smoke, deletedGuest }[name]();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

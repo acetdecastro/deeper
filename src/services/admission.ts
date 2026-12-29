@@ -10,6 +10,7 @@ export type AdmissionStatus =
   | 'busy'
   | 'offline'
   | 'auth'
+  | 'deleted'
   | 'unavailable'
   | 'expired';
 export interface PlaytestConfig {
@@ -221,7 +222,9 @@ export class Admission {
         if (response.status === 409 && data?.code === 'WORLD_GENERATION_MISMATCH')
           return lose('changed');
         if (response.status === 409 && data?.code === 'LEASE_LOST') return lose('expired');
-        if (response.status === 401) return lose('auth');
+        if (response.status === 401) {
+          return lose(action === 'acquire' && data?.code === 'ACCOUNT_DELETED' ? 'deleted' : 'auth');
+        }
         if (!response.ok || data?.ok !== true || data.leaseMs !== lease) return lose('unavailable');
         until = start + lease;
         wallUntil = wall + lease;

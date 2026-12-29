@@ -20,6 +20,10 @@ const messages = {
     "We're running a limited early access playtest. Please try again in a moment.",
   ],
   offline: ['YOU’RE OFFLINE', 'Reconnect to the internet to check for an open mining spot.'],
+  deleted: [
+    'GUEST SESSION ENDED',
+    'This guest account no longer exists. Return to the launch screen and choose START DIGGING to create a fresh guest.',
+  ],
   auth: ['MINER SIGN-IN FAILED', 'We couldn’t verify your miner. Try connecting again.'],
   busy: ['MINER ALREADY ACTIVE', 'Close the game on your other device, then try again.'],
   unavailable: ['MINE UNAVAILABLE', 'We couldn’t reach the mine. Please try again in a moment.'],
@@ -95,7 +99,13 @@ export function PlaytestNotice({
         )}
         {status !== 'checking' && status !== 'boundary' && (
           <button type="button" className="gold" onClick={onRetry}>
-            {status === 'disclosure' ? 'CONTINUE' : status === 'changed' ? 'RELOAD' : 'TRY AGAIN'}
+            {status === 'deleted'
+              ? 'RETURN TO START'
+              : status === 'disclosure'
+                ? 'CONTINUE'
+                : status === 'changed'
+                  ? 'RELOAD'
+                  : 'TRY AGAIN'}
           </button>
         )}
         {feedbackUrl && (status === 'disclosure' || status === 'boundary') && (

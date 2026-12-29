@@ -2,7 +2,7 @@ import { resetWorldStateCache } from './worldCache.js';
 import { resetCommunityCaches } from './communityCache.js';
 import { type Context, type Hono } from 'hono';
 import { z } from 'zod';
-import { verifyBearerToken } from './auth.js';
+import { DeletedAccountError, verifyBearerToken } from './auth.js';
 import { decodeSettlementError } from './settlementError.js';
 import { playtestGeneration, playtestLease, SqlConnectError } from './sqlConnect.js';
 
@@ -86,10 +86,20 @@ export function registerPlaytest(app: Hono) {
   if (!playtestEnabled) return;
   app.post('/api/playtest', async (c) => {
     c.header('Cache-Control', 'no-store');
-    const user = await verifyBearerToken(c.req.header('authorization'));
-    if (!user) return c.json({ code: 'UNAUTHORIZED' }, 401);
-
     const parsed = request.safeParse(await c.req.json().catch(() => null));
+    // Check live Firebase status before granting any new or replacement lease.
+    // Renewals and writes still require a matching, unexpired round lease.
+    let user;
+    try {
+      user = await verifyBearerToken(
+        c.req.header('authorization'),
+        parsed.success && parsed.data.action === 'acquire',
+      );
+    } catch (error) {
+      if (error instanceof DeletedAccountError) return c.json({ code: 'ACCOUNT_DELETED' }, 401);
+      throw error;
+    }
+    if (!user) return c.json({ code: 'UNAUTHORIZED' }, 401);
     if (!parsed.success) return c.json({ code: 'INVALID_PAYLOAD' }, 400);
     const body = parsed.data;
     const result = await playtestLease({

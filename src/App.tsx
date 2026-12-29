@@ -40,7 +40,7 @@ import {
   type RestoreIntent,
 } from './services/ownership';
 import { worldRequest, launchDepth } from './startup';
-import { useGameStore, type SyncTrigger } from './stores/gameStore';
+import { hasGuestProgress, useGameStore, type SyncTrigger } from './stores/gameStore';
 
 const ACTIVITY_POLL_INTERVAL_MS = 60_000;
 
@@ -613,6 +613,11 @@ export default function App({
   // Keep the ownership controller mounted during waits. The actual controls,
   // canvas, tutorial, simulation and polls stay out of the waiting room.
   if (playtest && !admitted) {
+    const recoverGuest =
+      admissionStatus === 'deleted' &&
+      auth.currentUser?.isAnonymous &&
+      auth.currentUser.uid === playerUid &&
+      !hasGuestProgress(useGameStore.getState());
     const signupFailed = !playerUid && !!account.retryGuest;
     return (
       <PlaytestNotice
@@ -621,13 +626,21 @@ export default function App({
             ? navigator.onLine
               ? 'auth'
               : 'offline'
-            : admissionStatus === 'ready'
-              ? 'checking'
-              : admissionStatus
+            : admissionStatus === 'deleted' && !recoverGuest
+              ? 'auth'
+              : admissionStatus === 'ready'
+                ? 'checking'
+                : admissionStatus
         }
         maxPlayers={playtest.maxPlayers}
         saveFailed={!!saveError}
-        onRetry={signupFailed ? account.retryGuest! : admission.retry}
+        onRetry={
+          recoverGuest
+            ? account.recoverDeletedGuest
+            : signupFailed
+              ? account.retryGuest!
+              : admission.retry
+        }
       />
     );
   }
