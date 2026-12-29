@@ -771,6 +771,8 @@ async function deletedGuest() {
   );
   const c = await context(mobile);
   const p = await c.newPage();
+  const prior = JSON.parse(process.env.PLAYTEST_OLD_GUEST);
+  await p.route('**/accounts:signUp?*', (route) => route.fulfill({ json: prior }), { times: 1 });
   let oldUid,
     oldToken,
     acquisitions = 0;
@@ -787,16 +789,8 @@ async function deletedGuest() {
       assert.equal(claims.aud, 'demo-deeper');
       assert(claims.exp * 1000 > Date.now());
       assert.equal(req.headers()['x-deeper-generation'], '2');
-      const removed = await fetch(
-        'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/projects/demo-deeper/accounts:delete',
-        {
-          method: 'POST',
-          redirect: 'error',
-          headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ localId: oldUid }),
-        },
-      );
-      assert.equal(removed.status, 200);
+      assert.equal(oldUid, prior.localId);
+      assert(claims.auth_time <= Number(process.env.DEEPER_PLAYTEST_MIN_AUTH_TIME));
     }
     await route.continue();
   });
@@ -808,7 +802,7 @@ async function deletedGuest() {
   await notice(p, 'disclosure').locator('button').click();
   const response = await denied;
   assert.equal(response.status(), 401);
-  assert.equal((await response.json()).code, 'ACCOUNT_DELETED');
+  assert.equal((await response.json()).code, 'AUTH_BEFORE_CUTOVER');
   assert.equal(count(), 0);
   await notice(p, 'deleted').locator('button').click();
   await p.locator('.launch-start').click();
@@ -830,7 +824,7 @@ async function deletedGuest() {
     },
     body: JSON.stringify({ submissionId: crypto.randomUUID(), rawPower: 5 }),
   });
-  assert([401, 403].includes(stale.status));
+  assert.equal(stale.status, 401);
   assert.equal(sql('SELECT count(*) FROM contributions'), '0');
   await p.locator('.dig').click();
   const ack = p.waitForResponse(origin + '/api/dig');
@@ -845,7 +839,7 @@ async function deletedGuest() {
   assert.equal((await miner(p)).playerUid, guest.playerUid);
   await c.close();
   console.log(
-    'Deleted unexpired guest refused before lease, stale dig denied, one fresh guest admitted, 1 m confirmed, UID retained on reload',
+    'Pre-cutoff unexpired guest refused before lease, stale dig denied, one fresh guest admitted, 1 m confirmed, UID retained on reload',
   );
 }
 

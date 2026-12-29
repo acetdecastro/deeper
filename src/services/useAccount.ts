@@ -298,7 +298,7 @@ export function useAccount(
     signOut: () => leave(false),
     keepGuest: () => setCollision(false),
     switchMiner: () => leave(true),
-    // The missing UID cannot be queried for a profile. Archive its empty
+    // The retired session cannot query a profile. Archive its empty
     // checkpoint through the normal sign-out barrier before deliberate entry.
     recoverDeletedGuest: () => leave(true, true),
   };

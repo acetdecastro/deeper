@@ -2,7 +2,7 @@ import { resetWorldStateCache } from './worldCache.js';
 import { resetCommunityCaches } from './communityCache.js';
 import { type Context, type Hono } from 'hono';
 import { z } from 'zod';
-import { DeletedAccountError, verifyBearerToken } from './auth.js';
+import { verifyBearerToken } from './auth.js';
 import { decodeSettlementError } from './settlementError.js';
 import { playtestGeneration, playtestLease, SqlConnectError } from './sqlConnect.js';
 
@@ -52,6 +52,31 @@ export function playtestWriteError(c: Context, error: unknown) {
   return c.json({ code: 'ADMISSION_UNAVAILABLE' }, 503);
 }
 
+// Fixed per deployment, never inferred from boot time, token issuance or a client claim.
+const configured = process.env.DEEPER_PLAYTEST_MIN_AUTH_TIME;
+const cutoff = configured && /^[1-9]\d{0,9}$/.test(configured) ? Number(configured) : null;
+
+function cutoffReady(generation: number) {
+  if (configured === undefined) return generation === 1;
+  return cutoff !== null && cutoff <= Math.floor(Date.now() / 1000);
+}
+
+export async function playtestAuthError(c: Context, authTime: number) {
+  if (!playtestEnabled) return;
+  // Only a SQL-confirmed legacy round can run without a cutoff. A request
+  // can reach a cold instance without having fetched its public config there.
+  if (configured === undefined && !observedRound && round(c) < 2) {
+    if (!(await observeRound().catch(() => 0)))
+      return c.json({ code: 'ADMISSION_UNAVAILABLE' }, 503);
+  }
+  // SQL independently requires the supplied round to equal the locked world row.
+  if (!cutoffReady(Math.max(observedRound, round(c))))
+    return c.json({ code: 'ADMISSION_UNAVAILABLE' }, 503);
+  if (!Number.isSafeInteger(authTime) || authTime <= 0 || authTime > Math.floor(Date.now() / 1000))
+    return c.json({ code: 'UNAUTHORIZED' }, 401);
+  if (cutoff !== null && authTime <= cutoff) return c.json({ code: 'AUTH_BEFORE_CUTOVER' }, 401);
+}
+
 export let observedRound = 0;
 async function observeRound() {
   const value = await playtestGeneration();
@@ -79,7 +104,8 @@ export function registerPlaytest(app: Hono) {
     c.header('Cache-Control', 'no-store');
     if (!playtestEnabled) return c.json(config);
     const worldGeneration = await observeRound().catch(() => null);
-    if (!worldGeneration) return c.json({ code: 'ADMISSION_UNAVAILABLE' }, 503);
+    if (!worldGeneration || !cutoffReady(worldGeneration))
+      return c.json({ code: 'ADMISSION_UNAVAILABLE' }, 503);
     return c.json({ ...config, worldGeneration });
   });
 
@@ -87,19 +113,10 @@ export function registerPlaytest(app: Hono) {
   app.post('/api/playtest', async (c) => {
     c.header('Cache-Control', 'no-store');
     const parsed = request.safeParse(await c.req.json().catch(() => null));
-    // Check live Firebase status before granting any new or replacement lease.
-    // Renewals and writes still require a matching, unexpired round lease.
-    let user;
-    try {
-      user = await verifyBearerToken(
-        c.req.header('authorization'),
-        parsed.success && parsed.data.action === 'acquire',
-      );
-    } catch (error) {
-      if (error instanceof DeletedAccountError) return c.json({ code: 'ACCOUNT_DELETED' }, 401);
-      throw error;
-    }
+    const user = await verifyBearerToken(c.req.header('authorization'));
     if (!user) return c.json({ code: 'UNAUTHORIZED' }, 401);
+    const denied = await playtestAuthError(c, user.auth_time);
+    if (denied) return denied;
     if (!parsed.success) return c.json({ code: 'INVALID_PAYLOAD' }, 400);
     const body = parsed.data;
     const result = await playtestLease({

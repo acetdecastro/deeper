@@ -22,7 +22,7 @@ const messages = {
   offline: ['YOU’RE OFFLINE', 'Reconnect to the internet to check for an open mining spot.'],
   deleted: [
     'GUEST SESSION ENDED',
-    'This guest account no longer exists. Return to the launch screen and choose START DIGGING to create a fresh guest.',
+    'This guest session has ended. Return to the launch screen and choose START DIGGING to create a fresh guest.',
   ],
   auth: ['MINER SIGN-IN FAILED', 'We couldn’t verify your miner. Try connecting again.'],
   busy: ['MINER ALREADY ACTIVE', 'Close the game on your other device, then try again.'],
