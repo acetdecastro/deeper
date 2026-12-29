@@ -1,0 +1,636 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>DEEPER · Expedition lab</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f0f3f5;
+      color: #172d3c;
+      font:
+        15px/1.5 system-ui,
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main,
+    header > div {
+      width: min(1220px, 94%);
+      margin: auto;
+    }
+    header {
+      background: #0b2635;
+      color: #fff;
+      position: relative;
+      overflow: hidden;
+    }
+    header > div {
+      padding: 27px 0 62px;
+      position: relative;
+    }
+    header svg {
+      position: absolute;
+      right: -60px;
+      bottom: 0;
+      width: 65%;
+      height: 100%;
+    }
+    nav,
+    .row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand,
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    .brand {
+      letter-spacing: 3px;
+      font-weight: 900;
+      font-size: 20px;
+    }
+    .brand b {
+      color: #ffb751;
+    }
+    small,
+    label,
+    .tag {
+      font:
+        700 11px/1.45 ui-monospace,
+        monospace;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+    header small {
+      color: #9ed8cf;
+    }
+    h1 {
+      margin: 32px 0 4px;
+      font-size: clamp(32px, 5vw, 52px);
+      letter-spacing: -2px;
+      line-height: 1.1;
+    }
+    header p {
+      color: #c2dbe4;
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      border: 1px solid #c3d0d6;
+      background: white;
+      padding: 10px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      min-height: 44px;
+    }
+    button {
+      background: #153b4d;
+      color: white;
+      border-color: #548298;
+      margin: 2px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    button:hover {
+      background: #27677b;
+    }
+    button:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #e69122;
+      outline-offset: 2px;
+    }
+    main {
+      position: relative;
+      margin-top: -34px;
+      margin-bottom: 70px;
+    }
+    section,
+    article {
+      background: #fff;
+      border: 1px solid #dae2e6;
+      border-radius: 14px;
+      padding: 22px;
+      min-width: 0;
+    }
+    section {
+      margin-bottom: 18px;
+    }
+    #filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      box-shadow: 0 8px 24px #122d3b0b;
+    }
+    label {
+      color: #465f6a;
+      flex: 1;
+      min-width: 128px;
+    }
+    select {
+      display: block;
+      font: 600 15px system-ui;
+      letter-spacing: 0;
+      color: #112d3b;
+      width: 100%;
+      margin-top: 6px;
+      background: #f7f9fa;
+    }
+    .grid,
+    .stats {
+      display: grid;
+      gap: 16px;
+      grid-template-columns: 1fr 1fr;
+      margin-bottom: 16px;
+    }
+    .stats {
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .stats article {
+      border-top: 4px solid var(--accent);
+      padding: 18px;
+    }
+    .stat {
+      font-size: clamp(23px, 3vw, 34px);
+      font-weight: 750;
+      letter-spacing: -1px;
+      display: block;
+    }
+    h2 {
+      font-size: 20px;
+      letter-spacing: -0.6px;
+      margin-bottom: 4px;
+    }
+    p,
+    figcaption {
+      color: #526974;
+      font-size: 14px;
+    }
+    article p {
+      margin-bottom: 15px;
+    }
+    #note {
+      margin: 0 0 16px;
+      padding: 12px 16px;
+      border-left: 4px solid #bd6808;
+      background: #fff3da;
+      color: #704212;
+      font-size: 14px;
+    }
+    .wide {
+      grid-column: 1/-1;
+    }
+    .key {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      font-size: 13px;
+      margin: 8px 0;
+    }
+    .key span:before {
+      content: '';
+      display: inline-block;
+      vertical-align: middle;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      background: var(--c);
+      margin-right: 5px;
+    }
+    .plot {
+      display: block;
+      width: 100%;
+      overflow: visible;
+    }
+    .bar {
+      height: 22px;
+      border-radius: 5px;
+      overflow: hidden;
+      display: flex;
+      background: #eff3f6;
+      margin: 10px 0 14px;
+    }
+    .bar i {
+      height: 100%;
+    }
+    .bar i + i {
+      box-shadow: inset 1px 0 #fff;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th,
+    td {
+      padding: 9px 6px;
+      text-align: right;
+      border-bottom: 1px solid #e3e9ed;
+      white-space: nowrap;
+    }
+    th:first-child,
+    td:first-child {
+      text-align: left;
+    }
+    th {
+      font-size: 12px;
+      color: #496270;
+    }
+    tr:last-child td {
+      border: 0;
+    }
+    tr.em {
+      background: #e6f6f1;
+      font-weight: 650;
+    }
+    .scroller {
+      overflow: auto;
+    }
+    .legend {
+      color: #0c635d;
+      font-weight: 700;
+    }
+    .tag {
+      color: #075952;
+      background: #ddf6ee;
+      border-radius: 5px;
+      padding: 5px 8px;
+    }
+    #steps {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin: 18px 0;
+    }
+    #steps div {
+      padding: 10px 12px;
+      background: #f4f7f8;
+      border-radius: 6px;
+    }
+    #steps strong {
+      display: block;
+      font-size: 21px;
+    }
+    @media (max-width: 850px) {
+      .stats {
+        grid-template-columns: 1fr 1fr;
+      }
+      .grid {
+        grid-template-columns: 1fr;
+      }
+      header svg {
+        opacity: 0.3;
+      }
+      .grid,
+      .stats {
+        gap: 10px;
+      }
+      article,
+      section {
+        padding: 15px;
+      }
+      .stats article {
+        padding: 12px;
+      }
+    }
+    @media (max-width: 500px) {
+      #steps {
+        grid-template-columns: 1fr;
+      }
+      #filters {
+        gap: 8px;
+      }
+      nav {
+        gap: 6px;
+      }
+      header > div {
+        padding-top: 18px;
+      }
+      .stats p {
+        font-size: 12px;
+      }
+      .tag {
+        margin-bottom: 8px;
+      }
+      h1 {
+        margin-top: 18px;
+      }
+      .brand {
+        font-size: 17px;
+      }
+      .key {
+        gap: 9px;
+      }
+    }
+  </style>
+  <header>
+    <svg aria-hidden="true" viewBox="0 0 680 250" preserveAspectRatio="none">
+      <g fill="none" stroke="#33707b" id="rock"></g>
+      <path
+        d="M460 0 V150l12 12-12 13-12-13 12-12"
+        stroke="#ffbb60"
+        fill="none"
+        stroke-dasharray="5 4"
+      />
+      <circle cx="460" cy="162" r="5" fill="#ffbb60" />
+    </svg>
+    <div>
+      <nav>
+        <div class="brand"><b>▼</b> DEEPER <small> / 05A.0</small></div>
+        <div><button id="csv">↓ Runs CSV</button><button id="json">↓ Full JSON</button></div>
+      </nav>
+      <h1>Expedition lab</h1>
+      <p>From first dig to Earth's center · Synthetic populations · Offline study</p>
+    </div>
+  </header>
+  <main>
+    <section id="filters" aria-label="Scenario controls"></section>
+    <div id="view" aria-live="polite"></div>
+    <p>
+      All times are elapsed, except active minutes. Milestone times exclude players who missed the
+      target. Percentages can round to zero. Each chart uses the selected seed unless noted. No live
+      services or telemetry.
+    </p>
+  </main>
+  <script type="application/json" id="payload">
+    /*RESULTS*/
+  </script>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      data = JSON.parse($('payload').textContent),
+      rows = data.runs.map((r) => r.summary);
+    $('rock').innerHTML = Array.from(
+      { length: 28 },
+      (_, i) =>
+        `<path d="M0 ${195 + i * 5} C160 ${130 - i * 6} 260 ${5 + i * 4} 405 ${99 + i * 5} S540 ${12 + i * 8} 700 ${-45 + i * 6}"/>`,
+    ).join('');
+    function save(text, type, name) {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([text], { type }));
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    }
+    $('json').onclick = () => save($('payload').textContent, 'application/json', 'expedition.json');
+    $('csv').onclick = () => {
+      const keys = Object.keys(rows[0]);
+      save(
+        [
+          keys.join(','),
+          ...rows.map((r) =>
+            keys
+              .map((k) => {
+                let v = Array.isArray(r[k]) ? r[k].join('|') : String(r[k] ?? '');
+                return (
+                  '"' +
+                  (typeof r[k] === 'string' && /^[=+@-]/.test(v) ? "'" : '') +
+                  v.replaceAll('"', '""') +
+                  '"'
+                );
+              })
+              .join(','),
+          ),
+        ].join('\n') + '\n',
+        'text/csv',
+        'runs.csv',
+      );
+    };
+    const esc = (x) =>
+      String(x).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const num = (x) => (x == null ? '—' : x.toLocaleString('en-US', { maximumFractionDigits: 1 }));
+    const pct = (x) => (x == null || !isFinite(x) ? '—' : num(x * 100) + '%');
+    const time = (x) =>
+      x == null || x < 0
+        ? '—'
+        : x < 60000
+          ? num(x / 1000) + ' s'
+          : x < 3600000
+            ? num(x / 60000) + ' min'
+            : x < 86400000
+              ? num(x / 3600000) + ' h'
+              : num(x / 86400000) + ' d';
+    const dist = (x) => (x < 1000 ? num(x) + ' m' : num(x / 1000) + ' km');
+    const palette = ['#057b73', '#c96a19', '#544ba2', '#15547a'];
+    const key = (a) =>
+      '<div class="key">' +
+      a.map((x, i) => `<span style="--c:${palette[i]}">${x}</span>`).join('') +
+      '</div>';
+    const bar = (a) =>
+      '<div class="bar">' +
+      a
+        .map((x, i) => `<i style="background:${palette[i]};width:${100 * (x || 0)}%"></i>`)
+        .join('') +
+      '</div>';
+    function table(headers, body, selected = -1) {
+      return (
+        '<div class="scroller"><table><thead><tr>' +
+        headers.map((x) => '<th>' + x + '</th>').join('') +
+        '</tr></thead><tbody>' +
+        body
+          .map(
+            (row, i) =>
+              `<tr class="${i === selected ? 'em' : ''}">${row.map((x) => '<td>' + esc(x) + '</td>').join('')}</tr>`,
+          )
+          .join('') +
+        '</tbody></table></div>'
+      );
+    }
+    function graph(curve, columns, limit, label, fmt, lines = []) {
+      const w = 520,
+        h = 212,
+        x = (v) => 60 + (435 * v) / (curve.at(-1)[0] || 1),
+        y = (v) => 180 - (164 * v) / limit;
+      let content = '';
+      for (let i = 0; i <= 4; i++) {
+        let v = (i * limit) / 4;
+        content += `<path d="M60 ${y(v)}H495" stroke="#dce4e8"/><text x="51" y="${y(v) + 4}" text-anchor="end">${fmt(v)}</text><text text-anchor="middle" x="${60 + (i * 435) / 4}" y="205">${time((curve.at(-1)[0] * i) / 4)}</text>`;
+      }
+      for (const v of lines)
+        if (v != null)
+          content += `<path d="M${x(v)} 12V180" stroke="#a45516" stroke-dasharray="4 4"/>`;
+      columns.forEach(
+        (c, i) =>
+          (content += `<path fill="none" stroke="${palette[i]}" stroke-width="3" stroke-linejoin="round" d="${curve.map((r, j) => (j ? 'L' : 'M') + x(r[0]).toFixed(2) + ' ' + y(r[c]).toFixed(2)).join(' ')}"/>`),
+      );
+      return `<svg viewBox="0 0 ${w} ${h}" class="plot" role="img" aria-label="${label}" fill="#425e6e" font-size="13">${content}</svg>`;
+    }
+    const fields = {
+      name: 'Scenario',
+      size: 'Registered',
+      behavior: 'Population',
+      start: 'Start depth',
+      reset: 'Carryover',
+      strategy: 'Strategy',
+      variant: 'Economy',
+      seed: 'Seed',
+    };
+    const choice = { name: 'stable', size: '100', behavior: 'mix', variant: 'current', seed: '17' };
+    let focus = 'All';
+    function select(k, title, opts, value) {
+      const label = document.createElement('label'),
+        el = document.createElement('select');
+      label.textContent = title;
+      el.id = k;
+      for (const v of opts)
+        el.add(new Option(k === 'start' ? dist(+v) : k === 'size' ? num(+v) : v, v));
+      if (opts.includes(value)) el.value = value;
+      label.append(el);
+      $('filters').append(label);
+      return el;
+    }
+    function draw() {
+      const active = document.activeElement.id;
+      $('filters').replaceChildren();
+      let valid = data.runs;
+      for (const [k, title] of Object.entries(fields)) {
+        const opts = [...new Set(valid.map((r) => String(r.summary[k])))];
+        const el = select(k, title, opts, choice[k]);
+        choice[k] = el.value;
+        if (opts.length < 2 && !['name', 'size', 'variant'].includes(k))
+          el.parentNode.hidden = true;
+        el.onchange = () => {
+          choice[k] = el.value;
+          draw();
+        };
+        valid = valid.filter((r) => String(r.summary[k]) === el.value);
+      }
+      const { summary: r, curve, groups } = valid[0];
+      const selector = select('focus', 'Player profile', ['All', ...Object.keys(groups)], focus);
+      focus = selector.value;
+      selector.onchange = () => {
+        focus = selector.value;
+        draw();
+      };
+      if ($(active)) $(active).focus({ preventScroll: true });
+      const b = groups[focus] || r;
+      const shared = rows.filter((v) =>
+        Object.keys(fields).every((k) => k === 'seed' || v[k] === r[k]),
+      );
+      const finishes = shared.filter((x) => x.complete).map((x) => x.elapsed);
+      const stat = (name, value, sub, i) =>
+        `<article style="--accent:${palette[i]}"><small>${name}</small><span class="stat">${value}</span><p>${sub}</p></article>`;
+      const warn = [
+        !r.complete
+          ? 'Unfinished at horizon. Layer shares cover observed time only.'
+          : r.elapsed < 86400000
+            ? 'World exhausted within 24 h. Scheduled players can miss the entire expedition.'
+            : '',
+        r.size >= 5000 ? 'Stress test assumes unlimited server throughput.' : '',
+        r.rejected ? 'Fair-play limits removed ' + num(r.rejected) + ' raw power.' : '',
+        r.variant !== 'current' ? 'Hypothetical economy. Server allowance unchanged.' : '',
+        r.size === 1 ? 'Solo trajectory. Shared-world outcomes can be very different.' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const entry = rows.filter(
+        (x) =>
+          x.name === 'newcomer' &&
+          x.seed === r.seed &&
+          x.behavior === (focus !== 'All' ? focus : r.behavior === 'mix' ? 'regular' : r.behavior),
+      );
+      const senN = [10, 100, 1000].includes(r.size) ? r.size : 100;
+      const sen = rows.filter(
+        (x) => x.name === 'sensitivity' && x.seed === r.seed && x.size === senN,
+      );
+      const layers = ['Crust', 'Mantle', 'Core'];
+      const shares = [r.crust, r.mantle, r.core];
+      const steps = [35000, 2900000, 6371000]
+        .map(
+          (v, i) =>
+            `<div><small>${['Mantle', 'Core', 'Center'][i]} · ${dist(v)}</small><strong>${v <= r.start ? 'At start' : time(r['world' + v])}</strong></div>`,
+        )
+        .join('');
+      const finish = finishes.length
+        ? time(Math.min(...finishes)) + ' – ' + time(Math.max(...finishes))
+        : 'None reached';
+      const target = groups[focus] ? ' · ' + esc(focus) : ' · All players';
+      const levels = curve.map((row) => [...row, row[4] * 20]);
+      $('view').innerHTML = `
+ ${warn ? '<div id="note">' + warn + '</div>' : ''}
+ <div class="stats">
+ ${stat(r.complete ? 'Center reached' : 'Time observed', time(r.elapsed), dist(r.depth) + ' excavated depth', 0)}
+ ${stat('Participated', num(r.n), 'Of ' + num(r.size) + ' registered', 1)}
+ ${stat('Peak daily active', num(r.maxDAU), num(r.peak) + ' simultaneous peak', 2)}
+ ${stat('Crust arrivals', pct(r.joinedCrust / r.n), num(r.joinedCore) + ' joined in Core', 3)}</div>
+ <div class="grid"><article><div class="row"><h2>Expedition timeline</h2><span class="tag">Seed ${r.seed}</span></div>
+ <p>Completion range ${finish} · ${finishes.length} of ${shared.length} runs finished</p>
+ ${graph(curve, [1], 6371000, 'Global depth in kilometers over elapsed time', (v) => num(Math.round(v / 1000)), [r.world35000, r.world2900000])}
+ <p>Depth in km · Dashed lines mark layer entry. Sampled between receipts.</p>
+ <div id="steps">${steps}</div>
+ </article>
+ <article><h2>Time by layer</h2><p>Share of elapsed expedition time</p>
+ ${bar(shares)}${key(layers.map((x, i) => x + ' ' + pct(shares[i])))}
+ ${table(
+   ['Layer', 'Elapsed', 'Joined here'],
+   layers.map((v, i) => [v, time(shares[i] * r.elapsed), num(r['joined' + v])]),
+ )}
+ <br><h2>Contribution mix${target}</h2><p>Estimated confirmed meters by source</p>
+ ${bar([b.manualMeters / b.meters, 1 - b.manualMeters / b.meters])}${key(['Manual ' + pct(b.manualMeters / b.meters), 'Passive ' + pct((b.meters - b.manualMeters) / b.meters)])}
+ <p>${num(b.contributors)} contributors · ${num(b.meters)} m confirmed · ${num(b.rejected)} raw rejected</p></article>
+ <article><h2>Equipment progression</h2><p>All participants · Mean percent of each equipment cap</p>${key(['Drill', 'Auto-Rig', 'Capacitor'])}
+ ${graph(levels, [2, 3, 7], 100, 'Equipment levels as percent of cap over time', (v) => v + '%')}
+ <p>Later arrivals can pull the mean down. Cap levels are 100, 100 and 5.</p></article>
+ <article><h2>Contribution distribution${target}</h2><p>Top tenth earned ${pct(b.topShare)} of confirmed meters · Includes zeroes</p>
+ ${table(
+   ['Percentile', 'Meters', 'Relative to max'],
+   b.distribution.map((x, i) => [
+     ['Minimum', 'P10', 'P25', 'P50', 'P75', 'P90', 'P99', 'Maximum'][i],
+     num(x),
+     pct(x / b.distribution[7]),
+   ]),
+ )}</article>
+ <article><h2>World milestones</h2><p>First receipt reaching each depth</p>${table(
+   ['Depth', 'Elapsed', 'World share'],
+   data.marks.map((x) => [
+     dist(x),
+     x <= r.start ? 'At start' : time(r['world' + x]),
+     pct(x / 6371000),
+   ]),
+ )}</article>
+ <article><h2>Personal milestones${target}</h2><p>Median time from first session among achievers</p>${table(
+   ['Target', 'Reached', 'Time'],
+   data.tiers.map((x) => [dist(x), pct(b['hit' + x] / b.n), time(b['ms' + x])]),
+ )}</article>
+ <article class="wide"><h2>Player economics${target}</h2><p>Per active minute includes income collected on return. Net ROI compares ore with unupgraded taps.</p>
+ ${table(['Earned', 'Spent', 'Balance', 'Raw/min', 'm/min', 'Net ROI', 'First buy', 'First meter', 'Passive leads'], [[num(b.earned), num(b.spent), num(b.ore), num(b.rawPerMin), num(b.metersPerMin), pct(b.roi), time(b.firstBuy), time(b.firstMeter), time(b.dominance)]])}</article>
+ ${
+   entry.length
+     ? `<article><h2>Late entry · ${esc(entry[0].behavior)}</h2><p>Fresh solo, seven days · Active time short of a meter before first confirmation</p>${table(
+         ['Start', 'First meter', 'First buy', 'Short', 'Day 7'],
+         entry.map((x) => [
+           dist(x.start),
+           time(x.firstMeter),
+           time(x.firstBuy),
+           time(x.firstShort),
+           dist(x.meters),
+         ]),
+       )}
+ <br><p>Choose a player profile to compare the same behavior at three starting depths.</p></article>`
+     : ''
+ }
+ ${
+   sen.length
+     ? `<article><h2>Economy sensitivity</h2><p>Fixed mixed panel of ${num(senN)} · same seed · choose Sensitivity for full curves</p>${table(
+         ['Variant', 'Mantle', 'Core', 'Center'],
+         sen.map((x) => [
+           x.variant,
+           time(x.world35000),
+           time(x.world2900000),
+           time(x.world6371000),
+         ]),
+         sen.findIndex((x) => x.variant === r.variant),
+       )}</article>`
+     : ''
+ }
+ </div>`;
+    }
+    draw();
+  </script>
+</html>
