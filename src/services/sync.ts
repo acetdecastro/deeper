@@ -1,3 +1,5 @@
+import { generation } from './generation';
+import { admission } from './admission';
 import type { PendingSubmissionKind } from '../game/types';
 
 export interface WorldApiResponse {
@@ -72,7 +74,7 @@ function parseOptionalPlayer(raw: unknown): ConfirmedPlayerSnapshot | null {
 export async function fetchWorldFromServer(
   fetchImpl: FetchLike = fetch,
 ): Promise<WorldApiResponse> {
-  const res = await fetchImpl('/api/world', { method: 'GET' });
+  const res = await fetchImpl('/api/world', admission.enabled ? {method:'GET',cache:'no-store',headers:{'X-Deeper-Generation':String(generation)}} : { method: 'GET' });
   if (!res.ok) {
     throw new Error(`World read failed (${res.status})`);
   }
@@ -117,7 +119,7 @@ export async function submitDigBatch({
       : { submissionId, deltaMeters: amount };
 
   try {
-    const res = await fetchImpl('/api/dig', {
+    const res = await admission.write(fetchImpl, '/api/dig', {
       method: 'POST',
       signal,
       headers: {

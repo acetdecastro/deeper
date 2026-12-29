@@ -254,21 +254,60 @@ export async function fetchWorldState(): Promise<WorldState> {
   };
 }
 
+export async function playtestGeneration(): Promise<number> {
+  const res = await postgrestFetch('rpc/playtest_generation', {
+    method: 'POST', body: '{}', signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error('Generation unavailable');
+  const value = await res.json();
+  if (!Number.isInteger(value) || value < 1 || value > 2147483647) throw new Error('Invalid generation');
+  return value;
+}
+
+export async function playtestLease(args: {
+  p_uid: string;
+  p_action: 'acquire' | 'renew' | 'release';
+  p_session: string;
+  p_previous: string | null;
+  p_limit: number;
+  p_round: number;
+}): Promise<unknown> {
+  const res = await postgrestFetch('rpc/playtest_lease', {
+    method: 'POST',
+    body: JSON.stringify(args),
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!res.ok) throw new Error('Admission unavailable');
+  return res.json();
+}
+
+// The guarded wrappers check the authenticated owner and lock the lease
+// through the mutation. Never fall back to an unguarded write on failure.
+function writeRpc(
+  name: 'record_dig_raw' | 'record_dig' | 'reroll_player_callsign' | 'update_player_country',
+  args: Record<string, unknown>,
+  session: { id: string; round: number } | undefined,
+) {
+  const guarded = session !== undefined;
+  return postgrestFetch('rpc/' + (guarded ? 'playtest_' : '') + name, {
+    method: 'POST',
+    body: JSON.stringify(guarded ? { ...args, p_session: session.id, p_round: session.round } : args),
+  });
+}
+
 export async function recordDigRaw(
   submissionId: string,
   playerUid: string,
   rawPower: number,
   verifiedAuthTime: number,
+  session: { id: string; round: number } | undefined,
 ): Promise<RecordDigResult> {
-  const res = await postgrestFetch('rpc/record_dig_raw', {
-    method: 'POST',
-    body: JSON.stringify({
-      p_submission_id: submissionId,
-      p_player_uid: playerUid,
-      p_raw_power: rawPower,
-      p_auth_time: verifiedAuthTime,
-    }),
-  });
+  const res = await writeRpc('record_dig_raw', {
+    p_submission_id: submissionId,
+    p_player_uid: playerUid,
+    p_raw_power: rawPower,
+    p_auth_time: verifiedAuthTime,
+  }, session);
 
   const text = await res.text();
   if (!res.ok) {
@@ -301,15 +340,13 @@ export async function recordDigLegacy(
   submissionId: string,
   playerUid: string,
   deltaMeters: number,
+  session: { id: string; round: number } | undefined,
 ): Promise<RecordDigResult> {
-  const res = await postgrestFetch('rpc/record_dig', {
-    method: 'POST',
-    body: JSON.stringify({
-      p_submission_id: submissionId,
-      p_player_uid: playerUid,
-      p_delta_meters: deltaMeters,
-    }),
-  });
+  const res = await writeRpc('record_dig', {
+    p_submission_id: submissionId,
+    p_player_uid: playerUid,
+    p_delta_meters: deltaMeters,
+  }, session);
 
   const text = await res.text();
   if (!res.ok) {
@@ -365,11 +402,11 @@ export async function getPlayerProfile(
 
 export async function rerollPlayerCallsign(
   playerUid: string,
+  session: { id: string; round: number } | undefined,
 ): Promise<PlayerProfile> {
-  const res = await postgrestFetch('rpc/reroll_player_callsign', {
-    method: 'POST',
-    body: JSON.stringify({ p_player_uid: playerUid }),
-  });
+  const res = await writeRpc('reroll_player_callsign', {
+    p_player_uid: playerUid,
+  }, session);
 
   const text = await res.text();
   if (!res.ok) {
@@ -394,14 +431,12 @@ export async function rerollPlayerCallsign(
 export async function updatePlayerCountry(
   playerUid: string,
   countryCode: string | null,
+  session: { id: string; round: number } | undefined,
 ): Promise<PlayerProfile> {
-  const res = await postgrestFetch('rpc/update_player_country', {
-    method: 'POST',
-    body: JSON.stringify({
-      p_player_uid: playerUid,
-      p_country_code: countryCode,
-    }),
-  });
+  const res = await writeRpc('update_player_country', {
+    p_player_uid: playerUid,
+    p_country_code: countryCode,
+  }, session);
 
   const text = await res.text();
   if (!res.ok) {

@@ -15,6 +15,7 @@ import type { ActivityEvent, LeaderboardEntry, MinerProfile } from '../services/
 
 interface WorldTabProps {
   account: Account;
+  feedbackUrl?: string | null;
   onHowToPlay: () => void;
   sync: React.ReactNode;
   layer: LayerStatus;
@@ -36,8 +37,19 @@ interface WorldTabProps {
   onChangeCountry: (countryCode: string | null) => void;
 }
 
+function feedbackLink(value?: string | null) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function WorldTab({
   account,
+  feedbackUrl,
   onHowToPlay,
   sync,
   layer,
@@ -58,6 +70,7 @@ export function WorldTab({
   onRerollCallsign,
   onChangeCountry,
 }: WorldTabProps) {
+  const feedback = feedbackLink(feedbackUrl);
   const confirmedPersonalMeters = Math.max(totalContributedMeters, profile?.totalMeters ?? 0);
   const personalShare = formatContributionPercent(
     confirmedPersonalMeters,
@@ -281,6 +294,17 @@ export function WorldTab({
           <button className="steel w-full how-to-play" type="button" onClick={onHowToPlay}>
             How to Play
           </button>
+          {feedback && (
+            <a
+              href={feedback}
+              className="steel w-full send-feedback"
+              target="_blank"
+              rel="noopener noreferrer"
+              referrerPolicy="no-referrer"
+            >
+              Give Feedback
+            </a>
+          )}
           {profileError && (
             <p className="text-xs text-amber-900 bg-amber-50 border border-amber-300 p-2">
               {profileError}

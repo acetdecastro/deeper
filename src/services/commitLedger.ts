@@ -10,7 +10,7 @@ interface RecordState {
   minimum: Revision | null;
 }
 
-const name = 'deeper:commits';
+import { ledgerName as name } from './generation';
 const key = 'latest';
 
 export function isRevision(value: unknown): value is Revision {

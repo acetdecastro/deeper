@@ -1,9 +1,19 @@
-import { gameplayAudio } from './audio/gameplay';
-import { SoundButton } from './components/SoundButton';
+import { roundKey } from './services/generation';
+import { admission, PLAYTEST_LIMIT, type PlaytestConfig } from './services/admission';
+import { EarlyAccess, PlaytestNotice } from './components/Playtest';
 import { Guide, type GuideActions } from './tutorial/Guide';
 import { SaveWarning, TabNotice } from './components/TabNotice';
 import type { Renderer } from './components/GameCanvas';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { gameplayAudio } from './audio/gameplay';
+import { SoundButton } from './components/SoundButton';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { getAuthContext } from './services/account';
 import { useAccount } from './services/useAccount';
 import { BottomNav, type AppTab } from './components/BottomNav';
@@ -30,9 +40,16 @@ import {
   type RestoreIntent,
 } from './services/ownership';
 import { worldRequest, launchDepth } from './startup';
-import { useGameStore, type SyncTrigger } from './stores/gameStore';
+import { hasGuestProgress, useGameStore, type SyncTrigger } from './stores/gameStore';
 
 const ACTIVITY_POLL_INTERVAL_MS = 60_000;
+
+const pendingTourKey = 'deeper:playtest:01:pending-tour';
+
+function saveWaitingMiner() {
+  const state = useGameStore.getState();
+  if (state.dirty || (state.saveError && !state.corruptedSaveDetected)) state.saveGame();
+}
 
 const desktopQuery = '(min-width: 1180px) and (min-height: 650px)';
 const viewPreference = 'deeper:ui:cinematic';
@@ -41,10 +58,14 @@ export default function App({
   fresh = false,
   entering = false,
   intent,
+  playtest,
+  onPrepared,
 }: {
   fresh?: boolean;
   entering?: boolean;
   intent?: RestoreIntent;
+  playtest?: PlaytestConfig;
+  onPrepared: (ready: boolean) => void;
 }) {
   const [wide, setWide] = useState(() => matchMedia(desktopQuery).matches);
   const [cinematic, setCinematic] = useState(() => {
@@ -97,10 +118,6 @@ export default function App({
   const [recoverUid, setRecoverUid] = useState<string>();
   const account = useAccount(() => window.location.reload(), tabControllerRef, recoverUid);
   useLayoutEffect(() => gameplayAudio.connect(useGameStore), []);
-  useLayoutEffect(() => {
-    gameplayAudio.setBlocked(entering || account.busy || !!account.collision);
-  }, [entering, account.busy, account.collision]);
-
   const playerUid = useGameStore((s) => s.playerUid);
   const firstEligibleAtRef = useRef<number | null>(null);
   const offlineReturnSyncPendingRef = useRef(false);
@@ -122,6 +139,70 @@ export default function App({
   const isSyncing = useGameStore((s) => s.isSyncing);
   const isSecondaryTab = useGameStore((s) => !s.hydrated || s.isSecondaryTab);
   const hydrated = useGameStore((s) => s.hydrated);
+  // Hydration can create an empty first save before a slot becomes free.
+  // Keep eligibility across reloads until the guide can check the profile.
+  const [waitingMiner] = useState(() => {
+    if (!playtest || intent) return null;
+    try {
+      return localStorage.getItem(roundKey(pendingTourKey));
+    } catch {
+      return null;
+    }
+  });
+  const admissionStatus = useSyncExternalStore(admission.subscribe, admission.snapshot);
+  const admitted = !playtest || (admissionStatus === 'ready' && admission.canPlay(playerUid));
+  const atBoundary = !!playtest && confirmedGlobalDepthMeters >= PLAYTEST_LIMIT;
+  const paused = isSecondaryTab || !admitted || atBoundary;
+  useLayoutEffect(() => {
+    gameplayAudio.setBlocked(entering || paused || account.busy || !!account.collision);
+  }, [entering, paused, account.busy, account.collision]);
+  useEffect(() => {
+    if (!playtest || isSecondaryTab || !playerUid) return;
+    const state = useGameStore.getState;
+    if (fresh && (!intent || intent.action === 'freshGuest')) {
+      try {
+        localStorage.setItem(roundKey(pendingTourKey), playerUid);
+      } catch {
+        /* Optional preference. */
+      }
+    }
+    return admission.open({
+      uid: playerUid,
+      current: () =>
+        !state().isSecondaryTab &&
+        state().playerUid === playerUid &&
+        auth.currentUser?.uid === playerUid,
+      token: async () => (await getAuthContext()).idToken,
+      save: saveWaitingMiner,
+    });
+  }, [playtest, isSecondaryTab, playerUid, fresh, intent]);
+  useEffect(() => {
+    if (!playtest || isSecondaryTab || admitted) return;
+    const hide = () => {
+      if (document.hidden) saveWaitingMiner();
+    };
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', saveWaitingMiner);
+    return () => {
+      document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('pagehide', saveWaitingMiner);
+    };
+  }, [playtest, isSecondaryTab, admitted]);
+  useEffect(() => {
+    if (playtest && admitted && !isSecondaryTab) onPrepared(true);
+  }, [playtest, admitted, isSecondaryTab, onPrepared]);
+
+  const profileLoaded = useGameStore((s) => s.profileLoaded);
+  useEffect(() => {
+    if (!playtest || paused || entering || !profileLoaded) return;
+    try {
+      if (localStorage.getItem(roundKey(pendingTourKey)) === playerUid)
+        localStorage.removeItem(roundKey(pendingTourKey));
+    } catch {
+      /* Optional preference. */
+    }
+  }, [playtest, paused, entering, profileLoaded, playerUid]);
+
   const firstSessionSyncDone = useGameStore((s) => s.firstSessionSyncDone);
   const nextAutoSyncAt = useGameStore((s) => s.nextAutoSyncAt);
   const manualCooldownUntil = useGameStore((s) => s.manualCooldownUntil);
@@ -169,6 +250,14 @@ export default function App({
     [getAuthContext, syncContributions],
   );
 
+  // A poll can arrive before a lost final receipt. Reconcile its existing ID
+  // once on entry, never start another batch or a retry loop at the limit.
+  useEffect(() => {
+    if (!atBoundary || !admitted || isSecondaryTab) return;
+    saveWaitingMiner();
+    if (unresolvedSubmission) triggerSync('offline_return');
+  }, [atBoundary, admitted, isSecondaryTab, unresolvedSubmission, triggerSync]);
+
   // Initial acquisition and explicit takeover share the same commit barrier.
   useEffect(() => {
     let firstLoad = true;
@@ -190,7 +279,7 @@ export default function App({
           loaded.unresolvedSubmission ||
           calculateSyncBatchRawPower(loaded.pendingRawPower, loaded.confirmedGlobalDepthMeters) >= 1
         ) {
-          if (auth.currentUser && !document.hidden) triggerSync('offline_return');
+          if (!playtest && auth.currentUser && !document.hidden) triggerSync('offline_return');
           else offlineReturnSyncPendingRef.current = true;
         }
       },
@@ -210,12 +299,22 @@ export default function App({
       controller.cleanup();
       tabControllerRef.current = null;
     };
-  }, [triggerSync, intent]);
+  }, [triggerSync, intent, playtest]);
+
+  // A hidden or waiting owner may have missed visibilitychange. Account for
+  // that time with the existing offline cap before resuming ticks or sync.
+  useEffect(() => {
+    if (!playtest || paused || document.hidden) return;
+    const state = useGameStore.getState();
+    if (state.droneLevel && Date.now() > state.lastAccountedAt) {
+      state.reconcileOfflineProgress();
+    }
+  }, [playtest, paused]);
 
   // Only a hydrated owner may request a private profile. A successful link
   // has the same UID and needs neither a second fetch nor a store reset.
   useEffect(() => {
-    if (isSecondaryTab) {
+    if (paused) {
       // A returning owner can have the same UID and a newer checkpoint.
       profileFetchedUidRef.current = null;
       return;
@@ -235,11 +334,11 @@ export default function App({
       triggerSync('offline_return');
     }
     return () => window.removeEventListener('online', refresh);
-  }, [isSecondaryTab, playerUid, loadProfile, triggerSync]);
+  }, [paused, playerUid, loadProfile, triggerSync]);
 
   // 3. Active simulation loop (5 Hz), auto-save (5s), visibility/pagehide persistence & background sync
   useEffect(() => {
-    if (!hydrated || isSecondaryTab) return;
+    if (!hydrated || paused) return;
 
     let simIntervalId: number | null = null;
     let saveIntervalId: number | null = null;
@@ -322,11 +421,11 @@ export default function App({
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
     };
-  }, [hydrated, isSecondaryTab, triggerSync]);
+  }, [hydrated, paused, triggerSync]);
 
   // 4. Automated synchronization scheduler (30s first sync, 5m auto sync, backoff retries, network recovery)
   useEffect(() => {
-    if (!hydrated || isSecondaryTab) return;
+    if (!hydrated || paused) return;
 
     const schedulerId = window.setInterval(() => {
       const now = Date.now();
@@ -377,7 +476,7 @@ export default function App({
       window.clearInterval(schedulerId);
       window.removeEventListener('online', handleOnline);
     };
-  }, [hydrated, isSecondaryTab, triggerSync]);
+  }, [hydrated, paused, triggerSync]);
 
   // 5. Visibility-aware 5-second global world polling (Phase 0 contract preserved)
   const pollWorld = useCallback(async () => {
@@ -392,6 +491,7 @@ export default function App({
   }, []);
 
   useEffect(() => {
+    if (!admitted || atBoundary) return;
     let pollIntervalId: number | null = null;
 
     const startPolling = () => {
@@ -428,10 +528,11 @@ export default function App({
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [pollWorld]);
+  }, [pollWorld, admitted, atBoundary]);
 
   // 6. Lightweight 60-second recent activity polling while visible
   useEffect(() => {
+    if (!admitted || atBoundary) return;
     let activityIntervalId: number | null = null;
 
     const startActivityPolling = () => {
@@ -468,7 +569,7 @@ export default function App({
       stopActivityPolling();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [loadActivity]);
+  }, [loadActivity, admitted, atBoundary]);
 
   const showDig = wide || activeTab === 'dig';
   const renderer = useRef<Renderer>(undefined);
@@ -484,14 +585,77 @@ export default function App({
 
   // Fetch the same cached snapshot whenever the community panel opens.
   useEffect(() => {
-    if (showWorld) {
+    if (showWorld && admitted) {
       void loadCommunity();
     }
-  }, [showWorld, loadCommunity]);
+  }, [showWorld, loadCommunity, admitted]);
 
   const handleTakeOverTab = useCallback(() => {
     tabControllerRef.current?.claimLeadership();
   }, []);
+
+  const ownershipNotice = tabStatus && (
+    <TabNotice
+      recovery={recoverUid ? account : undefined}
+      status={tabStatus}
+      saveError={saveError}
+      onTakeOver={
+        tabStatus === 'changed' || tabStatus === 'authWaiting'
+          ? () => window.location.reload()
+          : handleTakeOverTab
+      }
+    />
+  );
+  // A secondary document keeps takeover and recovery, without mounting
+  // a game canvas behind the dialog (including at the Core boundary).
+  if (playtest && isSecondaryTab && ownershipNotice) return ownershipNotice;
+
+  // Keep the ownership controller mounted during waits. The actual controls,
+  // canvas, tutorial, simulation and polls stay out of the waiting room.
+  if (playtest && !admitted) {
+    const recoverGuest =
+      admissionStatus === 'deleted' &&
+      auth.currentUser?.isAnonymous &&
+      auth.currentUser.uid === playerUid &&
+      !hasGuestProgress(useGameStore.getState());
+    const signupFailed = !playerUid && !!account.retryGuest;
+    return (
+      <PlaytestNotice
+        status={
+          signupFailed
+            ? navigator.onLine
+              ? 'auth'
+              : 'offline'
+            : admissionStatus === 'deleted' && !recoverGuest
+              ? 'auth'
+              : admissionStatus === 'ready'
+                ? 'checking'
+                : admissionStatus
+        }
+        maxPlayers={playtest.maxPlayers}
+        saveFailed={!!saveError}
+        onRetry={
+          recoverGuest
+            ? account.recoverDeletedGuest
+            : signupFailed
+              ? account.retryGuest!
+              : admission.retry
+        }
+      />
+    );
+  }
+
+  if (playtest && atBoundary && admitted && !isSecondaryTab) {
+    return (
+      <PlaytestNotice
+        status="boundary"
+        maxPlayers={playtest.maxPlayers}
+        feedbackUrl={playtest.feedbackUrl}
+        saveFailed={!!saveError}
+        onRetry={admission.retry}
+      />
+    );
+  }
 
   const levels = { drillLevel, droneLevel, capacitorLevel };
   const stats = getDerivedStats(levels);
@@ -526,6 +690,7 @@ export default function App({
         ) : (
           <h1>
             <img src="/assets/deeper/ui/logo.png" width="145" height="38" alt="DEEPER" />
+            {playtest && <EarlyAccess />}
           </h1>
         )}
         <div className="ore" aria-label={`Available ore: ${formatOre(ore)}`} title={formatOre(ore)}>
@@ -550,18 +715,7 @@ export default function App({
       </header>
 
       {isSecondaryTab
-        ? tabStatus && (
-            <TabNotice
-              recovery={recoverUid ? account : undefined}
-              status={tabStatus}
-              saveError={saveError}
-              onTakeOver={
-                tabStatus === 'changed' || tabStatus === 'authWaiting'
-                  ? () => window.location.reload()
-                  : handleTakeOverTab
-              }
-            />
-          )
+        ? ownershipNotice
         : showDig && (
             <WelcomeBackBanner
               summary={offlineSummary}
@@ -614,6 +768,7 @@ export default function App({
 
         {showWorld && (
           <WorldTab
+            feedbackUrl={playtest?.feedbackUrl}
             account={account}
             onHowToPlay={() => {
               guide.current?.replay();
@@ -643,9 +798,9 @@ export default function App({
           <Guide
             ref={guide}
             layer={layer.id}
-            fresh={fresh}
+            fresh={fresh || (!!waitingMiner && waitingMiner === playerUid)}
             priorIdentity={priorIdentity.current}
-            checkpoint={!!intent}
+            checkpoint={!!intent && intent.action !== 'freshGuest'}
             wide={wide}
             browsing={!showDig}
             blocked={

@@ -11,9 +11,11 @@ import {
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { PlaytestNotice } from './components/Playtest';
+import { playtestEnabled, readPlaytestConfig, type PlaytestConfig } from './services/admission';
 import { gameplayAudio } from './audio/gameplay';
 import { useAccount } from './services/useAccount';
-import { returning, signedOutMarker } from './startup';
+import { returning, signedOutMarker, previousLogout } from './startup';
 import { auth } from './firebase';
 import type { RestoreIntent } from './services/ownership';
 
@@ -38,7 +40,52 @@ const action = 'min-h-12 cursor-pointer rounded bg-amber-300 px-6 font-bold text
 const checking = <p role="status">Checking saved progress…</p>;
 type Phase = 'checking' | 'retry' | 'launch' | 'starting' | 'entering' | 'gameplay';
 
-function Entry() {
+const disclosureKey = 'deeper:playtest:01:acknowledged';
+
+// Regular launches have no dependency on the admission service. A marked
+// document must positively confirm the configuration before mounting a miner.
+function PlaytestEntry() {
+  const [settings, setSettings] = useState<PlaytestConfig>();
+  const [error, setError] = useState(false);
+  const request = useRef<Promise<PlaytestConfig> | null>(null);
+  useEffect(() => {
+    if (error) return;
+    let active = true;
+    (request.current ??= readPlaytestConfig()).then(
+      (config) => {
+        if (active) setSettings(config);
+      },
+      () => {
+        if (active) setError(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [error]);
+  if (settings) return <Entry playtest={settings} />;
+  return (
+    <PlaytestNotice
+      status={error ? (navigator.onLine ? 'unavailable' : 'offline') : 'checking'}
+      maxPlayers={100}
+      onRetry={() => {
+        request.current = null;
+        setError(false);
+      }}
+    />
+  );
+}
+
+function Entry({ playtest }: { playtest?: PlaytestConfig }) {
+  const [prepared, setPrepared] = useState(!playtest);
+  const [acknowledged, setAcknowledged] = useState(() => {
+    if (!playtest) return true;
+    try {
+      return localStorage.getItem(disclosureKey) === 'yes';
+    } catch {
+      return false;
+    }
+  });
   const [phase, setPhase] = useState<Phase>('checking');
   const [unavailable, setUnavailable] = useState(false);
   const requested = useRef(false);
@@ -60,7 +107,10 @@ function Entry() {
     attempt.then(
       (resume) => {
         // A different tab may have started since the initial inspection.
-        fresh.current = requested.current && !resume && !intent.current;
+        fresh.current =
+          requested.current &&
+          !resume &&
+          (!intent.current || intent.current.action === 'freshGuest');
         if (resume) complete('gameplay');
         else if (phase === 'starting') complete('entering');
         // A storage retry after a deliberate start has no mounted launch scene.
@@ -82,8 +132,16 @@ function Entry() {
     let marker;
     try {
       marker = signedOutMarker();
+      if (!marker && previousLogout()) {
+        start({ action: 'freshGuest' });
+        return;
+      }
     } catch {
-      // Retain the normal guarded inspection and storage retry.
+      // Unreadable historical sign-out state cannot authorize entry.
+      if (playtest) {
+        setPhase('retry');
+        return;
+      }
     }
     if (marker?.pending) {
       // Remember the identity already visible at the click. A cold start may
@@ -138,10 +196,32 @@ function Entry() {
       </main>
     );
 
+  const requestedPlay = gameplay || phase === 'entering';
   return (
     <>
-      {(gameplay || phase === 'entering') && (
-        <App fresh={fresh.current} intent={intent.current} entering={!gameplay} />
+      {requestedPlay && !acknowledged && playtest && (
+        <PlaytestNotice
+          status="disclosure"
+          feedbackUrl={playtest.feedbackUrl}
+          maxPlayers={playtest.maxPlayers}
+          onRetry={() => {
+            try {
+              localStorage.setItem(disclosureKey, 'yes');
+            } catch {
+              /* Only for this visit. */
+            }
+            setAcknowledged(true);
+          }}
+        />
+      )}
+      {requestedPlay && acknowledged && (
+        <App
+          fresh={fresh.current}
+          intent={intent.current}
+          entering={!gameplay}
+          playtest={playtest}
+          onPrepared={setPrepared}
+        />
       )}
       {!gameplay &&
         (unavailable ? (
@@ -181,8 +261,8 @@ function Entry() {
                 account={account}
                 start={guest}
                 finish={() => setPhase('gameplay')}
-                entering={phase === 'entering'}
-                checking={phase === 'starting'}
+                entering={phase === 'entering' && prepared}
+                checking={phase === 'starting' || (phase === 'entering' && !prepared)}
               />
             </Suspense>
           </LaunchBoundary>
@@ -192,7 +272,5 @@ function Entry() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Entry />
-  </StrictMode>,
+  <StrictMode>{playtestEnabled ? <PlaytestEntry /> : <Entry />}</StrictMode>,
 );

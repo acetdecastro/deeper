@@ -10,7 +10,7 @@ import {
   type LoadSaveResult,
 } from './persistence';
 
-const key = 'deeper:commit';
+import { commitKey as key } from './generation';
 type Ledger = Awaited<ReturnType<typeof openCommitLedger>>;
 
 // A wakeup or a timer can prompt another read, never authorize a stale one.

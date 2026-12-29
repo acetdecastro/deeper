@@ -1,3 +1,5 @@
+import { generation } from './generation';
+import { admission } from './admission';
 import type { FetchLike } from './sync';
 
 export interface MinerProfile {
@@ -88,7 +90,7 @@ export async function postRerollCallsign(
   fetchImpl: FetchLike = fetch,
 ): Promise<ProfileUpdateResult> {
   try {
-    const res = await fetchImpl('/api/profile', {
+    const res = await admission.write(fetchImpl, '/api/profile', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -139,7 +141,7 @@ export async function postUpdateCountry(
   fetchImpl: FetchLike = fetch,
 ): Promise<ProfileUpdateResult> {
   try {
-    const res = await fetchImpl('/api/profile', {
+    const res = await admission.write(fetchImpl, '/api/profile', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -171,7 +173,7 @@ export async function postUpdateCountry(
 export async function fetchCommunityActivity(
   fetchImpl: FetchLike = fetch,
 ): Promise<CommunityActivityResponse> {
-  const res = await fetchImpl('/api/community?view=activity', { method: 'GET' });
+  const res = await fetchImpl('/api/community?view=activity', admission.enabled ? {method:'GET',cache:'no-store',headers:{'X-Deeper-Generation':String(generation)}} : { method: 'GET' });
   if (!res.ok) {
     throw new Error(`Activity read failed (${res.status})`);
   }
@@ -186,7 +188,7 @@ export async function fetchCommunityActivity(
 export async function fetchCommunityFull(
   fetchImpl: FetchLike = fetch,
 ): Promise<CommunityFullResponse> {
-  const res = await fetchImpl('/api/community', { method: 'GET' });
+  const res = await fetchImpl('/api/community', admission.enabled ? {method:'GET',cache:'no-store',headers:{'X-Deeper-Generation':String(generation)}} : { method: 'GET' });
   if (!res.ok) {
     throw new Error(`Community read failed (${res.status})`);
   }

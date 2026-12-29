@@ -2,7 +2,8 @@ import { UPGRADE_ORDER } from '../game/config';
 import { canPurchaseUpgrade } from '../game/economy/upgrades';
 import type { EquipmentLevels } from '../game/types';
 
-export const tutorialKey = 'deeper:ui:tutorial:v1';
+import { tutorialKey } from '../services/generation';
+export { tutorialKey };
 export type Lesson = 'dig' | 'workshop' | 'world';
 export type Progress = Lesson | 'completed' | 'skipped' | null;
 export type Action = 'dug' | 'purchased' | 'workshop' | 'world' | 'next' | 'skip';

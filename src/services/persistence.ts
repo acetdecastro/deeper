@@ -14,9 +14,8 @@ import type {
   PlayerProgressState,
 } from '../game/types';
 
-export const SAVE_STORAGE_KEY = 'deeper:save:v2';
-export const LEGACY_SAVE_STORAGE_KEY_V1 = 'deeper:save:v1';
-export const CORRUPTED_SAVE_BACKUP_KEY = 'deeper:save:v2:corrupted_backup';
+import { SAVE_STORAGE_KEY, LEGACY_SAVE_STORAGE_KEY_V1, CORRUPTED_SAVE_BACKUP_KEY } from './generation';
+export { SAVE_STORAGE_KEY, LEGACY_SAVE_STORAGE_KEY_V1, CORRUPTED_SAVE_BACKUP_KEY };
 export const SAVE_SCHEMA_VERSION = 2 as const;
 export const LEGACY_SAVE_SCHEMA_VERSION_V1 = 1 as const;
 

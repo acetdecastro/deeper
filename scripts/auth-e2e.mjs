@@ -132,7 +132,8 @@ async function miner(page) {
     const { auth } = await import('/src/firebase.ts');
     const { useGameStore } = await import('/src/stores/gameStore.ts');
     const state = useGameStore.getState();
-    const saved = JSON.parse(localStorage['deeper:save:v2']);
+    const { SAVE_STORAGE_KEY } = await import('/src/services/persistence.ts');
+    const saved = JSON.parse(localStorage[SAVE_STORAGE_KEY]);
     const {
       playerUid,
       ore,
@@ -1180,3 +1181,6 @@ export async function verifyAccounts(contextFor, origin) {
   await isolated(tutorialIdentity, true);
   await isolated(tutorialIdentity, false);
 }
+
+// Reuse the same isolated popup transport for the optional playtest suite.
+export { localPopup, openPopup, choose, signOut, miner, ready };

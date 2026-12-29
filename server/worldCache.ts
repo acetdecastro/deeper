@@ -43,10 +43,11 @@ export async function getCachedWorldState(
     return { data, cacheStatus: 'deduped' };
   }
 
+  const started = epoch;
   pending = fetcher()
-    .then((data) => mergeWorldState(data))
+    .then((data) => started === epoch ? mergeWorldState(data) : data)
     .finally(() => {
-      pending = null;
+      if (started === epoch) pending = null;
     });
 
   const data = await pending;
@@ -57,7 +58,10 @@ export function setCachedWorldState(data: WorldState): void {
   mergeWorldState(data);
 }
 
-export function resetWorldStateCacheForTests(): void {
+let epoch = 0;
+export const resetWorldStateCacheForTests = resetWorldStateCache;
+export function resetWorldStateCache(): void {
+  epoch++;
   cached = null;
   pending = null;
 }

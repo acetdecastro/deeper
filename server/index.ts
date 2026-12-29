@@ -4,7 +4,8 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { expeditionRoutes } from './expedition.js';
 import { decodeSettlementError } from './settlementError.js';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { observedRound, playtestEnabled, playtestWriteError, registerPlaytest, writeSession } from './playtest.js';
 import { z } from 'zod';
 import { localPostgrest, verifyBearerToken } from './auth.js';
 import {
@@ -107,6 +108,8 @@ function checkDigRateLimit(
   return { allowed: true, retryAfterSeconds: 0 };
 }
 
+registerPlaytest(app);
+
 if (process.env.DEEPER_ECONOMY_V1 === 'true') {
   app.route('/api/v1', expeditionRoutes(checkDigRateLimit, MAX_DIG_RAW_POWER));
 }
@@ -154,6 +157,9 @@ app.post('/api/dig', async (c) => {
     );
   }
 
+  const session = writeSession(c);
+  if (session === null) return c.json({ code: 'LEASE_REQUIRED' }, 403);
+
   const rateLimit = checkDigRateLimit(decoded.uid);
   if (!rateLimit.allowed) {
     c.header('Retry-After', String(rateLimit.retryAfterSeconds));
@@ -189,13 +195,21 @@ app.post('/api/dig', async (c) => {
   try {
     const result =
       'rawPower' in payload
-        ? await recordDigRaw(payload.submissionId, decoded.uid, payload.rawPower, decoded.auth_time)
+        ? await recordDigRaw(
+            payload.submissionId,
+            decoded.uid,
+            payload.rawPower,
+            decoded.auth_time,
+            session,
+          )
         : await recordDigLegacy(
             payload.submissionId,
             decoded.uid,
             payload.deltaMeters,
+            session,
           );
 
+    if (session && session.round < observedRound) return c.json({ code: 'WORLD_GENERATION_MISMATCH' }, 409);
     setCachedWorldState(result.world);
 
     // Immediately update bounded recent-activity cache on newly accepted dig
@@ -245,6 +259,7 @@ app.post('/api/dig', async (c) => {
         409,
       );
     }
+    if (playtestEnabled) return playtestWriteError(c, err);
     if (err instanceof SqlConnectError) {
       console.error('[POST /api/dig] SQL Connect error:', err.status, err.body);
       return c.json(
@@ -310,6 +325,9 @@ app.post('/api/profile', async (c) => {
     );
   }
 
+  const session = writeSession(c);
+  if (session === null) return c.json({ code: 'LEASE_REQUIRED' }, 403);
+
   let rawBody: unknown;
   try {
     rawBody = await c.req.json();
@@ -328,7 +346,8 @@ app.post('/api/profile', async (c) => {
   try {
     const body = parsed.data;
     if (body.action === 'reroll') {
-      const profile = await rerollPlayerCallsign(decoded.uid);
+      const profile = await rerollPlayerCallsign(decoded.uid, session);
+      if (session && session.round < observedRound) return c.json({ code: 'WORLD_GENERATION_MISMATCH' }, 409);
       updateCachedPlayerAppearance(
         profile.publicPlayerId,
         profile.displayName,
@@ -345,7 +364,8 @@ app.post('/api/profile', async (c) => {
       );
     }
 
-    const profile = await updatePlayerCountry(decoded.uid, validatedCountry);
+    const profile = await updatePlayerCountry(decoded.uid, validatedCountry, session);
+    if (session && session.round < observedRound) return c.json({ code: 'WORLD_GENERATION_MISMATCH' }, 409);
     updateCachedPlayerAppearance(
       profile.publicPlayerId,
       profile.displayName,
@@ -367,6 +387,7 @@ app.post('/api/profile', async (c) => {
         429,
       );
     }
+    if (playtestEnabled) return playtestWriteError(c, err);
     if (err instanceof SqlConnectError) {
       console.error('[POST /api/profile] SQL Connect error:', err.status, err.body);
       return c.json(
@@ -427,21 +448,36 @@ if (localPostgrest) {
   app.all('*', (c) => c.notFound());
 }
 
-// Serve built Vite static files from dist/client
-app.use('*', serveStatic({ root: './dist/client' }));
-
-// SPA fallback for non-API routes
 const indexHtmlPath = resolve(process.cwd(), 'dist/client/index.html');
+function serveIndex(c: Context) {
+  try {
+    const html = readFileSync(indexHtmlPath, 'utf-8');
+    if (!playtestEnabled) return c.html(html);
+    c.header('Cache-Control', 'no-store');
+    if (!html.includes('<head>')) return c.text('Playtest unavailable', 503);
+    return c.html(html.replace('<head>', '<head><meta name="deeper-playtest" content="enabled">'));
+  } catch {
+    return c.text('Frontend build not found. Run npm run build.', 503);
+  }
+}
+
+// Set the runtime marker on the document and all SPA fallbacks. Vite
+// handles local HTML separately. Disabled builds retain normal static serving.
+const assets = serveStatic({ root: './dist/client' });
+if (playtestEnabled && !localPostgrest) {
+  app.get('/', serveIndex);
+  app.get('/index.html', serveIndex);
+  // serveStatic also handles form POSTs by default. Never let a non-GET
+  // navigation retrieve an unmarked copy of the index in playtest mode.
+  app.get('*', assets);
+} else {
+  app.use('*', assets);
+}
 app.get('*', (c) => {
   if (c.req.path.startsWith('/api/')) {
     return c.json({ error: 'Not found', code: 'NOT_FOUND' }, 404);
   }
-  try {
-    const html = readFileSync(indexHtmlPath, 'utf-8');
-    return c.html(html);
-  } catch {
-    return c.text('Frontend build not found. Run npm run build.', 503);
-  }
+  return serveIndex(c);
 });
 
 const port = Number(process.env.PORT) || 8080;
