@@ -25,6 +25,7 @@ export function GameCanvas({
       canvas.current!,
       () => useGameStore.getState().droneLevel,
       () => getLayerForDepth(useGameStore.getState().confirmedGlobalDepthMeters).id === 'crust',
+      canvas.current!.closest<HTMLElement>('main[inert]'),
     );
     if (!scene) return;
     renderer.current = scene;
