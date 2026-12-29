@@ -21,7 +21,7 @@ v1.0 data reset, backup/restore verification, and safety failure handling.
 1. **Genuinely Local Docker Execution:** Resolves and pins a verified local `unix:///` Docker socket before any daemon operation. Rejects `ssh://`, `tcp://`, `http://`, `https://`, remote Docker contexts, and ambiguous endpoint combinations without contacting any unverified daemon.
 2. **Immutable Fixture Identity & Ownership:** Every fixture receives a unique `fixture_id`, per-run `run_id`, immutable container ID, and `schema_fingerprint` stored in both Docker labels and `public._deeper_disposable_launch_fixture`. Cleanup verifies both container ID and `run_id` before removing any container.
 3. **Canonical Cross-Process Per-Fixture Locking:** `seed`, `backup`, `restore`, `rehearse-reset --execute`, and `destroy` all acquire the same fixed system-wide canonical lock keyed strictly by immutable container ID (ignoring `LAUNCH_LOCK_ROOT`, `TMPDIR`, `cwd`, and `--out-dir`), preventing lock bypass, nested deadlocks, and foreign-lock deletion.
-4. **Truly Atomic Backup Publication & Locked Transactional Drift Guard:** `backup.sh` stages on the destination filesystem, validates all staged files, promotes to an immutable `snapshots/<gen_id>` directory, and atomically swaps `current` via a single POSIX `rename(2)` — preserving prior valid backups on every failure and preventing mixed-generation reads. `rehearse-reset.sh --execute` proves recoverability on a **distinct** disposable verification fixture and re-verifies the canonical PostgreSQL SHA-256 `data_digest` **inside the `ACCESS EXCLUSIVE` locked reset transaction** before any destructive statement executes.
+4. **MVCC-Consistent Atomic Backup Publication & Locked Transactional Drift Guard:** `backup.sh` exports a shared PostgreSQL MVCC snapshot via `pg_export_snapshot()` so `pg_dump --snapshot`, inventory metrics, and canonical PostgreSQL SHA-256 `data_digest` all describe the exact same committed state even if an independent SQL writer commits mid-backup. Completed immutable directories under `snapshots/` are never deleted by EXIT cleanup (eliminating post-publication cleanup races), and `current` is replaced via a single POSIX `rename(2)`. `rehearse-reset.sh --execute` proves recoverability on a **distinct** disposable verification fixture and re-verifies the canonical PostgreSQL SHA-256 `data_digest` **inside the `ACCESS EXCLUSIVE` locked reset transaction** before any destructive statement executes.
 
 ## Quick Local Reproduction
 
@@ -29,6 +29,6 @@ v1.0 data reset, backup/restore verification, and safety failure handling.
 # 1. Syntax check all scripts
 bash -n ops/launch/*.sh
 
-# 2. Run the full 62-case isolated regression suite
+# 2. Run the full 69-case isolated regression suite
 bash ops/launch/test-launch-tools.sh
 ```

@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Truly atomic logical backup publication for a disposable local DEEPER
-# PostgreSQL fixture.
+# Truly atomic, MVCC-snapshot-consistent logical backup publication for a
+# disposable local DEEPER PostgreSQL fixture.
 #
 # Layout under --out-dir:
 #   snapshots/<generation-id>/{backup.sql, backup.sql.sha256, manifest.json}
 #   current -> snapshots/<generation-id>  (atomically replaced via POSIX rename(2))
 #
-# All files are staged on the destination filesystem and validated before
-# publication. Any interruption or failure preserves the previously published
-# backup generation untouched and recoverable.
+# Guarantees:
+# - Uses PostgreSQL pg_export_snapshot() + pg_dump --snapshot so logical dump,
+#   inventory metrics, and canonical SHA-256 data_digest all read the exact same
+#   committed MVCC snapshot even if an independent SQL writer commits mid-backup.
+# - Stages and validates all files on the destination filesystem before promotion.
+# - Completed immutable snapshots under snapshots/ are never deleted by EXIT
+#   cleanup; cleanup removes only unpublished staging dirs and temporary pointers.
 
 set -euo pipefail
 
@@ -19,6 +23,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTAINER_NAME=""
 OUT_DIR=""
 INJECT_FAIL=""
+INJECT_CONCURRENT_WRITER=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -40,6 +45,15 @@ while [ "$#" -gt 0 ]; do
       ;;
     --inject-failure-before-publish)
       INJECT_FAIL="before_publish"
+      ;;
+    --inject-failure-after-publish)
+      INJECT_FAIL="after_publish"
+      ;;
+    --inject-snapshot-failure-for-test)
+      INJECT_FAIL="snapshot_coord"
+      ;;
+    --inject-concurrent-writer-for-test)
+      INJECT_CONCURRENT_WRITER=1
       ;;
     --help|-h)
       printf 'Usage: %s --container <fixture-name> --out-dir <external-temp-dir>\n' "$0"
@@ -64,15 +78,14 @@ GEN_ID="gen-$(date -u +%Y%m%dT%H%M%SZ)-$(launch_generate_uuid)"
 STAGE_DIR="${OUT_DIR}/.staging.${GEN_ID}.$$"
 SNAPSHOT_DIR="${OUT_DIR}/snapshots/${GEN_ID}"
 NEXT_LINK="${OUT_DIR}/.current.next.$$"
-PUBLISHED=0
 
+# Cleanup removes ONLY unpublished temporary artifacts (staging directory and
+# temporary symlink). Completed immutable directories under snapshots/ are
+# never deleted by cleanup, eliminating any post-publication cleanup race.
 cleanup() {
   local rc=$?
   rm -rf "$STAGE_DIR"
   rm -f "$NEXT_LINK"
-  if [ "$PUBLISHED" -ne 1 ] && [ -d "$SNAPSHOT_DIR" ]; then
-    rm -rf "$SNAPSHOT_DIR"
-  fi
   launch_release_fixture_lock
   exit "$rc"
 }
@@ -90,12 +103,160 @@ fi
 STAGE_BACKUP="${STAGE_DIR}/backup.sql"
 STAGE_SHA="${STAGE_DIR}/backup.sql.sha256"
 STAGE_MANIFEST="${STAGE_DIR}/manifest.json"
+DIGEST_EXPR="$(launch_canonical_digest_sql)"
 
-# Under the canonical exclusive per-fixture lock, capture pg_dump and a single
-# repeatable-read snapshot of metrics + canonical PostgreSQL SHA-256 digest.
-launch_docker exec "$CID" \
-  pg_dump -U "$LAUNCH_PG_USER" -d "$LAUNCH_PG_DB" \
-  --format=plain --no-owner --no-privileges --encoding=UTF8 > "$STAGE_BACKUP"
+# Coordinate a single PostgreSQL MVCC snapshot across inventory metrics,
+# canonical SHA-256 data_digest, and pg_dump --snapshot using pg_export_snapshot().
+# Keeps the exporting REPEATABLE READ READ ONLY transaction alive until pg_dump
+# completes, then releases the session cleanly in all success/failure paths.
+SNAPSHOT_ROW="$(
+  env -u DOCKER_CONTEXT DOCKER_HOST="$LAUNCH_VERIFIED_DOCKER_HOST" \
+  node -e "
+    const { spawn, spawnSync } = require('child_process');
+    const fs = require('fs');
+
+    const dockerBin = process.argv[1];
+    const dockerHost = process.argv[2];
+    const cid = process.argv[3];
+    const pgUser = process.argv[4];
+    const pgDb = process.argv[5];
+    const outBackup = process.argv[6];
+    const digestExpr = process.argv[7];
+    const injectWriter = process.argv[8] === '1';
+    const injectSnapFail = process.argv[9] === 'snapshot_coord';
+
+    const dockerBase = ['--host=' + dockerHost];
+    const psql = spawn(
+      dockerBin,
+      [...dockerBase, 'exec', '-i', cid, 'psql', '-U', pgUser, '-d', pgDb, '-v', 'ON_ERROR_STOP=1', '-X', '-q', '-t', '-A'],
+      { stdio: ['pipe', 'pipe', 'pipe'] },
+    );
+
+    let stderrBuf = '';
+    psql.stderr.on('data', (chunk) => { stderrBuf += chunk.toString(); });
+
+    const closePsql = () => new Promise((resolve) => {
+      if (psql.exitCode !== null || psql.killed) return resolve();
+      const timer = setTimeout(() => {
+        try { psql.kill('SIGKILL'); } catch {}
+        resolve();
+      }, 3000);
+      psql.once('close', () => { clearTimeout(timer); resolve(); });
+      try {
+        psql.stdin.write('ROLLBACK;\n\\\\q\n');
+        psql.stdin.end();
+      } catch {
+        try { psql.kill('SIGKILL'); } catch {}
+      }
+    });
+
+    const sql = [
+      'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;',
+      \"SELECT 'SNAP_ID=' || pg_export_snapshot();\",
+      \"SELECT 'METRICS=' ||\" +
+        \" (SELECT total_depth_meters FROM public.world_state WHERE id = 'earth')::text || '|' ||\" +
+        \" (SELECT COUNT(*) FROM public.players)::text || '|' ||\" +
+        \" (SELECT COALESCE(SUM(total_meters), 0) FROM public.players)::text || '|' ||\" +
+        \" (SELECT COUNT(*) FROM public.contributions)::text || '|' ||\" +
+        \" (SELECT COALESCE(SUM(delta_meters), 0) FROM public.contributions)::text || '|' ||\" +
+        \" (SELECT COUNT(*) FROM public.dig_zero_receipts)::text || '|' ||\" +
+        ' (' + digestExpr + ');',
+      '',
+    ].join('\n');
+
+    let snapId = null;
+    let metrics = null;
+    let lineBuf = '';
+    let handled = false;
+
+    const failAndExit = async (msg) => {
+      await closePsql();
+      console.error(msg);
+      process.exit(1);
+    };
+
+    const runDump = async () => {
+      if (handled) return;
+      handled = true;
+
+      if (injectSnapFail) {
+        await failAndExit('SNAPSHOT_COORDINATION_FAILED: injected snapshot coordination failure.');
+        return;
+      }
+
+      // Optional test hook: simulate an independent PostgreSQL writer committing
+      // AFTER snapshot export + metrics and BEFORE pg_dump --snapshot executes.
+      if (injectWriter) {
+        const w = spawnSync(
+          dockerBin,
+          [
+            ...dockerBase, 'exec', '-i', cid, 'psql', '-U', pgUser, '-d', pgDb,
+            '-v', 'ON_ERROR_STOP=1', '-X', '-q', '-c',
+            \"SELECT * FROM public.record_dig_raw('sub-during-backup-writer', 'synthetic-dev-uid-001', 25, NULL);\",
+          ],
+          { encoding: 'utf8' },
+        );
+        if (w.status !== 0) {
+          await failAndExit('INJECTED_WRITER_FAILED: ' + (w.stderr || w.stdout));
+          return;
+        }
+      }
+
+      const fd = fs.openSync(outBackup, 'w');
+      const dump = spawnSync(
+        dockerBin,
+        [
+          ...dockerBase, 'exec', cid, 'pg_dump',
+          '-U', pgUser, '-d', pgDb,
+          '--snapshot=' + snapId,
+          '--format=plain', '--no-owner', '--no-privileges', '--encoding=UTF8',
+        ],
+        { stdio: ['ignore', fd, 'pipe'], encoding: 'utf8' },
+      );
+      fs.closeSync(fd);
+
+      if (dump.status !== 0) {
+        await failAndExit('PG_DUMP_SNAPSHOT_FAILED: ' + (dump.stderr || 'non-zero exit'));
+        return;
+      }
+
+      await closePsql();
+      process.stdout.write(metrics + '\n');
+      process.exit(0);
+    };
+
+    psql.stdout.on('data', (chunk) => {
+      lineBuf += chunk.toString();
+      const lines = lineBuf.split('\n');
+      lineBuf = lines.pop() || '';
+      for (const line of lines) {
+        if (line.startsWith('SNAP_ID=')) snapId = line.slice('SNAP_ID='.length).trim();
+        if (line.startsWith('METRICS=')) metrics = line.slice('METRICS='.length).trim();
+      }
+      if (snapId && metrics) {
+        runDump().catch((e) => failAndExit('SNAPSHOT_COORDINATOR_ERROR: ' + e.message));
+      }
+    });
+
+    psql.on('close', (code) => {
+      if (!handled) {
+        console.error('SNAPSHOT_SESSION_CLOSED_EARLY (rc=' + code + '): ' + stderrBuf);
+        process.exit(1);
+      }
+    });
+
+    psql.stdin.write(sql);
+  " \
+    "$LAUNCH_DOCKER_BIN" \
+    "$LAUNCH_VERIFIED_DOCKER_HOST" \
+    "$CID" \
+    "$LAUNCH_PG_USER" \
+    "$LAUNCH_PG_DB" \
+    "$STAGE_BACKUP" \
+    "$DIGEST_EXPR" \
+    "$INJECT_CONCURRENT_WRITER" \
+    "$INJECT_FAIL"
+)"
 
 if [ ! -s "$STAGE_BACKUP" ]; then
   launch_die "BACKUP_EMPTY: pg_dump produced an empty backup file."
@@ -104,20 +265,6 @@ fi
 if [ "$INJECT_FAIL" = "stage" ]; then
   launch_die "INJECTED_BACKUP_FAILURE: aborting during staging to verify previous backup preservation."
 fi
-
-DIGEST_EXPR="$(launch_canonical_digest_sql)"
-SNAPSHOT_ROW="$(launch_pg_query "$CID" "
-  BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
-  SELECT
-    (SELECT total_depth_meters FROM public.world_state WHERE id = 'earth')::text || '|' ||
-    (SELECT COUNT(*) FROM public.players)::text || '|' ||
-    (SELECT COALESCE(SUM(total_meters), 0) FROM public.players)::text || '|' ||
-    (SELECT COUNT(*) FROM public.contributions)::text || '|' ||
-    (SELECT COALESCE(SUM(delta_meters), 0) FROM public.contributions)::text || '|' ||
-    (SELECT COUNT(*) FROM public.dig_zero_receipts)::text || '|' ||
-    (${DIGEST_EXPR});
-  COMMIT;
-")"
 
 IFS='|' read -r WORLD_DEPTH PLAYERS_COUNT PLAYERS_SUM CONTRIB_COUNT CONTRIB_SUM ZERO_COUNT DATA_DIGEST <<EOF
 ${SNAPSHOT_ROW}
@@ -185,6 +332,9 @@ fi
 
 # 3. Single POSIX atomic rename(2) replacing OUT_DIR/current.
 node -e "require('fs').renameSync(process.argv[1], process.argv[2])" "$NEXT_LINK" "${OUT_DIR}/current"
-PUBLISHED=1
+
+if [ "$INJECT_FAIL" = "after_publish" ]; then
+  launch_die "INJECTED_POST_PUBLISH_INTERRUPTION: simulating interruption immediately after atomic current swap."
+fi
 
 launch_log "BACKUP PUBLISHED: ${OUT_DIR}/current -> snapshots/${GEN_ID} (${BYTES} bytes, sha256=${SHA256}, digest=${DATA_DIGEST})."

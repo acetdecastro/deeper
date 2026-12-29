@@ -246,15 +246,68 @@ expect_failure_with "30. Backup failure right before atomic current swap preserv
 
 AFTER_FAILS_RESOLVED="$(launch_resolve_backup_dir "$BACKUP_GOOD")"
 LEFTOVER_STAGING="$(find "$BACKUP_GOOD" -maxdepth 1 \( -name '.staging.*' -o -name '.current.next.*' \) | wc -l | tr -d '[:space:]')"
-SNAPSHOT_COUNT="$(find "${BACKUP_GOOD}/snapshots" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d '[:space:]')"
 if [ "$AFTER_FAILS_RESOLVED" = "$BACKUP_GOOD_RESOLVED" ] \
   && [ "$(launch_sha256_file "${AFTER_FAILS_RESOLVED}/backup.sql")" = "$ORIG_BACKUP_SHA" ] \
-  && [ "$LEFTOVER_STAGING" = "0" ] \
-  && [ "$SNAPSHOT_COUNT" = "1" ]; then
-  pass "31. Original backup pointer, checksum, and clean staging verified after all 3 publication failures"
+  && [ "$LEFTOVER_STAGING" = "0" ]; then
+  pass "31. Original backup pointer, checksum, and clean staging verified after all 3 pre-publication failures"
 else
-  fail "31. Publication failure left inconsistent state (resolved=${AFTER_FAILS_RESOLVED}, staging=${LEFTOVER_STAGING}, snapshots=${SNAPSHOT_COUNT})"
+  fail "31. Publication failure left inconsistent state (resolved=${AFTER_FAILS_RESOLVED}, staging=${LEFTOVER_STAGING})"
 fi
+
+# Phase 6A.0.3 P1: Interruption immediately AFTER atomic current swap must NEVER
+# delete the newly published snapshot or break current/previous generations.
+expect_failure_with "31b. Interruption immediately after atomic current swap fails as injected" \
+  "INJECTED_POST_PUBLISH_INTERRUPTION" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD" --inject-failure-after-publish
+
+POST_PUB_RESOLVED="$(launch_resolve_backup_dir "$BACKUP_GOOD")"
+POST_PUB_LEFTOVER="$(find "$BACKUP_GOOD" -maxdepth 1 \( -name '.staging.*' -o -name '.current.next.*' \) | wc -l | tr -d '[:space:]')"
+if [ "$POST_PUB_RESOLVED" != "$BACKUP_GOOD_RESOLVED" ] \
+  && [ -s "${POST_PUB_RESOLVED}/backup.sql" ] \
+  && [ -s "${POST_PUB_RESOLVED}/backup.sql.sha256" ] \
+  && [ -s "${POST_PUB_RESOLVED}/manifest.json" ] \
+  && [ "$(launch_sha256_file "${POST_PUB_RESOLVED}/backup.sql")" = "$(awk '{print $1}' "${POST_PUB_RESOLVED}/backup.sql.sha256")" ] \
+  && [ -s "${BACKUP_GOOD_RESOLVED}/backup.sql" ] \
+  && [ "$(launch_sha256_file "${BACKUP_GOOD_RESOLVED}/backup.sql")" = "$ORIG_BACKUP_SHA" ] \
+  && [ "$POST_PUB_LEFTOVER" = "0" ]; then
+  pass "31c. Post-publication interruption retained valid new generation, intact previous generation, and zero temp artifacts"
+else
+  fail "31c. Post-publication interruption left broken pointer or missing files (new=${POST_PUB_RESOLVED}, leftover=${POST_PUB_LEFTOVER})"
+fi
+
+# Phase 6A.0.3 P2: Failed snapshot coordination prevents publication and releases DB sessions
+expect_failure_with "31d. Failed snapshot coordination aborts backup before publication" \
+  "SNAPSHOT_COORDINATION_FAILED" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD" --inject-snapshot-failure-for-test
+
+IDLE_IN_TX="$(launch_pg_query "$FIX_A" "SELECT COUNT(*) FROM pg_stat_activity WHERE state = 'idle in transaction';")"
+if [ "$(launch_resolve_backup_dir "$BACKUP_GOOD")" = "$POST_PUB_RESOLVED" ] && [ "$IDLE_IN_TX" = "0" ]; then
+  pass "31e. Snapshot coordination failure preserved current backup and released all DB sessions"
+else
+  fail "31e. Snapshot coordination failure left stale pointer or leaked DB session (idle_in_tx=${IDLE_IN_TX})"
+fi
+
+# Phase 6A.0.3 P2: Independent PostgreSQL writer committing mid-backup cannot produce a mixed backup
+BACKUP_MVCC="${TMP_ROOT}/backup-mvcc"
+expect_success "31f. MVCC snapshot backup succeeds cleanly despite independent writer committing mid-backup" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_MVCC" --inject-concurrent-writer-for-test
+
+MVCC_RESOLVED="$(launch_resolve_backup_dir "$BACKUP_MVCC")"
+MVCC_DEPTH="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).world_depth_meters)" "${MVCC_RESOLVED}/manifest.json")"
+LIVE_DEPTH_AFTER_MVCC="$(launch_pg_query "$FIX_A" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
+IDLE_IN_TX_MVCC="$(launch_pg_query "$FIX_A" "SELECT COUNT(*) FROM pg_stat_activity WHERE state = 'idle in transaction';")"
+FIX_MVCC_RESTORE="$(create_owned_fixture "mvcc-restore")"
+if [ "$MVCC_DEPTH" = "300" ] && [ "$LIVE_DEPTH_AFTER_MVCC" = "325" ] && [ "$IDLE_IN_TX_MVCC" = "0" ] \
+  && "${SCRIPT_DIR}/restore.sh" --container "$FIX_MVCC_RESTORE" --backup-dir "$BACKUP_MVCC" >/dev/null 2>&1; then
+  pass "31g. MVCC backup restored with exact manifest & canonical digest parity (300m) while live source kept writer's commit (325m)"
+else
+  fail "31g. MVCC snapshot parity failed (mvcc_depth=${MVCC_DEPTH}, live_depth=${LIVE_DEPTH_AFTER_MVCC}, idle_in_tx=${IDLE_IN_TX_MVCC})"
+fi
+
+# Refresh BACKUP_GOOD to current 325m state so downstream provenance/drift cases start cleanly from 325m
+expect_success "31h. Refresh BACKUP_GOOD after MVCC writer test (325m)" \
+  "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_GOOD"
+BACKUP_GOOD_RESOLVED="$(launch_resolve_backup_dir "$BACKUP_GOOD")"
 
 # --- Part E: Backup Provenance & Recoverability Rejection Tests ---
 BACKUP_MISSING="${TMP_ROOT}/backup-missing"
@@ -368,7 +421,7 @@ expect_failure_with "45. Early drift check rejects stale backup after source fix
   "${SCRIPT_DIR}/rehearse-reset.sh" --container "$FIX_A" --policy option-b --execute --backup-dir "$BACKUP_GOOD"
 
 BACKUP_FRESH="${TMP_ROOT}/backup-fresh"
-expect_success "46. Fresh atomic backup succeeds after source fixture update (310m)" \
+expect_success "46. Fresh atomic backup succeeds after source fixture update (335m)" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_FRESH"
 
 # Intervening writer commits AFTER distinct-fixture restore verification and BEFORE reset table locks
@@ -378,14 +431,14 @@ expect_failure_with "47. Final locked in-transaction drift guard rejects interve
 
 DEPTH_AFTER_INTERVENING="$(launch_pg_query "$FIX_A" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
 INTERVENING_EXISTS="$(launch_pg_query "$FIX_A" "SELECT COUNT(*) FROM public.contributions WHERE submission_id = 'sub-intervening-writer';")"
-if [ "$DEPTH_AFTER_INTERVENING" = "325" ] && [ "$INTERVENING_EXISTS" = "1" ]; then
-  pass "48. Intervening committed write remained intact (depth=325m, sub-intervening-writer preserved)"
+if [ "$DEPTH_AFTER_INTERVENING" = "350" ] && [ "$INTERVENING_EXISTS" = "1" ]; then
+  pass "48. Intervening committed write remained intact (depth=350m, sub-intervening-writer preserved)"
 else
   fail "48. Intervening write was lost or corrupted (depth=${DEPTH_AFTER_INTERVENING}, exists=${INTERVENING_EXISTS})"
 fi
 
-# Refresh backup to include the intervening write (325m)
-expect_success "49. Atomic replacement backup publishes new generation over existing backup dir (325m)" \
+# Refresh backup to include the intervening write (350m)
+expect_success "49. Atomic replacement backup publishes new generation over existing backup dir (350m)" \
   "${SCRIPT_DIR}/backup.sh" --container "$FIX_A" --out-dir "$BACKUP_FRESH"
 
 expect_failure_with "50. Injected mid-transaction failure aborts reset" \
@@ -394,8 +447,8 @@ expect_failure_with "50. Injected mid-transaction failure aborts reset" \
 
 DEPTH_AFTER_ABORT="$(launch_pg_query "$FIX_A" "SELECT total_depth_meters FROM public.world_state WHERE id = 'earth';")"
 CONTRIB_AFTER_ABORT="$(launch_pg_query "$FIX_A" "SELECT COUNT(*) FROM public.contributions;")"
-if [ "$DEPTH_AFTER_ABORT" = "325" ] && [ "$CONTRIB_AFTER_ABORT" = "6" ]; then
-  pass "51. Failed reset rolled back atomically (depth=325m, contributions=6 preserved)"
+if [ "$DEPTH_AFTER_ABORT" = "350" ] && [ "$CONTRIB_AFTER_ABORT" = "7" ]; then
+  pass "51. Failed reset rolled back atomically (depth=350m, contributions=7 preserved)"
 else
   fail "51. Failed reset left partial state (depth=${DEPTH_AFTER_ABORT}, contrib=${CONTRIB_AFTER_ABORT})"
 fi
