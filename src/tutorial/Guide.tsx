@@ -1,3 +1,4 @@
+import { gameplayAudio } from '../audio/gameplay';
 import {
   Component,
   useImperativeHandle,
@@ -207,11 +208,11 @@ function Lessons({ ref, fresh, priorIdentity, checkpoint, wide, browsing, blocke
           <p>
             <b>Mole</b> {message}
           </p>
-          <button type="button" onClick={() => act('skip')}>
+          <button type="button" onClick={() => { act('skip'); gameplayAudio.cue('ui_secondary'); }}>
             Skip
           </button>
           {(replay || visible !== 'dig') && (
-            <button type="button" className="gold" onClick={() => act('next')}>
+            <button type="button" className="gold" onClick={() => { act('next'); gameplayAudio.cue('ui_secondary'); }}>
               {visible === 'world' ? "Let's dig!" : replay ? 'Next' : 'Got it'}
             </button>
           )}

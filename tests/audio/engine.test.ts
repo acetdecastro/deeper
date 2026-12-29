@@ -436,3 +436,40 @@ it('handles blur, page lifecycle, stale receipts, timer cancellation and repeate
   expect(inspect()).toMatchObject({ state: 'closed', cached: 0, bytes: 0, voices: 0, events: [] });
   expect(await engine.unlock()).toBe(false);
 });
+
+it('resumes a pending touch-down activation on release without duplicating the preload', async () => {
+  const { engine, ctx, fetchAsset, createContext } = fixture();
+  const down = Promise.withResolvers<void>();
+  ctx.resume.mockImplementationOnce(() => down.promise).mockImplementationOnce(async () => {
+    ctx.state = 'running';
+    down.resolve();
+  });
+  const activation = engine.unlock();
+  expect(fetchAsset).not.toHaveBeenCalled();
+  engine.resumeOnRelease();
+  expect(engine.unlock()).toBe(activation);
+  expect(await activation).toBe(true);
+  engine.resumeOnRelease();
+  expect(ctx.resume).toHaveBeenCalledTimes(2);
+  expect(createContext).toHaveBeenCalledOnce();
+  expect(fetchAsset).toHaveBeenCalledTimes(30);
+});
+
+it.each(['suspended', 'interrupted'])('silences a %s device and resumes only the current rig', async state => {
+  const { engine, ctx, inspect, createContext } = fixture();
+  const events = new EventTarget();
+  Object.assign(ctx, { addEventListener: events.addEventListener.bind(events) });
+  await engine.unlock();
+  engine.setPassive(true);
+  engine.startHold();
+  const token = engine.beginSync('manual');
+  ctx.state = state;
+  events.dispatchEvent(new Event('statechange'));
+  expect(inspect()).toMatchObject({ loops: [], voices: 0 });
+  const played = inspect().played;
+  ctx.state = 'running';
+  events.dispatchEvent(new Event('statechange'));
+  engine.finishSync(token, success);
+  expect(inspect()).toMatchObject({ loops: ['passive_rig'], played: played + 1 });
+  expect(createContext).toHaveBeenCalledOnce();
+});

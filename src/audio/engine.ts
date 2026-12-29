@@ -7,6 +7,8 @@ import { SyncPolicy, type SyncOperation, type SyncOutcome, type SyncTrigger } fr
 type Context = AudioContext | OfflineAudioContext;
 export interface AudioOptions {
   seed?: number;
+  /** Gameplay shares one motor bed. The isolated lab can audition both independently. */
+  motorHandoff?: boolean;
   createContext?: () => Context;
   fetchAsset?: (id: SoundId, url: string, signal: AbortSignal) => Promise<ArrayBuffer>;
 }
@@ -49,6 +51,7 @@ export class AudioEngine {
   private passive = false;
   private holdStart?: number;
   private motorAt = 0;
+  private coastUntil = 0;
   private readonly lastHit = new Map<string, SoundId>();
 
   constructor(private readonly options: AudioOptions = {}) {
@@ -89,10 +92,18 @@ export class AudioEngine {
   private readonly onVisibility = () => this.setVisible(!document.hidden);
   private readonly onPageHide = () => this.setVisible(false);
   private readonly onBlur = () => this.endHold(false);
+  private readonly onState = () => {
+    if (this.disposed) return;
+    if (this.running) this.reconcileRig();
+    else this.silence(0);
+  };
 
   private listen() {
-    if (typeof window === 'undefined') return;
     const options = { signal: this.abort.signal };
+    if (this.ctx && !('startRendering' in this.ctx)) {
+      this.ctx.addEventListener?.('statechange', this.onState, options);
+    }
+    if (typeof window === 'undefined') return;
     document.addEventListener('visibilitychange', this.onVisibility, options);
     window.addEventListener('pagehide', this.onPageHide, options);
     window.addEventListener('pageshow', this.onVisibility, options);
@@ -110,6 +121,15 @@ export class AudioEngine {
     return this.unlocking;
   }
 
+  // A touch-down resume can remain pending until a browser grants activation
+  // on touch-up. Wake that same context without starting a second preload.
+  resumeOnRelease() {
+    const ctx = this.ctx;
+    if (!ctx || !this.visible || 'startRendering' in ctx || ctx.state === 'running') return;
+    if (this.unlocking) void ctx.resume().catch(() => {});
+    else void this.unlock();
+  }
+
   private async initialize() {
     try {
       if (!this.ctx) {
@@ -117,7 +137,7 @@ export class AudioEngine {
         this.listen();
       }
       const ctx = this.ctx;
-      this.mixer ??= new Mixer(ctx, this.prefs);
+      this.mixer ??= new Mixer(ctx, this.prefs, this.options.motorHandoff);
       // Resume on the gesture stack, then let unlock publish its shared promise
       // before even a synchronous loader can call back into the engine.
       const resume = !('startRendering' in ctx) && ctx.state !== 'running' ? ctx.resume() : undefined;
@@ -137,6 +157,10 @@ export class AudioEngine {
       (this.ctx.state === 'running' || 'startRendering' in this.ctx);
   }
 
+  get ready() {
+    return this.running && this.buffers.size === ids.length;
+  }
+
   private get audible() {
     const p = this.prefs;
     return this.running && !!this.mixer && this.visible && this.owned &&
@@ -147,10 +171,10 @@ export class AudioEngine {
     return { ...this.prefs };
   }
 
-  setPreferences(patch: Partial<AudioPreferences>) {
+  setPreferences(patch: Partial<AudioPreferences>, persist = true) {
     if (this.disposed) return;
     this.prefs = normalize(patch, this.prefs);
-    savePreferences(this.prefs);
+    if (persist) savePreferences(this.prefs);
     this.mixer?.setLevels(this.prefs);
     if (!this.audible) this.silence(0.025);
     else this.reconcileRig();
@@ -183,6 +207,7 @@ export class AudioEngine {
   private silence(fade: number) {
     this.sync.invalidate();
     this.holdStart = undefined;
+    this.coastUntil = 0;
     this.mixer?.stopAll(fade);
   }
 
@@ -241,14 +266,28 @@ export class AudioEngine {
   }
 
   startHold() {
-    if (!this.audible || this.holdStart !== undefined) return;
+    if (!this.audible) return false;
+    if (this.holdStart !== undefined) return true;
     this.holdStart = this.ctx!.currentTime;
+    const returning = this.holdStart < this.coastUntil;
+    if (returning) {
+      this.mixer!.stop('drill_stop_01', 0.01);
+      this.mixer!.stop('drill_stop_02', 0.01);
+    }
     this.mixer!.duckPassive('hold');
-    this.motorAt = this.holdStart + (this.play('drill_start') ? 0.29 : 0);
+    this.motorAt = this.holdStart + (!returning && this.play('drill_start') ? 0.29 : 0);
     this.reconcileMotor();
+    return true;
   }
 
   private reconcileMotor() {
+    if (this.options.motorHandoff) {
+      if (!this.audible) return;
+      const manual = this.holdStart !== undefined && this.buffers.has('drill_loop');
+      const id = manual ? 'drill_loop' : this.passive && this.buffers.has('passive_rig') ? 'passive_rig' : undefined;
+      this.mixer!.switchMotor(id, id && this.buffers.get(id), manual ? Math.max(0, this.motorAt - this.ctx!.currentTime) : 0);
+      return;
+    }
     if (this.holdStart === undefined || !this.audible || !this.buffers.has('drill_loop')) return;
     if (!this.mixer!.loops.includes('drill_loop')) {
       this.play('drill_loop', 0, Math.max(0, this.motorAt - this.ctx!.currentTime));
@@ -259,7 +298,10 @@ export class AudioEngine {
     if (this.holdStart === undefined) return;
     this.holdStart = undefined;
     this.mixer!.stop('drill_start');
-    this.mixer!.stop('drill_loop');
+    if (this.options.motorHandoff) {
+      this.coastUntil = coast ? this.ctx!.currentTime + 0.4 : 0;
+      this.reconcileMotor();
+    } else this.mixer!.stop('drill_loop');
     this.mixer!.duckPassive('idle');
     if (coast) this.play(this.nextStop());
   }
@@ -270,6 +312,7 @@ export class AudioEngine {
   }
 
   private reconcileRig() {
+    if (this.options.motorHandoff) return this.reconcileMotor();
     if (!this.passive) this.mixer?.stop('passive_rig');
     else if (this.audible && this.buffers.has('passive_rig') && !this.mixer!.loops.includes('passive_rig')) {
       this.play('passive_rig');
@@ -305,7 +348,7 @@ export class AudioEngine {
     return {
       state: this.disposed ? 'closed' : this.ctx?.state ?? 'locked',
       sampleRate: this.ctx?.sampleRate ?? 0,
-      voices: mixer?.voices ?? 0, loops: mixer?.loops ?? [],
+      voices: mixer?.voices ?? 0, loops: mixer?.loops ?? [], transfer: mixer?.transfer,
       played: mixer?.played ?? 0, dropped: mixer?.dropped ?? 0,
       events: mixer?.events.slice() ?? [], fatigue: fatigue(this.heldSeconds),
       cached: this.buffers.size, bytes, failed: [...this.failed],

@@ -1,7 +1,9 @@
+import { gameplayAudio } from './audio/gameplay';
+import { SoundButton } from './components/SoundButton';
 import { Guide, type GuideActions } from './tutorial/Guide';
 import { SaveWarning, TabNotice } from './components/TabNotice';
 import type { Renderer } from './components/GameCanvas';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getAuthContext } from './services/account';
 import { useAccount } from './services/useAccount';
 import { BottomNav, type AppTab } from './components/BottomNav';
@@ -17,7 +19,7 @@ import {
   SIMULATION_TICK_MS,
   WORLD_POLL_INTERVAL_MS,
 } from './game/config';
-import { getDerivedStats } from './game/economy/upgrades';
+import { getDerivedStats, getEquipmentLevel } from './game/economy/upgrades';
 import { calculateSyncBatchRawPower } from './game/engine/simulation';
 import { formatOre } from './game/format';
 import { getLayerForDepth } from './game/progression/layers';
@@ -61,6 +63,7 @@ export default function App({
   const immersive = wide && cinematic;
   const setMode = useCallback((enabled: boolean) => {
     setCinematic(enabled);
+    gameplayAudio.cue('ui_tab');
     try {
       localStorage.setItem(viewPreference, String(enabled));
     } catch {
@@ -93,6 +96,11 @@ export default function App({
   const tabControllerRef = useRef<ActiveTabController | null>(null);
   const [recoverUid, setRecoverUid] = useState<string>();
   const account = useAccount(() => window.location.reload(), tabControllerRef, recoverUid);
+  useLayoutEffect(() => gameplayAudio.connect(useGameStore), []);
+  useLayoutEffect(() => {
+    gameplayAudio.setBlocked(entering || account.busy || !!account.collision);
+  }, [entering, account.busy, account.collision]);
+
   const playerUid = useGameStore((s) => s.playerUid);
   const firstEligibleAtRef = useRef<number | null>(null);
   const offlineReturnSyncPendingRef = useRef(false);
@@ -138,7 +146,10 @@ export default function App({
   // Changing onDig tears down DigButton's pointer and keyboard hold.
   const manualDig = useCallback(() => {
     const earned = dig();
-    if (earned > 0) guide.current?.act('dug');
+    if (earned > 0) {
+      gameplayAudio.dig(earned);
+      guide.current?.act('dug');
+    }
     return earned;
   }, [dig]);
   const onHold = useCallback((held: boolean) => guide.current?.hold(held), []);
@@ -153,7 +164,7 @@ export default function App({
 
   const triggerSync = useCallback(
     (trigger: SyncTrigger) => {
-      void syncContributions(getAuthContext, { trigger });
+      void syncContributions(getAuthContext, { trigger, observe: gameplayAudio.observeSync });
     },
     [getAuthContext, syncContributions],
   );
@@ -246,6 +257,7 @@ export default function App({
             useGameStore.getState().tick(elapsedSeconds, now);
           }
         }, SIMULATION_TICK_MS);
+        gameplayAudio.simulation(true);
       }
 
       if (saveIntervalId === null) {
@@ -262,6 +274,7 @@ export default function App({
       if (simIntervalId !== null) {
         window.clearInterval(simIntervalId);
         simIntervalId = null;
+        gameplayAudio.simulation(false);
       }
       if (saveIntervalId !== null) {
         window.clearInterval(saveIntervalId);
@@ -521,6 +534,7 @@ export default function App({
             ? ore.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 2 })
             : formatOre(ore)}
         </div>
+        <SoundButton />
         {wide && (
           <button
             type="button"
@@ -551,7 +565,11 @@ export default function App({
         : showDig && (
             <WelcomeBackBanner
               summary={offlineSummary}
-              onDismiss={dismissOfflineSummary}
+              onDismiss={() => {
+                const summary = useGameStore.getState().offlineSummary;
+                dismissOfflineSummary();
+                if (summary) gameplayAudio.collected(summary.oreEarned);
+              }}
               saveError={saveError}
             />
           )}
@@ -584,7 +602,11 @@ export default function App({
               disabled={isSecondaryTab}
               onExpand={() => guide.current?.act('workshop')}
               onPurchase={(id) => {
-                if (purchaseUpgrade(id) && !showDig) celebrateOnReturn.current = true;
+                const before = getEquipmentLevel(useGameStore.getState(), id);
+                if (purchaseUpgrade(id)) {
+                  gameplayAudio.purchased(id, before);
+                  if (!showDig) celebrateOnReturn.current = true;
+                }
               }}
             />
           </aside>
@@ -593,7 +615,10 @@ export default function App({
         {showWorld && (
           <WorldTab
             account={account}
-            onHowToPlay={() => guide.current?.replay()}
+            onHowToPlay={() => {
+              guide.current?.replay();
+              gameplayAudio.cue('ui_primary');
+            }}
             sync={!wide && <SyncPanel {...syncProps} />}
             layer={layer}
             totalUniqueDiggers={totalUniqueDiggers}
@@ -635,6 +660,7 @@ export default function App({
           activeTab={activeTab}
           onSelectTab={(tab) => {
             if (tab !== 'dig') guide.current?.act(tab);
+            if (tab !== activeTab) gameplayAudio.cue('ui_tab');
             setActiveTab(tab);
           }}
         />

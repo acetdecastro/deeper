@@ -182,9 +182,39 @@
 .mast h1 {
   margin-right: auto;
   flex-shrink: 1;
+  min-width: 0;
 }
 .mast button {
   pointer-events: auto;
+}
+.mast .sound-toggle.steel {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.shell[data-head='mini'] .sound-toggle {
+  align-self: flex-start;
+}
+.shell[data-split] .sound-toggle {
+  translate: 0 var(--guide-row);
+}
+/* The shortest readouts use a 36px mast. Keep the 44px sound target
+   beside Mole when the tutorial occupies the very next row. Reserve
+   an extra 60px on the right, including room for a scrollbar. */
+@media (orientation: portrait) {
+  .shell[data-head='mini'] .tutorial[data-place='tight'] {
+    max-width: calc(100% - 76px);
+    margin-left: -30px;
+  }
+  .shell[data-head='mini']:has(.tutorial[data-place='tight']) .sound-toggle {
+    position: absolute;
+    right: 12px;
+    top: calc(var(--top) + var(--mast) + 4px);
+  }
+  .shell[data-head='mini'][data-split]:has(.tutorial[data-place='tight']) .sound-toggle {
+    top: calc(var(--top) + 4px);
+    translate: none;
+  }
 }
 .ore {
   font: 32px/1 var(--display);
