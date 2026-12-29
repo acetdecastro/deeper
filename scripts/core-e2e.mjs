@@ -309,6 +309,56 @@ function diffThermalRegions(a, b) {
   return { total, perRegion };
 }
 
+const CORE_PROFILES = ['phone', 'tablet', 'wide'];
+
+function normalizeCoreAssetPath(rawUrl) {
+  try {
+    return new URL(rawUrl, 'http://127.0.0.1').pathname;
+  } catch {
+    return null;
+  }
+}
+
+function buildThermalPathSet(assetIds) {
+  return new Set(assetIds.map((id) => `/assets/deeper/environments/core/${id}.png`));
+}
+
+function isThermalAssetRequest(rawUrl, thermalPathSet) {
+  const pathname = normalizeCoreAssetPath(rawUrl);
+  return pathname !== null && thermalPathSet.has(pathname);
+}
+
+async function fetchAuthoritativeThermalPaths(page) {
+  const ids = await page.evaluate(async (profiles) => {
+    const { coreThermalAssets } = await import('/src/rendering/core.ts');
+    const seen = new Set();
+    for (const p of profiles) {
+      for (const id of coreThermalAssets(p)) seen.add(id);
+    }
+    return [...seen];
+  }, CORE_PROFILES);
+  assert.equal(ids.length, 20, `Expected 20 distinct Core thermal assets across ${CORE_PROFILES.join('/')}, got ${ids.length}`);
+  return buildThermalPathSet(ids);
+}
+
+function assertThermalInactiveWhileStalled(heldDiff, requestIntercepted, requestSettled) {
+  assert.equal(
+    requestIntercepted,
+    true,
+    'Expected optional embers.png request to be intercepted before stalled measurement',
+  );
+  assert.equal(
+    requestSettled,
+    false,
+    'Expected optional embers.png request to remain unresolved during stalled measurement',
+  );
+  assert.equal(
+    heldDiff.total,
+    0,
+    `Thermal effects must remain inactive while embers.png is stalled (got ${JSON.stringify(heldDiff)})`,
+  );
+}
+
 async function measureFps(page, label, warmupMs, durationMs, holdDig = false) {
   let oreBefore = 0;
   let oreAfter = 0;
@@ -585,83 +635,130 @@ async function run() {
     }
     passed.push(`All ${REQUIRED_VIEWPORTS.length}/25 responsive viewports verified (non-blank canvas, 0 errors)`);
 
-    // 3. P1: stalled optional embers NEVER blocks static Core; delayed completion activates thermal in-place
+    // 3. P1/P2: stalled optional embers NEVER blocks static Core; thermal MUST remain inactive while stalled; delayed completion activates thermal in-place
     {
       const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const page = await ctx.newPage();
       const staticSceneRequests = [];
+      let embersIntercepted = false;
+      let embersSettled = false;
       let releaseEmbers;
+      let markIntercepted;
       const embersHeld = new Promise((resolve) => {
         releaseEmbers = resolve;
       });
-      page.on('request', (req) => {
-        const u = req.url();
-        if (/\/environments\/core\/(iron-ocean|rock-bench-and-cut-face|burial-edge|near-field|retaining-walls|flanks|pressure-ceiling|contact-shade|gauge-cables|miner-staging)/.test(u)) {
-          staticSceneRequests.push(u);
+      const interceptedPromise = new Promise((resolve) => {
+        markIntercepted = resolve;
+      });
+      try {
+        page.on('request', (req) => {
+          const u = req.url();
+          if (/\/environments\/core\/(iron-ocean|rock-bench-and-cut-face|burial-edge|near-field|retaining-walls|flanks|pressure-ceiling|contact-shade|gauge-cables|miner-staging)/.test(u)) {
+            staticSceneRequests.push(u);
+          }
+        });
+        await page.route('**/environments/core/embers.png', async (route) => {
+          embersIntercepted = true;
+          markIntercepted();
+          await embersHeld;
+          try {
+            await route.continue();
+          } finally {
+            embersSettled = true;
+          }
+        });
+        await attachMockApi(page, { depth: 3_482_650 });
+        await seedSave(page, 3_482_650, { droneLevel: 0 });
+        await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+        await waitForCoreReady(page);
+
+        // Bounded wait confirming the intercepted embers.png request actually arrived.
+        let interceptTimer;
+        await Promise.race([
+          interceptedPromise,
+          new Promise((_, reject) => {
+            interceptTimer = setTimeout(
+              () => reject(new Error('Timed out waiting for intercepted embers.png request')),
+              8000,
+            );
+          }),
+        ]).finally(() => clearTimeout(interceptTimer));
+
+        const oceanRef = await loadIronOceanReferencePatch(page, OCEAN_REGION);
+        const staticSample = await sampleWorldRegion(page, '1440x900', OCEAN_REGION);
+        const staticEval = evaluateOceanRegion(staticSample, oceanRef);
+        assert.equal(
+          staticEval.pass,
+          true,
+          `Expected registered Iron Ocean region to pass while embers.png stalled: ${JSON.stringify(staticEval)}`,
+        );
+
+        // Verify gameplay remains operational while embers.png is stalled.
+        const oreBefore = await page.evaluate(() => {
+          const el = document.querySelector('.ore');
+          return el ? Number(el.textContent.replace(/[^0-9]/g, '')) : 0;
+        });
+        await page.locator('.dig').click();
+        await page.waitForFunction(
+          (prev) => {
+            const el = document.querySelector('.ore');
+            return el && Number(el.textContent.replace(/[^0-9]/g, '')) > prev;
+          },
+          oreBefore,
+          { timeout: 4000 },
+        );
+        // Let the manual dig impact screen-shake settle before capturing pixel-exact baseline samples.
+        await page.waitForTimeout(450);
+
+        const staticCountBefore = staticSceneRequests.length;
+        const canvasBefore = await page.evaluateHandle(() => document.querySelector('canvas'));
+        const beforeThermal = await sampleThermalOnlyBuffers(page, '1440x900');
+
+        // Keep embers.png stalled across the entire 500 ms observation period.
+        await page.waitForTimeout(500);
+        const stillHeld = await sampleThermalOnlyBuffers(page, '1440x900');
+        const heldDiff = diffThermalRegions(beforeThermal, stillHeld);
+        assertThermalInactiveWhileStalled(heldDiff, embersIntercepted, embersSettled);
+
+        if (shotsDir) {
+          await page.screenshot({ path: path.join(shotsDir, 'core-stalled-optional-static.png') });
         }
-      });
-      await page.route('**/environments/core/embers.png', async (route) => {
-        await embersHeld;
-        await route.continue();
-      });
-      await attachMockApi(page, { depth: 3_482_650 });
-      await seedSave(page, 3_482_650, { droneLevel: 0 });
-      await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
-      await waitForCoreReady(page);
 
-      const oceanRef = await loadIronOceanReferencePatch(page, OCEAN_REGION);
-      const staticSample = await sampleWorldRegion(page, '1440x900', OCEAN_REGION);
-      const staticEval = evaluateOceanRegion(staticSample, oceanRef);
-      assert.equal(
-        staticEval.pass,
-        true,
-        `Expected registered Iron Ocean region to pass while embers.png stalled: ${JSON.stringify(staticEval)}`,
-      );
-      const staticCountBefore = staticSceneRequests.length;
-      const canvasBefore = await page.evaluateHandle(() => document.querySelector('canvas'));
-      const beforeThermal = await sampleThermalOnlyBuffers(page, '1440x900');
-
-      // While embers.png is still held, thermal overlay must not be active in zero-protected regions.
-      await page.waitForTimeout(500);
-      const stillHeld = await sampleThermalOnlyBuffers(page, '1440x900');
-      const heldDiff = diffThermalRegions(beforeThermal, stillHeld);
-
-      if (shotsDir) {
-        await page.screenshot({ path: path.join(shotsDir, 'core-stalled-optional-static.png') });
+        // Now fulfill the delayed optional embers.png texture and verify in-place activation.
+        releaseEmbers();
+        await page.waitForFunction(
+          () => performance.getEntriesByType('resource').some((e) => e.name.includes('/environments/core/embers.png') && e.responseEnd > 0),
+          null,
+          { timeout: 6000 },
+        );
+        await page.waitForTimeout(250);
+        const t0 = await sampleThermalOnlyBuffers(page, '1440x900');
+        await page.waitForTimeout(700);
+        const t1 = await sampleThermalOnlyBuffers(page, '1440x900');
+        const activeDiff = diffThermalRegions(t0, t1);
+        assert.ok(
+          activeDiff.total > 20,
+          `Expected localized thermal animation after delayed embers.png loaded: ${JSON.stringify(activeDiff)}`,
+        );
+        assert.equal(
+          staticSceneRequests.length,
+          staticCountBefore,
+          `Expected 0 static Core PNG refetches after delayed embers.png completion (${staticCountBefore} -> ${staticSceneRequests.length})`,
+        );
+        assert.equal(
+          await page.evaluate((prev) => document.querySelector('canvas') === prev, canvasBefore),
+          true,
+          'Canvas must remain mounted during delayed thermal activation',
+        );
+        const noticeText = await page.evaluate(() => document.body.innerText);
+        assert.equal(noticeText.includes('New layer'), false, 'Breakthrough notice must not replay on delayed thermal activation');
+        passed.push(
+          `P1/P2 verified live: embers.png intercepted & held unresolved; static Iron Ocean matched (warm=${staticEval.warm}, mae=${staticEval.mae}) and dig increased ore; stalled thermalDiff=${heldDiff.total} (asserted === 0); after release thermal activated (diff=${activeDiff.total}, perRegion=${JSON.stringify(activeDiff.perRegion)}), 0 static refetches, no breakthrough replay`,
+        );
+      } finally {
+        releaseEmbers?.();
+        await ctx.close();
       }
-
-      // Now fulfill the delayed optional embers.png texture and verify in-place activation.
-      releaseEmbers();
-      await page.waitForFunction(
-        () => performance.getEntriesByType('resource').some((e) => e.name.includes('/environments/core/embers.png') && e.responseEnd > 0),
-        null,
-        { timeout: 6000 },
-      );
-      await page.waitForTimeout(250);
-      const t0 = await sampleThermalOnlyBuffers(page, '1440x900');
-      await page.waitForTimeout(700);
-      const t1 = await sampleThermalOnlyBuffers(page, '1440x900');
-      const activeDiff = diffThermalRegions(t0, t1);
-      assert.ok(
-        activeDiff.total > 20,
-        `Expected localized thermal animation after delayed embers.png loaded: ${JSON.stringify(activeDiff)}`,
-      );
-      assert.equal(
-        staticSceneRequests.length,
-        staticCountBefore,
-        `Expected 0 static Core PNG refetches after delayed embers.png completion (${staticCountBefore} -> ${staticSceneRequests.length})`,
-      );
-      assert.equal(
-        await page.evaluate((prev) => document.querySelector('canvas') === prev, canvasBefore),
-        true,
-        'Canvas must remain mounted during delayed thermal activation',
-      );
-      const noticeText = await page.evaluate(() => document.body.innerText);
-      assert.equal(noticeText.includes('New layer'), false, 'Breakthrough notice must not replay on delayed thermal activation');
-      await ctx.close();
-      passed.push(
-        `P1 verified live: static Iron Ocean matched (warm=${staticEval.warm}, mae=${staticEval.mae}) while embers stalled (thermalDiff=${heldDiff.total}); after delayed completion thermal activated (diff=${activeDiff.total}, perRegion=${JSON.stringify(activeDiff.perRegion)}), 0 static refetches, no breakthrough replay`,
-      );
     }
 
     // 4. Isolated thermal animation positive control + negative control (thermal off) + reduced motion
@@ -715,27 +812,102 @@ async function run() {
         reducedMotion: 'reduce',
       });
       const page = await ctx.newPage();
-      const thermalRequests = [];
+      const recordedUrls = [];
+      const errors = [];
       page.on('request', (req) => {
-        if (/environments\/core\/(embers|source-ocean|source-channel|mask-)/.test(req.url())) {
-          thermalRequests.push(req.url());
-        }
+        recordedUrls.push(req.url());
+      });
+      page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+      page.on('console', (msg) => {
+        if (msg.type() !== 'error') return;
+        const loc = msg.location()?.url ?? '';
+        if (loc.includes('identitytoolkit.googleapis.com')) return;
+        errors.push(`console.error (${loc || 'unknown'}): ${msg.text()}`);
       });
       await attachMockApi(page, { depth: 3_482_650 });
       await seedSave(page, 3_482_650, { droneLevel: 0 });
       await page.goto(baseUrl, { waitUntil: 'networkidle' });
       await waitForCoreReady(page);
-      assert.equal(thermalRequests.length, 0, 'Reduced motion should skip optional thermal texture requests');
+
+      const thermalPathSet = await fetchAuthoritativeThermalPaths(page);
+      const thermalRequests = recordedUrls.filter((u) => isThermalAssetRequest(u, thermalPathSet));
+      assert.equal(
+        thermalRequests.length,
+        0,
+        `Reduced motion requested optional thermal assets: ${JSON.stringify(thermalRequests)}`,
+      );
+
+      // Verify static Iron Ocean renders, gameplay remains operational, and no errors occurred.
+      const oceanRef = await loadIronOceanReferencePatch(page, OCEAN_REGION);
+      const oceanEval = evaluateOceanRegion(await sampleWorldRegion(page, '1440x900', OCEAN_REGION), oceanRef);
+      assert.equal(oceanEval.pass, true, `Reduced motion static Iron Ocean failed: ${JSON.stringify(oceanEval)}`);
+
+      const oreBefore = await page.evaluate(() => {
+        const el = document.querySelector('.ore');
+        return el ? Number(el.textContent.replace(/[^0-9]/g, '')) : 0;
+      });
+      await page.locator('.dig').click();
+      await page.waitForFunction(
+        (prev) => {
+          const el = document.querySelector('.ore');
+          return el && Number(el.textContent.replace(/[^0-9]/g, '')) > prev;
+        },
+        oreBefore,
+        { timeout: 4000 },
+      );
+
       const a = await sampleThermalOnlyBuffers(page, '1440x900');
       await page.waitForTimeout(700);
       const b = await sampleThermalOnlyBuffers(page, '1440x900');
       const diff = diffThermalRegions(a, b);
       assert.equal(diff.total, 0, `Reduced motion output must remain pixel-stable (got ${JSON.stringify(diff)})`);
+      assert.equal(errors.length, 0, `Reduced motion produced errors: ${errors.join('; ')}`);
+
+      // Self-test matcher negative controls (all 5 previously omitted shared assets + 1 mask per profile + query strings)
+      const mustDetect = [
+        'http://127.0.0.1/assets/deeper/environments/core/surface-light.png',
+        'http://127.0.0.1/assets/deeper/environments/core/channel.png?v=1',
+        'http://127.0.0.1/assets/deeper/environments/core/glints.png?cache=bust',
+        'http://127.0.0.1/assets/deeper/environments/core/fissure.png',
+        'http://127.0.0.1/assets/deeper/environments/core/bounce.png',
+        'http://127.0.0.1/assets/deeper/environments/core/mask-shimmer-phone.png',
+        'http://127.0.0.1/assets/deeper/environments/core/mask-current-tablet.png?t=123',
+        'http://127.0.0.1/assets/deeper/environments/core/mask-particles-wide.png',
+      ];
+      for (const sampleUrl of mustDetect) {
+        assert.equal(
+          isThermalAssetRequest(sampleUrl, thermalPathSet),
+          true,
+          `Thermal matcher failed to detect optional asset URL: ${sampleUrl}`,
+        );
+      }
+      const mustIgnore = [
+        'http://127.0.0.1/assets/deeper/environments/core/iron-ocean.png',
+        'http://127.0.0.1/assets/deeper/environments/core/rock-bench-and-cut-face.png',
+        'http://127.0.0.1/assets/deeper/environments/core/burial-edge.png',
+        'http://127.0.0.1/assets/deeper/environments/core/not-embers.png',
+        'http://127.0.0.1/assets/deeper/environments/mantle/embers.png',
+      ];
+      for (const staticUrl of mustIgnore) {
+        assert.equal(
+          isThermalAssetRequest(staticUrl, thermalPathSet),
+          false,
+          `Thermal matcher produced false positive on non-thermal asset URL: ${staticUrl}`,
+        );
+      }
+      // Self-test stalled-inactivity assertion throws when nonzero diff is present.
+      assert.throws(
+        () => assertThermalInactiveWhileStalled({ total: 1, perRegion: { center_lower_vent: 1 } }, true, false),
+        /Thermal effects must remain inactive while embers\.png is stalled/,
+        'Stalled-inactivity assertion must reject nonzero thermal diff',
+      );
       if (shotsDir) {
         await page.screenshot({ path: path.join(shotsDir, 'core-reduced-motion.png') });
       }
       await ctx.close();
-      passed.push('Reduced motion verified (0 optional thermal requests, 0 pixel diff in thermal-only regions over 700 ms)');
+      passed.push(
+        `Reduced motion verified (${thermalPathSet.size} authoritative thermal paths monitored, 0 requests, 0 pixel diff over 700 ms, ocean warm=${oceanEval.warm} mae=${oceanEval.mae}, dig works, 0 errors, P2/P3 matcher negative controls verified)`,
+      );
     }
 
     // 5. Critical failure -> negative control fails Iron Ocean assertion -> online recovery passes on same canvas
