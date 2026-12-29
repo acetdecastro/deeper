@@ -294,6 +294,16 @@ function checkProfileOwner(state: GameStoreState, uid: string) {
   }
 }
 
+// A receipt can confirm meters without identifying a player. Preserve any
+// current metadata and invalidate older reads even if no profile exists.
+function confirmedMeters(state: GameStoreState, totalMeters: number, profile = state.profile) {
+  return {
+    profile: profile && { ...profile, totalMeters },
+    totalContributedMeters: totalMeters,
+    profileMutationVersion: state.profileMutationVersion + 1,
+  };
+}
+
 // Call only after the owner/session checks. The endpoints have no shared
 // server revision. If another snapshot landed during this request, keep
 // the higher confirmed total. An uncontested snapshot can correct it down.
@@ -301,11 +311,7 @@ function profileSnapshot(state: GameStoreState, profile: MinerProfile, startVers
   const totalMeters = state.profileMutationVersion === startVersion
     ? profile.totalMeters
     : Math.max(state.totalContributedMeters, profile.totalMeters);
-  return {
-    profile: { ...profile, totalMeters },
-    totalContributedMeters: totalMeters,
-    profileMutationVersion: state.profileMutationVersion + 1,
-  };
+  return confirmedMeters(state, totalMeters, profile);
 }
 
 export const useGameStore = create<GameStoreState>((set, get) => ({
@@ -645,6 +651,9 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
       }
     }
 
+    const session = profileSession;
+    let refresh: AuthContext | null = null;
+
     // Race each external wait, never the whole state-mutating sync routine.
     // An auth provider or fetch that ignores abort can finish later, but its
     // result cannot re-enter this run once the race has settled.
@@ -824,18 +833,30 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
           // Always settle the receipt, including replays. Its player snapshot
           // may predate a profile read or edit that finished during submission.
           const player = result.player;
-          const concurrent = latest.profileMutationVersion !== profileVersion;
-          const snapshot = player
-            ? profileSnapshot(
-                latest,
-                {
-                  ...(concurrent && latest.profile ? latest.profile : player),
-                  totalMeters: player.totalMeters,
-                  rerollCooldownSeconds: latest.profile?.rerollCooldownSeconds ?? 0,
-                },
-                profileVersion,
-              )
-            : { totalContributedMeters: confirmed.totalContributedMeters };
+          let snapshot;
+          if (player) {
+            refresh = null;
+            const concurrent = latest.profileMutationVersion !== profileVersion;
+            snapshot = profileSnapshot(
+              latest,
+              {
+                ...(concurrent && latest.profile ? latest.profile : player),
+                totalMeters: player.totalMeters,
+                rerollCooldownSeconds: latest.profile?.rerollCooldownSeconds ?? 0,
+              },
+              profileVersion,
+            );
+          } else {
+            // A concurrent read may include this award. A replay may even
+            // be in the pre-submit total, so its delta is only a lower bound.
+            const delta = result.acceptedDeltaMeters;
+            const baseline = current.totalContributedMeters;
+            const projected = result.alreadyApplied ? delta : baseline + delta;
+            snapshot = confirmedMeters(latest, Math.max(latest.totalContributedMeters, projected));
+            const ambiguous = (result.alreadyApplied && baseline > 0) ||
+              latest.totalContributedMeters !== baseline;
+            if (delta > 0 && ambiguous) refresh = authCtx;
+          }
 
           set({
             ...snapshot,
@@ -967,6 +988,23 @@ export const useGameStore = create<GameStoreState>((set, get) => ({
         } else {
           set({ isSyncing: false });
         }
+      }
+    }
+
+    // No receipt field tells us which awards a profile already counted.
+    // Settle and persist first. One optional read can resolve ambiguity
+    // without holding up handoff or putting a settled ID back in the queue.
+    if (refresh && session === profileSession && !get().isSecondaryTab) {
+      const version = get().profileMutationVersion;
+      const fresh = await fetchProfile(refresh.idToken, fetchImpl).catch(() => null);
+      const latest = get();
+      if (
+        fresh && session === profileSession && !latest.isSecondaryTab &&
+        latest.playerUid === refresh.uid && latest.profileMutationVersion === version &&
+        fresh.totalMeters !== latest.totalContributedMeters
+      ) {
+        set(confirmedMeters(latest, fresh.totalMeters));
+        get().saveGame(storage);
       }
     }
   },

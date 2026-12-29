@@ -571,3 +571,155 @@ it.each(['country', 'reroll'])(
     expect(state().profileError).toBeTruthy();
   },
 );
+
+function optionalReceipt(replay: boolean, omit = false) {
+  return Response.json({
+    ok: true,
+    submissionId: 'retry',
+    acceptedRawPower: 2,
+    acceptedDeltaMeters: 2,
+    alreadyApplied: replay,
+    world: { total_depth_meters: 900 },
+    ...(omit ? {} : { player: null }),
+  });
+}
+
+it.each(['ordinary', 'delayed read', 'replay', 'omitted', 'omitted replay'])(
+  'settles a snapshotless %s once and persists the reconciled lifetime',
+  async (scenario) => {
+    pendingRetry();
+    await state().loadProfile(auth, async () => snapshot(765));
+    const read = scenario === 'delayed read' ? delayedProfile() : null;
+    await read?.started;
+    const replay = scenario.includes('replay');
+    const started = Promise.withResolvers<void>();
+    const receipt = Promise.withResolvers<Response>();
+    const sent: unknown[] = [];
+    const refresh = vi.fn(async () => snapshot(767));
+    const sync = state().syncContributions(auth, {
+      storage,
+      fetchImpl: async (url, init) => {
+        if (url === '/api/profile') return refresh();
+        sent.push(JSON.parse(String(init?.body)));
+        started.resolve();
+        return receipt.promise;
+      },
+    });
+    await started.promise;
+    if (replay) await state().loadProfile(auth, async () => snapshot(767));
+    store.setState({ pendingRawPower: 2.5 });
+    receipt.resolve(optionalReceipt(replay, scenario.startsWith('omitted')));
+    await sync;
+    read?.release(snapshot(765));
+    await read?.done;
+
+    expect(sent).toEqual([{ submissionId: 'retry', rawPower: 2 }]);
+    expect(refresh).toHaveBeenCalledTimes(replay ? 1 : 0);
+    const settled = {
+      totalContributedMeters: 767,
+      pendingRawPower: 0.5,
+      unresolvedSubmission: null,
+    };
+    expect(state()).toMatchObject({
+      ...settled,
+      profile: { ...profile, totalMeters: 767 },
+      syncState: 'synced',
+      lastAcceptedSummary: { acceptedDeltaMeters: 2, acceptedRawPower: 2 },
+    });
+    const save = loadGameSave(storage);
+    expect(save).toMatchObject({ status: 'ok', state: settled });
+    state().retireIdentity();
+    activate('old', save);
+    expect(state()).toMatchObject({ ...settled, profile: null });
+    await state().loadProfile(auth, async () => snapshot(760));
+    expect(state()).toMatchObject({ profile: { totalMeters: 760 }, totalContributedMeters: 760 });
+  },
+);
+
+it('does not invent a profile before the first real snapshot arrives', async () => {
+  pendingRetry();
+  const read = delayedProfile();
+  await read.started;
+  await state().syncContributions(auth, { storage, fetchImpl: async () => optionalReceipt(false) });
+  expect(state()).toMatchObject({ profile: null, profileUid: null, totalContributedMeters: 767 });
+  read.release(snapshot(765));
+  await read.done;
+  expect(state()).toMatchObject({ profile: { totalMeters: 767 }, totalContributedMeters: 767 });
+});
+
+it.each(['country', 'reroll'])(
+  'keeps the %s edit across a snapshotless receipt',
+  async (action) => {
+    pendingRetry();
+    await state().loadProfile(auth, async () => snapshot(765));
+    const edit = Promise.withResolvers<Response>();
+    const fetchImpl = vi.fn(() => edit.promise);
+    const done =
+      action === 'country'
+        ? state().updateCountry(auth, 'CA', fetchImpl)
+        : state().rerollCallsign(auth, fetchImpl);
+    await Promise.resolve();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await state().syncContributions(auth, {
+      storage,
+      fetchImpl: async () => optionalReceipt(false),
+    });
+    const metadata =
+      action === 'country'
+        ? { countryCode: 'CA' }
+        : { displayName: 'QuartzMiner-43', rerollCooldownSeconds: 60 };
+    edit.resolve(
+      Response.json({ ok: true, profile: { ...profile, ...metadata, totalMeters: 765 } }),
+    );
+    await done;
+    expect(state()).toMatchObject({
+      profile: { ...metadata, totalMeters: 767 },
+      totalContributedMeters: 767,
+    });
+  },
+);
+
+it.each(['refresh', 'offline', 'switch', 'transfer', 'correction'])(
+  'settles before resolving an ambiguous replay and guards the optional read during %s',
+  async (scenario) => {
+    pendingRetry();
+    await state().loadProfile(auth, async () => snapshot(765));
+    const started = Promise.withResolvers<void>();
+    const read = Promise.withResolvers<Response>();
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+      if (url === '/api/dig') return optionalReceipt(true);
+      started.resolve();
+      return read.promise;
+    });
+    const sync = state().syncContributions(auth, { storage, fetchImpl });
+    await started.promise;
+    expect(state()).toMatchObject({
+      isSyncing: false,
+      unresolvedSubmission: null,
+      pendingRawPower: 0,
+    });
+    expect(loadGameSave(storage)).toMatchObject({
+      state: { unresolvedSubmission: null, pendingRawPower: 0, totalContributedMeters: 765 },
+    });
+    if (scenario === 'switch' || scenario === 'transfer') {
+      if (scenario === 'switch') state().retireIdentity();
+      else state().setSecondaryTab(true);
+      activate(scenario === 'switch' ? 'new' : 'old');
+      await state().loadProfile(scenario === 'switch' ? other : auth, async () => snapshot(12));
+    } else if (scenario === 'correction') {
+      await state().loadProfile(auth, async () => snapshot(760));
+    }
+    const current = state();
+    const savedBefore = loadGameSave(storage);
+    read.resolve(scenario === 'offline' ? new Response(null, { status: 503 }) : snapshot(767));
+    await sync;
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual(['/api/dig', '/api/profile']);
+    if (scenario === 'refresh') {
+      expect(state()).toMatchObject({ profile: { totalMeters: 767 }, totalContributedMeters: 767 });
+      expect(loadGameSave(storage)).toMatchObject({ state: { totalContributedMeters: 767 } });
+    } else {
+      expect(state()).toBe(current);
+      expect(loadGameSave(storage)).toEqual(savedBefore);
+    }
+  },
+);
